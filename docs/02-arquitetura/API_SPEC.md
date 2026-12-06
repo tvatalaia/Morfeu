@@ -1,0 +1,265 @@
+# API_SPEC — Morfeu
+
+> **Status:** Rascunho v0.1 — aguardando aprovação (Gate da Fase 2)
+> Contrato formal: [`openapi.yaml`](./openapi.yaml) (OpenAPI 3.1). Este documento explica as convenções e lista todos os endpoints; o OpenAPI detalha os esquemas.
+
+---
+
+## 1. Convenções gerais
+
+| Item | Regra |
+|---|---|
+| Estilo | REST sobre HTTPS, JSON (`application/json; charset=utf-8`) |
+| Base | `https://<servidor>/api/v1` |
+| Versionamento | Na URL (`/v1`). Mudanças incompatíveis só em `/v2`; campos novos podem surgir em `/v1` e os clientes devem ignorar campos desconhecidos |
+| Nomes | `snake_case` nos campos; recursos no plural; ações como sub-recurso `POST /channels/{id}/actions/start` |
+| Datas | ISO-8601 UTC (`2026-12-06T15:04:05.123Z`) |
+| IDs | UUID v7 em texto |
+| Tempo real | WebSocket em `/api/v1/ws` (§6) |
+| Documentação interativa | `/api/docs` (somente na rede de gestão, exige login) |
+
+---
+
+## 2. Autenticação
+
+| Cliente | Mecanismo |
+|---|---|
+| Interface web | Cookie de sessão `morfeu_session` (`HttpOnly`, `Secure`, `SameSite=Strict`), renovado a cada uso, expira após 12 h sem atividade. Toda requisição que altera estado exige também o cabeçalho `X-Morfeu-CSRF` com o valor recebido no login |
+| Sistemas (Íris, Chronos, scripts) | `Authorization: Bearer mf_<prefixo>_<segredo>`. O token é exibido uma única vez, na criação |
+
+Respostas de autenticação: **401** quando não há credencial válida, **403** quando a credencial não tem permissão para a ação.
+
+---
+
+## 3. Erros padronizados
+
+Formato **Problem Details (RFC 9457)**, `Content-Type: application/problem+json`:
+
+```json
+{
+  "type": "https://morfeu.local/errors/validation",
+  "title": "Dados inválidos",
+  "status": 422,
+  "code": "VALIDATION_FAILED",
+  "detail": "2 campos inválidos",
+  "errors": [
+    {"field": "video.bitrate_kbps", "code": "OUT_OF_RANGE", "message": "Para H.264 HD, use de 1000 a 80000", "min": 1000, "max": 80000},
+    {"field": "ts.video_pid", "code": "DUPLICATE_PID", "message": "PID 257 já usado por audio[0]"}
+  ],
+  "request_id": "01J..."
+}
+```
+
+| HTTP | `code` | Quando |
+|---|---|---|
+| 400 | `BAD_REQUEST` | JSON malformado, parâmetro de consulta inválido |
+| 401 | `UNAUTHENTICATED` | Sem sessão ou token válido |
+| 401 | `PASSWORD_CHANGE_REQUIRED` | Primeiro acesso: só a troca de senha é permitida |
+| 403 | `FORBIDDEN` | Perfil sem permissão |
+| 403 | `CHANNEL_PROTECTED` | Operador tentando parar canal protegido |
+| 404 | `NOT_FOUND` | Recurso inexistente ou excluído |
+| 409 | `CONFLICT_BINDING` | Porta ou destino de rede já usado (inclui `conflicting_channel`) |
+| 409 | `CONFLICT_SDI_PORT` | Porta SDI já usada |
+| 409 | `INVALID_STATE` | Ação incompatível com o estado (ex.: excluir canal no ar) |
+| 409 | `SETUP_ALREADY_DONE` | Assistente já concluído |
+| 412 | `VERSION_MISMATCH` | `If-Match` diferente da versão atual (inclui `current_version`, `updated_by`, `updated_at`) |
+| 413 | `PAYLOAD_TOO_LARGE` | Upload acima do limite (slate: 10 MB) |
+| 415 | `UNSUPPORTED_MEDIA_TYPE` | Formato de arquivo não aceito |
+| 422 | `VALIDATION_FAILED` | Regras de negócio (lista em `errors`) |
+| 422 | `CAPACITY_EXCEEDED` | Sem capacidade de GPU ou CPU (inclui uso atual e necessário) |
+| 423 | `ACCOUNT_LOCKED` | Conta bloqueada por tentativas (inclui `locked_until`) |
+| 428 | `PRECONDITION_REQUIRED` | Faltou `If-Match` numa alteração |
+| 429 | `RATE_LIMITED` | Limite de requisições (cabeçalho `Retry-After`) |
+| 500 | `INTERNAL` | Erro inesperado (sem detalhes internos; usar `request_id` no log) |
+| 503 | `WORKER_UNAVAILABLE` | O worker do canal não respondeu em 5 s |
+
+Todo erro traz `request_id`, também devolvido no cabeçalho `X-Request-Id`.
+
+---
+
+## 4. Concorrência, idempotência e paginação
+
+**Concorrência otimista (US-10.2):** recursos editáveis devolvem `ETag: "<version>"`. `PATCH`, `PUT` e `DELETE` exigem `If-Match`. Versão diferente → **412** com quem alterou e quando.
+
+**Idempotência:** `POST` de ações (`actions/*`, `splices`) aceita `Idempotency-Key` (até 64 caracteres). A mesma chave em até 24 h devolve a resposta original sem repetir a ação. Iniciar um canal já no ar devolve **200** com o estado atual (não é erro).
+
+**Paginação por cursor** nas listas que crescem (auditoria, alarmes, eventos):
+```
+GET /api/v1/audit?limit=50&cursor=eyJzZXEiOjEyMzR9
+→ {"items": [...], "next_cursor": "eyJzZXEiOjExODR9"}
+```
+`limit` padrão 50, máximo 500. `next_cursor` é `null` na última página. Listas pequenas (canais, presets, usuários) não são paginadas.
+
+**Filtros:** parâmetros explícitos por recurso (`?channel_id=`, `?from=`, `?to=`, `?severity=`).
+
+---
+
+## 5. Catálogo de endpoints
+
+Perfis: **A** Admin · **E** Engenharia · **O** Operador · **V** Somente-leitura · **I** Integração (token).
+
+### 5.1 Configuração inicial e autenticação
+
+| Método e caminho | Descrição | Perfis | US |
+|---|---|---|---|
+| `GET /setup` | Estado do assistente (`completed`, hardware detectado) | público até concluir | 1.1 |
+| `POST /setup` | Conclui o assistente (cria Admin, NICs, fuso) | público até concluir | 1.1 |
+| `POST /auth/login` | Login; devolve cookie e token CSRF | público | 11.1 |
+| `POST /auth/logout` | Encerra a sessão | todos | — |
+| `GET /auth/me` | Usuário atual e permissões efetivas | todos | — |
+| `POST /auth/password` | Troca a própria senha | todos | 11.1 |
+
+### 5.2 Usuários e tokens
+
+| Método e caminho | Descrição | Perfis | US |
+|---|---|---|---|
+| `GET /users` · `POST /users` | Listar · criar | A | 11.1 |
+| `GET /users/{id}` · `PATCH /users/{id}` · `DELETE /users/{id}` | Detalhar · alterar · excluir | A | 11.1 |
+| `POST /users/{id}/actions/unlock` | Desbloquear conta | A | 11.1 |
+| `POST /users/{id}/actions/reset-password` | Gera senha temporária (exibida uma vez) | A | 11.1 |
+| `GET /tokens` · `POST /tokens` · `DELETE /tokens/{id}` | Tokens de API (o segredo aparece só na criação) | A | 11.1 |
+
+### 5.3 Sistema
+
+| Método e caminho | Descrição | Perfis | US |
+|---|---|---|---|
+| `GET /system/hardware` | DeckLinks, portas SDI, GPUs, NICs | A E O V | 1.1 |
+| `GET /system/health` | CPU, GPU, RAM, disco, temperaturas, rede | A E O V | 9.3 |
+| `GET /system/health/history?metric=&from=&to=` | Série de 1 min | A E O V | 9.3 |
+| `GET /system/capacity` | Capacidade usada e livre (sessões NVENC, CPU estimada) | A E O V | 9.3 |
+| `GET /system/network` · `PATCH /system/network` | Papéis das NICs | A E (leitura) · A (escrita) | 1.2 |
+| `GET /settings` · `PATCH /settings` | Política de senha, retenção, fuso, NTP | A | — |
+
+### 5.4 Canais
+
+| Método e caminho | Descrição | Perfis | US |
+|---|---|---|---|
+| `GET /channels` | Lista com estado ao vivo resumido | A E O V I | 9.1, 5.2 |
+| `POST /channels` | Cria (opcional `preset_id`) | A E | 2.1 |
+| `POST /channels/validate` | Valida sem salvar (conflitos, capacidade) | A E | 2.1 |
+| `GET /channels/{id}` | Configuração completa (segredos mascarados) | A E O V I | — |
+| `PATCH /channels/{id}` | Altera; resposta indica `restart_required` | A E | 10.2 |
+| `DELETE /channels/{id}` | Exclusão lógica; exige estado parado e não estar em MPTS | A E | 10.2 |
+| `GET /channels/{id}/status` | Estado ao vivo, métricas, alarmes ativos | A E O V I | 9.1 |
+| `GET /channels/{id}/thumbnail.jpg` | Miniatura do preview | A E O V I | 9.1 |
+| `POST /channels/{id}/actions/start` | Inicia | A E O · I com permissão | 10.2 |
+| `POST /channels/{id}/actions/stop` | Para; corpo `{"confirm_name": "..."}` se estiver no ar | A E O (não protegido) | 10.2 |
+| `POST /channels/{id}/actions/restart` | Reinicia o pipeline | A E O | 10.3 |
+| `POST /channels/{id}/actions/apply` | Aplica alteração que exige reinício (com rollback automático) | A E | 10.2 |
+| `GET /channels/{id}/events?type=&from=&to=` | Log de eventos (paginado) | A E O V | 6.1 |
+| `POST /channels/{id}/secrets/{secret_field}/actions/reveal` | Revela uma chave (auditado) | A E | 8.1 |
+
+### 5.5 Entradas e saídas
+
+| Método e caminho | Descrição | Perfis | US |
+|---|---|---|---|
+| `PUT /channels/{id}/input` | Define ou troca a entrada (exige canal parado) | A E | 2.1, 3.2 |
+| `GET /channels/{id}/outputs` · `POST /channels/{id}/outputs` | Listar · adicionar (a quente, se no ar) | A E (O V leitura) | 2.3 |
+| `PATCH /channels/{id}/outputs/{oid}` · `DELETE /channels/{id}/outputs/{oid}` | Alterar · remover (a quente) | A E | 2.3 |
+| `POST /channels/{id}/outputs/{oid}/actions/enable` · `.../disable` | Liga e desliga sem remover | A E O | 2.3 |
+
+### 5.6 SCTE-35 (US-6.2)
+
+| Método e caminho | Descrição | Perfis |
+|---|---|---|
+| `POST /channels/{id}/splices` | Corpo `{"type": "out", "duration_ms": 120000, "event_id": 123}` ou `{"type": "in"}`. Com break em andamento, um novo `out` devolve 200 com o break atual (idempotente) | A E O · I com permissão |
+| `GET /channels/{id}/splices/current` | Break em andamento, se houver | A E O V I |
+
+### 5.7 MPTS, presets e slates
+
+| Método e caminho | Descrição | Perfis | US |
+|---|---|---|---|
+| `GET/POST /muxes` · `GET/PATCH/DELETE /muxes/{id}` | MPTS e seus membros | A E (O V leitura) | 2.5 |
+| `POST /muxes/{id}/actions/start` · `.../stop` | Controle do MPTS | A E O | 2.5 |
+| `GET/POST /presets` · `GET/PATCH/DELETE /presets/{id}` | Presets | A E (O V leitura) | 10.1 |
+| `POST /channels/{id}/actions/save-as-preset` | Cria preset a partir do canal | A E | 10.1 |
+| `GET /slates` · `POST /slates` (multipart) · `DELETE /slates/{id}` | Imagens de segurança | A E | 10.4 |
+
+### 5.8 Alarmes e notificações
+
+| Método e caminho | Descrição | Perfis | US |
+|---|---|---|---|
+| `GET /alarms/active` | Alarmes abertos | A E O V I | 9.2 |
+| `GET /alarms/history?channel_id=&from=&to=&severity=` | Histórico (paginado) | A E O V | 9.2 |
+| `POST /alarms/{id}/actions/ack` | Reconhecer | A E O | 9.2 |
+| `GET /alarm-definitions` · `PATCH /alarm-definitions/{code}` | Limites e severidades | A E | 9.2 |
+| `GET/POST /notification-targets` · `PATCH/DELETE /notification-targets/{id}` | SNMP e webhooks | A | 9.2 |
+| `POST /notification-targets/{id}/actions/test` | Envia notificação de teste | A | 9.2 |
+
+### 5.9 Auditoria e configuração
+
+| Método e caminho | Descrição | Perfis | US |
+|---|---|---|---|
+| `GET /audit?actor_id=&action=&object_id=&from=&to=` | Consulta (paginada) | A | 11.2 |
+| `GET /audit/export.csv?from=&to=` | Exportação CSV | A | 11.2 |
+| `GET /audit/verify` | Verifica a cadeia de hashes | A | 11.2 |
+| `GET /config/export?include=channels,presets,muxes` | Exporta JSON sem segredos | A E | 10.1 |
+| `POST /config/import?dry_run=true` | Importa (com simulação prévia) | A | 10.1 |
+
+### 5.10 Operação (fora de `/api/v1`)
+
+| Caminho | Descrição | Acesso |
+|---|---|---|
+| `GET /healthz` | O processo da API responde | Sem autenticação, só rede de gestão |
+| `GET /readyz` | Banco acessível e workers consultáveis | Sem autenticação, só rede de gestão |
+| `GET /metrics` | Métricas Prometheus | Token com perfil `viewer` ou lista de IPs |
+
+---
+
+## 6. WebSocket `/api/v1/ws`
+
+Autenticação pela sessão (cookie) ou por `?token=` só para tokens de integração. Mensagens JSON com `type`.
+
+**Cliente → servidor**
+```json
+{"type": "subscribe", "topics": ["channels.status", "alarms", "channel:01J...:meters"]}
+```
+
+**Servidor → cliente**
+
+| `type` | Conteúdo | Frequência |
+|---|---|---|
+| `channel.status` | `channel_id`, `state`, `outputs[].state`, `bitrate_kbps`, `fps` | 1 por segundo por canal |
+| `channel.meters` | Níveis de áudio por faixa (dBFS) | 5 por segundo, só para quem assinou o canal |
+| `channel.srt_stats` | RTT, perdas, retransmissões por saída ou entrada SRT | 1 por segundo |
+| `alarm.opened` · `alarm.cleared` | Evento de alarme | Por evento |
+| `channel.event` | SCTE, troca de formato, conexão SRT | Por evento |
+| `config.changed` | `object_type`, `object_id`, `version`, `updated_by` | Por evento |
+
+O servidor envia `ping` a cada 15 s; sem `pong` em 30 s, a conexão fecha. Ao reconectar, o cliente pede de novo o estado completo por REST.
+
+---
+
+## 7. Limites de requisição
+
+| Escopo | Limite | Onde |
+|---|---|---|
+| `POST /auth/login` por IP | 10 por minuto | nginx |
+| Login por usuário | 5 falhas em 10 min → bloqueio de 15 min (423) | API |
+| Requisições por sessão ou token | 300 por minuto | API |
+| `POST /channels/{id}/splices` por canal | 10 por minuto | API |
+| Upload de slate | 10 MB | nginx e API |
+| Conexões WebSocket por usuário | 5 | API |
+
+Acima do limite: **429** com `Retry-After`.
+
+---
+
+## 8. Webhook de notificação (Morfeu → sistema externo)
+
+```http
+POST <url configurada>
+Content-Type: application/json
+X-Morfeu-Signature: sha256=<HMAC-SHA256 do corpo com o segredo do destino>
+X-Morfeu-Delivery: <id único da entrega>
+```
+```json
+{
+  "event": "alarm.opened",
+  "alarm": {"id": "01J...", "code": "ENTRADA_PERDIDA", "severity": "critical",
+            "opened_at": "2026-12-06T15:04:05.123Z", "value": null},
+  "channel": {"id": "01J...", "name": "Externa 1"},
+  "server": "morfeu-01"
+}
+```
+O receptor deve responder 2xx em até 5 s. Caso contrário, há até 3 novas tentativas (10 s, 60 s, 300 s).

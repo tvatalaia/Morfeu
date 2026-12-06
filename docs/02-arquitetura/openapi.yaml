@@ -1,0 +1,695 @@
+openapi: 3.1.0
+info:
+  title: Morfeu API
+  version: 0.1.0
+  description: |
+    API do Morfeu, a plataforma de encoder e decoder de vídeo do Sistema Atalaia.
+    Convenções, catálogo completo e regras de negócio estão em API_SPEC.md.
+    Este arquivo cobre os esquemas centrais; os demais recursos seguem o mesmo padrão
+    e serão gerados a partir do código (utoipa) na Fase 4.
+servers:
+  - url: https://morfeu.local/api/v1
+security:
+  - sessionCookie: []
+  - bearerToken: []
+
+tags:
+  - name: auth
+  - name: channels
+  - name: outputs
+  - name: splices
+  - name: alarms
+
+paths:
+  /auth/login:
+    post:
+      tags: [auth]
+      summary: Login com usuário e senha
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [username, password]
+              properties:
+                username: {type: string, maxLength: 64}
+                password: {type: string, maxLength: 256, format: password}
+      responses:
+        '200':
+          description: Sessão criada; o cookie morfeu_session é definido
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [user, csrf_token]
+                properties:
+                  user: {$ref: '#/components/schemas/User'}
+                  csrf_token: {type: string}
+        '401': {$ref: '#/components/responses/Problem'}
+        '423': {$ref: '#/components/responses/Problem'}
+        '429': {$ref: '#/components/responses/Problem'}
+
+  /channels:
+    get:
+      tags: [channels]
+      summary: Lista os canais com estado ao vivo resumido
+      responses:
+        '200':
+          description: Lista de canais
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items: {$ref: '#/components/schemas/ChannelSummary'}
+        '401': {$ref: '#/components/responses/Problem'}
+    post:
+      tags: [channels]
+      summary: Cria um canal
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/ChannelCreate'}
+      responses:
+        '201':
+          description: Canal criado
+          headers:
+            ETag: {$ref: '#/components/headers/ETag'}
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Channel'}
+        '403': {$ref: '#/components/responses/Problem'}
+        '409': {$ref: '#/components/responses/Problem'}
+        '422': {$ref: '#/components/responses/Problem'}
+
+  /channels/{channel_id}:
+    parameters:
+      - $ref: '#/components/parameters/ChannelId'
+    get:
+      tags: [channels]
+      summary: Configuração completa do canal (segredos mascarados)
+      responses:
+        '200':
+          description: Canal
+          headers:
+            ETag: {$ref: '#/components/headers/ETag'}
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Channel'}
+        '404': {$ref: '#/components/responses/Problem'}
+    patch:
+      tags: [channels]
+      summary: Altera o canal
+      parameters:
+        - $ref: '#/components/parameters/IfMatch'
+      requestBody:
+        required: true
+        content:
+          application/merge-patch+json:
+            schema: {$ref: '#/components/schemas/ChannelPatch'}
+      responses:
+        '200':
+          description: Canal alterado
+          headers:
+            ETag: {$ref: '#/components/headers/ETag'}
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/Channel'
+                  - type: object
+                    properties:
+                      restart_required:
+                        type: boolean
+                        description: Verdadeiro quando a mudança só vale após actions/apply
+        '412': {$ref: '#/components/responses/Problem'}
+        '422': {$ref: '#/components/responses/Problem'}
+        '428': {$ref: '#/components/responses/Problem'}
+    delete:
+      tags: [channels]
+      summary: Exclusão lógica (canal parado e fora de MPTS)
+      parameters:
+        - $ref: '#/components/parameters/IfMatch'
+      responses:
+        '204': {description: Excluído}
+        '409': {$ref: '#/components/responses/Problem'}
+        '412': {$ref: '#/components/responses/Problem'}
+
+  /channels/{channel_id}/status:
+    parameters:
+      - $ref: '#/components/parameters/ChannelId'
+    get:
+      tags: [channels]
+      summary: Estado ao vivo do canal
+      responses:
+        '200':
+          description: Estado
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ChannelStatus'}
+
+  /channels/{channel_id}/actions/start:
+    parameters:
+      - $ref: '#/components/parameters/ChannelId'
+    post:
+      tags: [channels]
+      summary: Inicia o canal (idempotente)
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      responses:
+        '200':
+          description: Canal iniciando ou já no ar
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ChannelStatus'}
+        '403': {$ref: '#/components/responses/Problem'}
+        '422': {$ref: '#/components/responses/Problem'}
+
+  /channels/{channel_id}/actions/stop:
+    parameters:
+      - $ref: '#/components/parameters/ChannelId'
+    post:
+      tags: [channels]
+      summary: Para o canal
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                confirm_name:
+                  type: string
+                  description: Obrigatório quando o canal está no ar; deve ser igual ao nome do canal
+      responses:
+        '200':
+          description: Canal parando ou já parado
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ChannelStatus'}
+        '403': {$ref: '#/components/responses/Problem'}
+        '422': {$ref: '#/components/responses/Problem'}
+
+  /channels/{channel_id}/outputs:
+    parameters:
+      - $ref: '#/components/parameters/ChannelId'
+    get:
+      tags: [outputs]
+      summary: Lista as saídas do canal
+      responses:
+        '200':
+          description: Saídas
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items: {$ref: '#/components/schemas/Output'}
+    post:
+      tags: [outputs]
+      summary: Adiciona uma saída (a quente, se o canal estiver no ar)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/OutputCreate'}
+      responses:
+        '201':
+          description: Saída criada
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Output'}
+        '409': {$ref: '#/components/responses/Problem'}
+        '422': {$ref: '#/components/responses/Problem'}
+
+  /channels/{channel_id}/splices:
+    parameters:
+      - $ref: '#/components/parameters/ChannelId'
+    post:
+      tags: [splices]
+      summary: Inicia ou encerra um break SCTE-35 (idempotente)
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/SpliceRequest'}
+      responses:
+        '200':
+          description: Break atual (já existia ou foi criado)
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Splice'}
+        '201':
+          description: Splice inserido
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Splice'}
+        '409': {$ref: '#/components/responses/Problem'}
+
+  /alarms/active:
+    get:
+      tags: [alarms]
+      summary: Alarmes abertos
+      responses:
+        '200':
+          description: Alarmes
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items: {$ref: '#/components/schemas/Alarm'}
+
+components:
+  securitySchemes:
+    sessionCookie:
+      type: apiKey
+      in: cookie
+      name: morfeu_session
+    bearerToken:
+      type: http
+      scheme: bearer
+      bearerFormat: mf_<prefixo>_<segredo>
+
+  headers:
+    ETag:
+      description: Versão do recurso, para usar em If-Match
+      schema: {type: string}
+
+  parameters:
+    ChannelId:
+      name: channel_id
+      in: path
+      required: true
+      schema: {type: string, format: uuid}
+    IfMatch:
+      name: If-Match
+      in: header
+      required: true
+      schema: {type: string}
+    IdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      required: false
+      schema: {type: string, maxLength: 64}
+
+  responses:
+    Problem:
+      description: Erro no formato RFC 9457
+      content:
+        application/problem+json:
+          schema: {$ref: '#/components/schemas/Problem'}
+
+  schemas:
+    Problem:
+      type: object
+      required: [type, title, status, code, request_id]
+      properties:
+        type: {type: string, format: uri}
+        title: {type: string}
+        status: {type: integer}
+        code:
+          type: string
+          enum: [BAD_REQUEST, UNAUTHENTICATED, PASSWORD_CHANGE_REQUIRED, FORBIDDEN,
+                 CHANNEL_PROTECTED, NOT_FOUND, CONFLICT_BINDING, CONFLICT_SDI_PORT,
+                 INVALID_STATE, SETUP_ALREADY_DONE, VERSION_MISMATCH, PAYLOAD_TOO_LARGE,
+                 UNSUPPORTED_MEDIA_TYPE, VALIDATION_FAILED, CAPACITY_EXCEEDED,
+                 ACCOUNT_LOCKED, PRECONDITION_REQUIRED, RATE_LIMITED, INTERNAL,
+                 WORKER_UNAVAILABLE]
+        detail: {type: string}
+        request_id: {type: string}
+        errors:
+          type: array
+          items:
+            type: object
+            required: [field, code, message]
+            properties:
+              field: {type: string}
+              code: {type: string}
+              message: {type: string}
+              min: {type: number}
+              max: {type: number}
+      additionalProperties: true
+
+    Role:
+      type: string
+      enum: [admin, engineering, operator, viewer, integration]
+
+    User:
+      type: object
+      required: [id, username, display_name, role, must_change_password]
+      properties:
+        id: {type: string, format: uuid}
+        username: {type: string}
+        display_name: {type: string}
+        role: {$ref: '#/components/schemas/Role'}
+        must_change_password: {type: boolean}
+
+    ChannelType:
+      type: string
+      enum: [encoder, decoder, transcoder]
+
+    ChannelState:
+      type: string
+      enum: [stopped, starting, on_air, no_input, degraded, restarting, stopping, failed]
+
+    Secret:
+      type: object
+      description: Segredo sempre mascarado na leitura. Na escrita, enviar value.
+      properties:
+        set: {type: boolean, readOnly: true}
+        last4: {type: string, readOnly: true}
+        value: {type: string, writeOnly: true}
+
+    VideoConfig:
+      type: object
+      required: [codec, bitrate_kbps]
+      properties:
+        codec: {type: string, enum: [h264, hevc]}
+        encoder:
+          type: string
+          enum: [auto, nvenc, x264, x265]
+          default: auto
+        profile: {type: string, enum: [baseline, main, high]}
+        level: {type: string, examples: ['4.0', '4.1']}
+        width: {type: integer, minimum: 128, maximum: 1920}
+        height: {type: integer, minimum: 96, maximum: 1080}
+        scan: {type: string, enum: [progressive, interlaced]}
+        fps: {type: string, examples: ['30000/1001', '60000/1001', '25/1']}
+        rate_control: {type: string, enum: [cbr, capped_vbr]}
+        bitrate_kbps: {type: integer, minimum: 150, maximum: 80000}
+        max_bitrate_kbps: {type: integer, minimum: 150, maximum: 80000}
+        gop_frames: {type: integer, minimum: 1, maximum: 300}
+        b_frames: {type: integer, minimum: 0, maximum: 4}
+        latency_mode: {type: string, enum: [low, quality]}
+
+    AudioTrack:
+      type: object
+      required: [pairs, codec]
+      properties:
+        pairs:
+          type: array
+          items: {type: integer, minimum: 1, maximum: 8}
+          minItems: 1
+          maxItems: 3
+        codec: {type: string, enum: [aac_lc, he_aac_v1, he_aac_v2, mp2, passthrough]}
+        bitrate_kbps: {type: integer, minimum: 32, maximum: 640}
+        lang: {type: string, pattern: '^[a-z]{3}$'}
+        pid: {type: integer, minimum: 32, maximum: 8190}
+
+    TsConfig:
+      type: object
+      required: [service_id, pmt_pid, mux_rate_kbps]
+      properties:
+        tsid: {type: integer, minimum: 0, maximum: 65535}
+        onid: {type: integer, minimum: 0, maximum: 65535}
+        service_id: {type: integer, minimum: 1, maximum: 65535}
+        service_name: {type: string, maxLength: 64}
+        provider: {type: string, maxLength: 64}
+        pmt_pid: {type: integer, minimum: 32, maximum: 8190}
+        pcr_pid: {type: integer, minimum: 32, maximum: 8190}
+        video_pid: {type: integer, minimum: 32, maximum: 8190}
+        scte35_pid: {type: integer, minimum: 32, maximum: 8190}
+        mux_rate_kbps: {type: integer, minimum: 500, maximum: 100000}
+
+    ChannelConfig:
+      type: object
+      properties:
+        video: {$ref: '#/components/schemas/VideoConfig'}
+        audio:
+          type: array
+          maxItems: 8
+          items: {$ref: '#/components/schemas/AudioTrack'}
+        ts: {$ref: '#/components/schemas/TsConfig'}
+        scte:
+          type: object
+          properties:
+            from_scte104: {type: boolean}
+            auto_return: {type: boolean}
+        captions:
+          type: object
+          properties:
+            passthrough_608_708: {type: boolean}
+            webvtt: {type: boolean}
+            absence_alarm_s: {type: integer, minimum: 0, maximum: 3600}
+        input_loss:
+          type: object
+          properties:
+            freeze_ms: {type: integer, minimum: 0, maximum: 10000}
+            then: {type: string, enum: [slate, black]}
+
+    Input:
+      type: object
+      required: [kind]
+      properties:
+        kind: {type: string, enum: [sdi, srt, udp, rtp]}
+        sdi_port_id: {type: string, examples: ['decklink:0:2']}
+        srt:
+          type: object
+          properties:
+            mode: {type: string, enum: [listener, caller, rendezvous]}
+            address: {type: string}
+            port: {type: integer, minimum: 1024, maximum: 65535}
+            latency_ms: {type: integer, minimum: 20, maximum: 8000}
+            stream_id: {type: string, maxLength: 512}
+            passphrase: {$ref: '#/components/schemas/Secret'}
+            key_length: {type: integer, enum: [16, 24, 32]}
+            allowed_sources:
+              type: array
+              items: {type: string, description: IP ou CIDR}
+        udp:
+          type: object
+          properties:
+            address: {type: string}
+            port: {type: integer, minimum: 1024, maximum: 65535}
+            interface: {type: string}
+        service_id:
+          type: integer
+          description: Serviço a decodificar num MPTS
+        biss:
+          type: object
+          properties:
+            mode: {type: string, enum: ['1', 'E']}
+            key: {$ref: '#/components/schemas/Secret'}
+            id: {$ref: '#/components/schemas/Secret'}
+
+    OutputCreate:
+      type: object
+      required: [kind, name]
+      properties:
+        kind: {type: string, enum: [srt, udp, rtp, hls, sdi]}
+        name: {type: string, maxLength: 64}
+        enabled: {type: boolean, default: true}
+        srt:
+          type: object
+          properties:
+            mode: {type: string, enum: [caller, listener, rendezvous]}
+            address: {type: string}
+            port: {type: integer, minimum: 1024, maximum: 65535}
+            latency_ms: {type: integer, minimum: 20, maximum: 8000}
+            passphrase: {$ref: '#/components/schemas/Secret'}
+            key_length: {type: integer, enum: [16, 24, 32]}
+            stream_id: {type: string, maxLength: 512}
+            max_overhead_pct: {type: integer, minimum: 5, maximum: 100}
+            allow_multiple_callers: {type: boolean, default: false}
+        udp:
+          type: object
+          properties:
+            address: {type: string}
+            port: {type: integer, minimum: 1024, maximum: 65535}
+            interface: {type: string}
+            ttl: {type: integer, minimum: 1, maximum: 255}
+        hls:
+          type: object
+          properties:
+            segment_s: {type: integer, minimum: 2, maximum: 10}
+            playlist_size: {type: integer, minimum: 3, maximum: 30}
+            webvtt: {type: boolean}
+            renditions:
+              type: array
+              minItems: 1
+              maxItems: 4
+              items:
+                type: object
+                required: [width, height, bitrate_kbps]
+                properties:
+                  width: {type: integer}
+                  height: {type: integer}
+                  bitrate_kbps: {type: integer, minimum: 150, maximum: 20000}
+                  profile: {type: string, enum: [baseline, main, high]}
+        sdi:
+          type: object
+          properties:
+            sdi_port_id: {type: string}
+            format: {type: string, examples: ['1080i59.94', '720p59.94']}
+            genlock: {type: boolean}
+        biss:
+          type: object
+          properties:
+            mode: {type: string, enum: ['1', 'E']}
+            key: {$ref: '#/components/schemas/Secret'}
+            id: {$ref: '#/components/schemas/Secret'}
+            pids:
+              type: array
+              items: {type: integer}
+
+    Output:
+      allOf:
+        - $ref: '#/components/schemas/OutputCreate'
+        - type: object
+          required: [id, state]
+          properties:
+            id: {type: string, format: uuid}
+            state:
+              type: string
+              enum: [disabled, idle, connecting, connected, reconnecting, sending, error]
+            url:
+              type: string
+              description: URL de consumo (HLS ou SRT listener), quando houver
+
+    ChannelCreate:
+      type: object
+      required: [name, type, input, config]
+      properties:
+        name: {type: string, maxLength: 64}
+        type: {$ref: '#/components/schemas/ChannelType'}
+        preset_id: {type: string, format: uuid}
+        protected: {type: boolean, default: false}
+        autostart: {type: boolean, default: true}
+        slate_id: {type: string, format: uuid}
+        input: {$ref: '#/components/schemas/Input'}
+        config: {$ref: '#/components/schemas/ChannelConfig'}
+        outputs:
+          type: array
+          maxItems: 6
+          items: {$ref: '#/components/schemas/OutputCreate'}
+
+    ChannelPatch:
+      type: object
+      properties:
+        name: {type: string, maxLength: 64}
+        protected: {type: boolean}
+        autostart: {type: boolean}
+        slate_id: {type: string, format: uuid}
+        config: {$ref: '#/components/schemas/ChannelConfig'}
+
+    Channel:
+      allOf:
+        - $ref: '#/components/schemas/ChannelCreate'
+        - type: object
+          required: [id, version, created_at, updated_at]
+          properties:
+            id: {type: string, format: uuid}
+            version: {type: integer}
+            created_at: {type: string, format: date-time}
+            updated_at: {type: string, format: date-time}
+            updated_by: {type: string}
+
+    ChannelSummary:
+      type: object
+      required: [id, name, type, state]
+      properties:
+        id: {type: string, format: uuid}
+        name: {type: string}
+        type: {$ref: '#/components/schemas/ChannelType'}
+        state: {$ref: '#/components/schemas/ChannelState'}
+        protected: {type: boolean}
+        bitrate_kbps: {type: number}
+        active_alarms: {type: integer}
+        output_urls:
+          type: array
+          items: {type: string}
+
+    ChannelStatus:
+      type: object
+      required: [channel_id, state, updated_at]
+      properties:
+        channel_id: {type: string, format: uuid}
+        state: {$ref: '#/components/schemas/ChannelState'}
+        since: {type: string, format: date-time}
+        input:
+          type: object
+          properties:
+            present: {type: boolean}
+            format: {type: string}
+            bitrate_kbps: {type: number}
+            peer: {type: string, description: IP de origem (SRT)}
+            captions_present: {type: boolean}
+        video:
+          type: object
+          properties:
+            fps: {type: number}
+            dropped_frames: {type: integer}
+            encoder: {type: string}
+        outputs:
+          type: array
+          items:
+            type: object
+            properties:
+              id: {type: string, format: uuid}
+              state: {type: string}
+              bitrate_kbps: {type: number}
+              srt:
+                type: object
+                properties:
+                  rtt_ms: {type: number}
+                  loss_pct: {type: number}
+                  retransmitted: {type: integer}
+                  dropped: {type: integer}
+        alarms:
+          type: array
+          items: {$ref: '#/components/schemas/Alarm'}
+        updated_at: {type: string, format: date-time}
+
+    SpliceRequest:
+      type: object
+      required: [type]
+      properties:
+        type: {type: string, enum: [out, in]}
+        duration_ms:
+          type: integer
+          minimum: 1000
+          maximum: 3600000
+          description: Ausente = break sem duração definida
+        event_id: {type: integer, minimum: 0, maximum: 4294967295}
+        auto_return: {type: boolean}
+
+    Splice:
+      type: object
+      required: [event_id, type, at]
+      properties:
+        event_id: {type: integer}
+        type: {type: string, enum: [out, in]}
+        at: {type: string, format: date-time}
+        pts: {type: integer}
+        duration_ms: {type: integer}
+        source: {type: string, enum: [scte104, manual, api, auto_return]}
+
+    Alarm:
+      type: object
+      required: [id, code, severity, opened_at]
+      properties:
+        id: {type: string, format: uuid}
+        code: {type: string, examples: [ENTRADA_PERDIDA, SRT_PERDA_ALTA, CC_AUSENTE]}
+        severity: {type: string, enum: [critical, major, minor, warning, info]}
+        channel_id: {type: [string, 'null'], format: uuid}
+        output_id: {type: [string, 'null'], format: uuid}
+        opened_at: {type: string, format: date-time}
+        cleared_at: {type: [string, 'null'], format: date-time}
+        value: {type: [number, 'null']}
+        acked_by: {type: [string, 'null']}

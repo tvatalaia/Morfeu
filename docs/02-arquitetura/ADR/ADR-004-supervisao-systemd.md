@@ -1,0 +1,21 @@
+# ADR-004 — Supervisão dos canais por systemd
+
+- **Status:** Proposto (aguardando aprovação da Fase 2)
+- **Data:** 2026-12-06
+
+## Contexto
+O sinal no ar não pode depender da API. Um canal que falha deve ser reiniciado sozinho, com limite de tentativas (US-10.3).
+
+## Decisão
+Cada canal é uma instância da unidade template **`morfeu-worker@<id>.service`**. A API inicia e para as unidades via D-Bus. `Restart=always`, `StartLimitIntervalSec=600`, `StartLimitBurst=5`.
+
+## Consequências
+- ✅ Os canais continuam no ar se a API reiniciar ou for atualizada.
+- ✅ Limites de CPU e memória por canal; logs no journald.
+- ✅ Limite de 5 falhas em 10 min implementado pelo próprio systemd.
+- ⚠️ A API precisa de permissão para controlar só as unidades `morfeu-worker@*` (regra polkit específica).
+- ⚠️ Amarra o produto ao Linux com systemd (aceitável: é o alvo único).
+
+## Alternativas consideradas
+- **Supervisor dentro da API:** mais simples, mas a API vira ponto único de falha do sinal.
+- **Containers por canal:** isolamento parecido, com camadas extras para DeckLink e GPU.

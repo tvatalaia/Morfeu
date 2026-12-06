@@ -1,0 +1,365 @@
+# ARCHITECTURE — Morfeu
+
+> **Status:** Rascunho v0.1 — aguardando aprovação (Gate da Fase 2)
+> Base: `docs/01-produto/PRD.md` (com as decisões da §10) e `USER_STORIES.md`.
+> Decisões estruturais registradas em `docs/02-arquitetura/ADR/`.
+
+---
+
+## 1. Visão geral
+
+O Morfeu é dividido em **três camadas**, com uma regra central: **o sinal no ar nunca depende da interface web nem da API**. Se a API cair, for atualizada ou reiniciada, os canais continuam transmitindo.
+
+| Camada | O que faz | Processo |
+|---|---|---|
+| **Plano de mídia** | Captura, decodifica, codifica, multiplexa, cifra e envia. Um processo isolado por canal. | `morfeu-worker` (um por canal, unidade systemd `morfeu-worker@<id>`) |
+| **Plano de controle** | API REST, WebSocket, autenticação, banco de dados, alarmes, notificações, auditoria | `morfeu-api` |
+| **Borda** | HTTPS, entrega dos arquivos HLS e da interface web | `nginx` |
+
+```mermaid
+flowchart LR
+    subgraph Fontes
+        SDIin[SDI de entrada<br/>DeckLink]
+        SRTin[SRT caller ou listener]
+        UDPin[UDP/RTP multicast]
+    end
+
+    subgraph Servidor["Servidor Morfeu (Ubuntu Server LTS)"]
+        direction TB
+        subgraph Midia["Plano de mídia — um processo por canal"]
+            W1[morfeu-worker@canal-1]
+            W2[morfeu-worker@canal-2]
+            W3[morfeu-worker@canal-3]
+            W4[morfeu-worker@canal-4]
+        end
+        subgraph Controle["Plano de controle"]
+            API[morfeu-api<br/>REST + WebSocket]
+            DB[(SQLite WAL)]
+            SUP[Supervisor<br/>systemd via D-Bus]
+            NOT[Despachante de notificações<br/>SNMP trap e webhook]
+        end
+        NGX[nginx<br/>HTTPS, UI e HLS]
+        HLS[(NVMe<br/>segmentos HLS)]
+        GPU{{GPU NVIDIA<br/>NVENC e NVDEC}}
+        DL{{DeckLink 8K Pro}}
+    end
+
+    subgraph Destinos
+        SDIout[SDI de saída<br/>switcher]
+        SRTout[SRT para parceiros]
+        UDPout[UDP multicast<br/>mux da emissora]
+        Players[Players HLS<br/>Íris e portal A8SE]
+    end
+
+    SDIin --> DL --> W1
+    SRTin --> W2
+    UDPin --> W3
+    W1 & W2 & W3 & W4 <--> GPU
+    W2 --> DL --> SDIout
+    W1 --> SRTout
+    W3 --> UDPout
+    W1 & W4 --> HLS --> NGX --> Players
+    API <-- IPC por socket Unix --> W1 & W2 & W3 & W4
+    API --> SUP -.inicia e para.-> Midia
+    API <--> DB
+    API --> NOT
+    NGX <--> API
+    Usuarios([Navegador dos operadores]) --> NGX
+    Sistemas([Íris, Chronos e NMS]) --> NGX
+```
+
+---
+
+## 2. Stack tecnológica
+
+| Componente | Escolha | Justificativa | Alternativas descartadas |
+|---|---|---|---|
+| Motor de mídia | **GStreamer 1.24+** com os plugins oficiais e o conjunto `gst-plugins-rs` | Pipelines vivos de longa duração, com ramos adicionados e removidos sem parar o resto (US-2.3); elementos prontos para DeckLink, NVENC/NVDEC, SRT com estatísticas, MPEG-TS com SCTE-35, HLS e troca para slate (`fallbackswitch`); extensível com elementos próprios | **FFmpeg CLI**: um processo por execução, adicionar uma saída exige reiniciar; **libav direto**: tudo teria de ser escrito à mão. Ver ADR-001 |
+| Linguagem (workers e API) | **Rust** (edição 2021, toolchain estável) | Bindings oficiais do GStreamer (`gstreamer-rs`), segurança de memória num processo 24/7, binário único sem runtime, os mesmos tipos de configuração no worker e na API | Python (GIL e pausas no caminho de mídia), Go (bindings GStreamer menos maduros), C/C++ (risco de memória). Ver ADR-002 |
+| Framework web | **axum** + **tokio** | Assíncrono, WebSocket nativo, maduro no ecossistema Rust | actix-web (equivalente; axum tem integração melhor com tower) |
+| Banco de dados | **SQLite em modo WAL** via `sqlx`, com migrations versionadas | Servidor único no MVP; zero administração; backup = copiar um arquivo; transações ACID suficientes para o volume (dezenas de escritas por minuto) | PostgreSQL (mais um serviço para operar sem ganho no MVP; a migração está prevista para a Release 2 de redundância). Ver ADR-003 |
+| Supervisão dos canais | **systemd** (unidades template `morfeu-worker@.service`) | Reinício automático, limite de falhas (5 em 10 min, US-10.3), limites de CPU e memória por canal, logs no journald; os canais sobrevivem a reinícios da API | Supervisor próprio dentro da API (a API viraria ponto único de falha). Ver ADR-004 |
+| Interface web | **React 19 + TypeScript + Vite**, TanStack Query, componentes Radix | Painel com atualização em tempo real; tipagem dos contratos da API gerada a partir do OpenAPI | Interface renderizada no servidor (pior para o painel ao vivo) |
+| Proxy e TLS | **nginx** | Entrega estática eficiente dos segmentos HLS, TLS, limitação de taxa na borda | Servir HLS pela API (desperdiça a API com tráfego de mídia) |
+| Criptografia BISS | **libdvbcsa** (LGPL) via elemento GStreamer próprio | Implementação aberta de DVB-CSA usada há anos em projetos de TV | Implementar o CSA do zero (risco de erro de interoperabilidade) |
+| SNMP | **net-snmp** (`snmptrap`) chamado pelo despachante | Padrão de mercado, compatível com NMS existentes | Crate Rust de SNMP (menos testado para traps v3) |
+| Sincronização de relógio | **chrony** (NTP), com PTP opcional | Horário correto em logs, auditoria e eventos SCTE | — |
+
+### 2.1 Versões mínimas
+
+| Item | Versão |
+|---|---|
+| Ubuntu Server | 24.04 LTS |
+| Kernel | o padrão da 24.04 (HWE permitido) |
+| GStreamer | 1.24 ou mais novo (compilado com `nvcodec`, `decklink`, `srt`) |
+| gst-plugins-rs | versão compatível com o GStreamer instalado (`fallbackswitch`, `hlssink3`, `closedcaption`) |
+| Blackmagic Desktop Video | a mais recente estável no momento da instalação |
+| Driver NVIDIA | ramo de produção mais recente (série 550 ou mais nova) |
+| Rust | estável mais recente, fixado em `rust-toolchain.toml` |
+
+---
+
+## 3. Plano de mídia (`morfeu-worker`)
+
+### 3.1 Um processo por canal
+
+Cada canal roda num processo próprio, iniciado pelo systemd com o identificador do canal. Ao iniciar, o worker:
+
+1. Lê a configuração em `/run/morfeu/channels/<id>/config.json` (escrita pela API de forma atômica, permissão `0600`, já com os segredos decifrados — o diretório `/run` fica só em memória).
+2. Monta o pipeline GStreamer de acordo com o tipo do canal.
+3. Abre o socket de controle `/run/morfeu/channels/<id>/ctl.sock`.
+4. Publica estado, métricas (1 vez por segundo) e eventos pelo socket.
+5. Grava a miniatura de preview em `/run/morfeu/channels/<id>/thumb.jpg`.
+
+A falha de um worker afeta só o próprio canal. O systemd reinicia o processo; a API detecta pelo socket e gera o alarme `CANAL_REINICIADO`.
+
+### 3.2 Pipeline do canal ENCODER (SDI → IP)
+
+```mermaid
+flowchart LR
+    SRC[decklinkvideosrc<br/>decklinkaudiosrc<br/>porta N] --> VANC[Extração VANC<br/>CC 608/708 e SCTE-104]
+    SLATE[Slate<br/>imagem e áudio] --> FB
+    VANC --> FB[fallbackswitch<br/>troca para slate<br/>em até 1 s]
+    FB --> TV{tee de vídeo}
+    TV --> ENC[Encoder principal<br/>NVENC ou x264]
+    TV --> ABR[Escada ABR<br/>escala e NVENC<br/>até 4 perfis]
+    TV --> PRV[Preview<br/>baixa prioridade<br/>JPEG 1 a 5 qps]
+    FB --> AUD[Áudio<br/>seleção de pares<br/>AAC, MP2 ou pass-through<br/>medidores level]
+    ENC --> MUX[mpegtsmux<br/>PSI/SI, PCR, CBR<br/>PID SCTE-35]
+    AUD --> MUX
+    SCTE[Gerador SCTE-35<br/>de SCTE-104, manual ou API] --> MUX
+    SCTE -.força IDR.-> ENC
+    SCTE -.força IDR.-> ABR
+    MUX --> BISS[morfeubiss<br/>DVB-CSA opcional]
+    BISS --> TT{tee de TS}
+    TT --> O1[srtsink]
+    TT --> O2[udpsink / RTP]
+    ABR --> HLSS[hlssink3<br/>com tags CUE e WebVTT]
+    AUD --> HLSS
+```
+
+- Cada saída fica atrás de uma **fila com vazamento** (`queue leaky=downstream`). Uma saída travada descarta os próprios pacotes e não segura o resto (US-2.3).
+- Saídas são adicionadas e removidas **a quente** ligando e desligando ramos do `tee` (US-2.3, fluxo 9 dos User Flows).
+- O **preview** tem a menor prioridade e taxa limitada; se faltar recurso, ele é o primeiro a perder quadros.
+
+### 3.3 Pipeline do canal DECODER (IP → SDI)
+
+```mermaid
+flowchart LR
+    IN[srtsrc ou udpsrc] --> UNB[morfeubiss<br/>decifra opcional]
+    UNB --> DMX[tsdemux<br/>seleção do serviço]
+    DMX --> VD[NVDEC<br/>H.264, HEVC, MPEG-2]
+    DMX --> AD[Decodificação de áudio<br/>ou pass-through SMPTE 337]
+    VD --> CONV[Escala, desentrelaçamento<br/>e conversão de cadência]
+    CONV --> FB[fallbackswitch<br/>congela e depois slate]
+    AD --> FB
+    FB --> OUT[decklinkvideosink<br/>decklinkaudiosink<br/>com CC no VANC<br/>travado na referência]
+    DMX -.opcional.-> TT[Transcodificação<br/>para HLS ou SRT]
+```
+
+- O canal **TRANSCODER** é a combinação: entrada do decoder + caminho de codificação do encoder.
+- O decoder **nunca entrega SDI sem sinal**: com a entrada perdida, congela o último quadro e depois troca para o slate.
+
+### 3.4 Elementos GStreamer próprios
+
+| Elemento | Função | Por que próprio |
+|---|---|---|
+| `morfeubiss` | Cifra e decifra BISS-1/BISS-E sobre pacotes TS de 188 bytes, por PID | Não existe elemento pronto; usa libdvbcsa |
+| `morfeuscte` | Converte SCTE-104 do VANC em SCTE-35, recebe splices manuais/API, força IDR e entrega a seção ao `mpegtsmux` e as tags ao HLS | A lógica de condicionamento é específica do produto |
+| `morfeuvanc` | Extrai pacotes VANC da DeckLink (SCTE-104 e o que o elemento padrão não entregar) | **Somente se** a PoC mostrar que o elemento DeckLink padrão não expõe esses dados |
+
+### 3.5 Estratégia de codificação: NVENC + CPU
+
+| Saída | Codificador | Motivo |
+|---|---|---|
+| HLS (progressivo, todos os perfis) | **NVENC** (`nvh264enc`) | Libera a CPU; o maior volume de sessões |
+| Contribuição progressiva (720p, 1080p) | **NVENC** H.264 ou HEVC | Baixa latência, qualidade boa |
+| Contribuição e distribuição **entrelaçadas** (1080i, padrão do ISDB-Tb) | **x264 na CPU** (`x264enc`, codificação entrelaçada) | ⚠️ **Risco a validar:** pelo que consta da documentação da NVIDIA, gerações recentes de GPU não oferecem codificação por campos. A PoC vai consultar as capacidades da placa; se o NVENC não suportar, o 1080i vai para a CPU |
+| Decodificação | **NVDEC** | Libera a CPU |
+
+**Consequência para o hardware:** se o 1080i for para a CPU, a recomendação de CPU sobe para **24 a 32 núcleos** (estimativa a confirmar no teste de carga da PoC). Ver ADR-005.
+
+### 3.6 Modos de latência
+
+| Modo | Configuração típica | Uso |
+|---|---|---|
+| **Baixa latência** | Sem B-frames, GOP curto, lookahead desligado, buffer de taxa de 1 quadro | Contribuição ao vivo e retorno |
+| **Qualidade** | B-frames, GOP de 1 a 2 s, lookahead ligado | Distribuição e OTT |
+
+### 3.7 Orçamento de capacidade (a validar na PoC)
+
+| Cenário de referência | Sessões NVENC | Núcleos de CPU estimados |
+|---|---|---|
+| 4 encoders 1080i (x264, CPU) + 4 escadas HLS de 3 perfis (NVENC) | 12 | 20 a 28 |
+| 2 encoders + 2 decoders, todos com HLS | 6 a 8 (+2 NVDEC) | 10 a 16 |
+
+A API calcula a capacidade restante antes de salvar um canal (US-9.3) usando uma tabela de custos por operação, ajustada pelos resultados do teste de carga.
+
+---
+
+## 4. Plano de controle (`morfeu-api`)
+
+### 4.1 Módulos internos
+
+```mermaid
+flowchart TB
+    subgraph API["morfeu-api"]
+        HTTP[Rotas REST /api/v1]
+        WS[WebSocket /api/v1/ws]
+        AUTH[Autenticação e RBAC]
+        CH[Serviço de canais<br/>validação, conflitos, capacidade]
+        SUPV[Supervisor<br/>systemd por D-Bus]
+        IPC[Cliente IPC<br/>um socket por worker]
+        STATE[Estado em memória<br/>métricas e estado ao vivo]
+        AL[Motor de alarmes<br/>limites, persistência, histerese]
+        OUT[Outbox de notificações]
+        AUD[Auditoria]
+        MET[Agregador de métricas<br/>1 min e /metrics Prometheus]
+        SEC[Cofre de segredos<br/>AES-256-GCM]
+    end
+    HTTP --> AUTH --> CH
+    CH --> SEC
+    CH --> SUPV
+    CH --> AUD
+    IPC --> STATE --> WS
+    STATE --> AL --> OUT
+    STATE --> MET
+    AL --> WS
+```
+
+### 4.2 Comunicação API ↔ worker
+
+| Direção | Mensagem | Frequência |
+|---|---|---|
+| Worker → API | `state` (mudança de estado do canal ou da saída) | Por evento |
+| Worker → API | `metrics` (bitrate, qps, quadros perdidos, estatísticas SRT, níveis de áudio, presença de CC) | 1 por segundo |
+| Worker → API | `event` (SCTE processado, formato de entrada mudou, cliente SRT conectado) | Por evento |
+| API → Worker | `add_output`, `remove_output`, `update_output` | Por ação do usuário |
+| API → Worker | `splice` (iniciar ou encerrar break) | Por ação do usuário ou da API |
+| API → Worker | `ping` | A cada 2 s (sem resposta em 6 s → canal considerado travado) |
+
+Formato: JSON delimitado por quebra de linha sobre socket Unix, com campo `v` (versão do protocolo) e `id` de correlação para comandos. Os tipos ficam no crate compartilhado `morfeu-proto`.
+
+### 4.3 Estratégia de cache
+
+| Dado | Onde fica | Por quê |
+|---|---|---|
+| Estado e métricas ao vivo | Memória da API (estrutura por canal) | Atualiza 1 vez por segundo; não precisa ir ao disco |
+| Métricas históricas (24 h a 7 dias) | Tabela `metric_minute` no SQLite | Gráficos de 24 h (US-9.3) sem serviço extra |
+| Configuração de canais | SQLite, com leitura direta (sem cache) | Volume pequeno; leitura direta evita inconsistência |
+| Miniaturas | Arquivo em `/run` lido sob demanda, `Cache-Control: max-age=1` | Sem custo de processamento na API |
+| Segmentos HLS | Disco NVMe, servidos pelo nginx | Playlist `max-age=1`; segmentos `max-age=3600, immutable` |
+
+**Redis não é necessário no MVP:** há um único servidor e todo o estado volátil cabe na memória da API.
+
+### 4.4 Filas e mensageria
+
+| Necessidade | Solução | Garantia |
+|---|---|---|
+| Eventos internos (métricas, alarmes) | Canais `tokio::broadcast` em memória | Melhor esforço; quem chegar tarde perde a amostra |
+| Notificações (SNMP trap, webhook) | **Outbox transacional** na tabela `notification_outbox` | Pelo menos uma entrega, com até 3 novas tentativas (US-9.2) |
+| Comandos para workers | Socket Unix com confirmação | Resposta síncrona ou timeout de 5 s |
+
+**Sem Kafka, RabbitMQ ou NATS no MVP:** são componentes extras para operar e não resolvem um problema que o servidor único tenha.
+
+---
+
+## 5. Integrações externas
+
+| Sistema | Direção | Interface | Observação |
+|---|---|---|---|
+| Íris | Íris → Morfeu | API REST (token de integração) + HLS/SRT | Descobre canais e URLs (US-5.2) |
+| Chronos | Chronos → Morfeu | Saída UDP/SRT de um canal | Gravação do que foi enviado |
+| NMS / monitoramento | Morfeu → NMS | SNMP trap v2c/v3 + `/metrics` Prometheus | MIB própria publicada em `docs/` na Fase 6 |
+| Equipe técnica | Morfeu → webhook | HTTP POST JSON | Pode alimentar WhatsApp/e-mail por uma automação externa |
+| Playout | Playout → Morfeu | SCTE-104 no VANC do SDI ou chamada de API | Premissa da §10.3 do PRD |
+| Kit de externa | Kit → Morfeu | SRT caller | Stream ID e passphrase por evento |
+
+---
+
+## 6. Armazenamento em disco
+
+| Caminho | Conteúdo | Tipo |
+|---|---|---|
+| `/var/lib/morfeu/morfeu.db` | Banco SQLite | NVMe, com backup diário |
+| `/var/lib/morfeu/slates/` | Imagens e áudios de slate | NVMe |
+| `/var/lib/morfeu/hls/<canal>/` | Segmentos e playlists HLS | NVMe dedicado ou partição separada |
+| `/etc/morfeu/morfeu.toml` | Configuração do servidor | Disco |
+| `/etc/morfeu/master.key` | Chave mestra do cofre de segredos | Disco, `0400`, dono `morfeu` (ou credencial do systemd com TPM) |
+| `/run/morfeu/channels/<id>/` | Configuração ativa, socket de controle, miniatura | Memória (tmpfs) |
+
+---
+
+## 7. Topologia de rede
+
+```mermaid
+flowchart LR
+    subgraph Gestao["Rede de gestão (1 GbE)"]
+        OPS[Operadores e engenharia]
+        NMS[NMS]
+    end
+    subgraph Midia["Rede de mídia (2 × 10 GbE)"]
+        MUX[Mux e modulador]
+        SW[Encoders e IRDs]
+    end
+    subgraph Internet["Internet (via firewall)"]
+        KIT[Kits de externa]
+        PARC[Parceiros]
+    end
+    M[Servidor Morfeu]
+    OPS -- HTTPS 443 --> M
+    NMS -- SNMP 162 e /metrics --> M
+    M -- UDP multicast --> MUX
+    M <-- SRT/UDP --> SW
+    KIT -- SRT portas listener --> FW[Firewall da emissora<br/>NAT só das portas SRT] --> M
+    M -- SRT caller --> FW --> PARC
+```
+
+- A interface web **nunca** fica exposta para a internet. Para a internet, só as portas SRT configuradas, de preferência com lista de IPs permitidos.
+- O multicast sai apenas pelas interfaces marcadas como "mídia" (US-1.2).
+
+---
+
+## 8. Atualização e implantação
+
+- **Pacote `.deb`** com binários, unidades systemd, configuração do nginx e migrations. Instalação nativa, não em container, para acesso direto à DeckLink e à GPU sem camadas extras.
+- **Atualização sem derrubar o ar:** a atualização reinicia só a `morfeu-api`. Os workers em execução continuam com o binário antigo até o próximo reinício do canal, que o operador agenda.
+- **Docker Compose** é usado **só no desenvolvimento e na CI**, com fontes de teste (`videotestsrc`, arquivos TS de referência) no lugar da DeckLink.
+- **Modo emulação** (para rodar no notebook, como no Chronos e no Sentinela): os workers usam fontes de teste e codificação por software, sem DeckLink nem GPU.
+
+---
+
+## 9. Prova de conceito (primeiro marco da Fase 4)
+
+Antes de desenvolver o produto, um marco curto verifica os riscos técnicos:
+
+| # | Verificação | Critério de sucesso |
+|---|---|---|
+| 1 | Latência SDI → SRT → SDI numa LAN | ≤ 400 ms glass-to-glass |
+| 2 | Codificação 1080i: capacidades do NVENC na GPU escolhida × x264 | Decisão registrada no ADR-005 |
+| 3 | Capacidade: 4 canais com todas as saídas | CPU < 70% e GPU < 80% por 1 h |
+| 4 | Extração de SCTE-104 e CC do VANC da DeckLink | Mensagens lidas e CC exibido num decoder de referência |
+| 5 | BISS-1 com libdvbcsa × IRD comercial | IRD decodifica o sinal cifrado |
+| 6 | Troca para slate e volta | ≤ 1 s, sem erro TR 101 290 de prioridade 1 |
+
+Se algum item falhar, a arquitetura é revista **antes** do desenvolvimento das funcionalidades.
+
+---
+
+## 10. Estrutura do repositório (prévia; detalhada na Fase 3)
+
+```
+Morfeu/
+├── crates/
+│   ├── morfeu-proto/      # tipos de configuração e mensagens IPC
+│   ├── morfeu-core/       # validação, conflitos, capacidade
+│   ├── morfeu-worker/     # binário do plano de mídia
+│   ├── morfeu-api/        # binário do plano de controle
+│   └── gst-morfeu/        # elementos GStreamer próprios (biss, scte, vanc)
+├── web/                   # interface React
+├── packaging/             # .deb, systemd, nginx
+├── deploy/dev/            # Docker Compose de desenvolvimento
+├── tests/fixtures/        # TS e sinais de referência
+├── docs/
+└── STATUS.md
+```
