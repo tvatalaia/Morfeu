@@ -1,0 +1,18 @@
+# Prova de conceito do Lote A (marco M1). NÃO vai para produção.
+# Workspace separado: as regras de lint do produto não se aplicam aqui.
+[workspace]
+
+[package]
+name = "morfeu-poc"
+version = "0.0.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+gst = { package = "gstreamer", version = "0.23", features = ["v1_24"] }
+gst-plugin-fallbackswitch = { version = "0.13", default-features = false }
+anyhow = "1"
+libc = "0.2"
+
+[build-dependencies]
+pkg-config = "0.3"
