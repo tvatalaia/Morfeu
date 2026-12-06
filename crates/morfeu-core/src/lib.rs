@@ -4,6 +4,9 @@
 //! Nada aqui acessa disco, rede ou relógio do sistema, para que todas as regras
 //! sejam testáveis com testes unitários rápidos.
 
+pub mod capacity;
+pub mod conflicts;
+pub mod state;
 pub mod validation;
 
 /// Versão do pacote, exposta para a API e os workers.
