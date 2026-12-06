@@ -1,8 +1,10 @@
-//! Regras de negócio puras (sem E/S) do Morfeu.
+//! Regras de negócio puras (sem E/S) do Morfeu: validação de canais, conflitos
+//! de rede e de portas SDI, estimativa de capacidade e máquina de estados.
 //!
-//! Validação de configuração, detecção de conflitos e estimativa de capacidade
-//! entram nos marcos M2 e M5 (ver `EXECUTION_PLAN.md`). Este crate não faz
-//! E/S, para que todas as regras sejam testáveis em testes unitários rápidos.
+//! Nada aqui acessa disco, rede ou relógio do sistema, para que todas as regras
+//! sejam testáveis com testes unitários rápidos.
+
+pub mod validation;
 
 /// Versão do pacote, exposta para a API e os workers.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
