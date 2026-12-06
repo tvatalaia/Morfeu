@@ -2,9 +2,9 @@
 
 > Fonte única da verdade do projeto. Em um novo contexto, leia este arquivo e a pasta `/docs` antes de qualquer ação.
 
-**Última atualização:** 2026-12-06 (Fase 4 — Lote A)
+**Última atualização:** 2026-12-06 (Fase 4 — Lote A + M2)
 **Fase atual:** 4 — Desenvolvimento · **Lote A** (marco M1, prova de conceito)
-**Situação:** 💻 Tarefas em emulação concluídas (T1.1–T1.5) · ⏸️ Tarefas no servidor (T1.6–T1.10) aguardando o hardware
+**Situação:** Lote A: 💻 T1.1–T1.5 concluídas · ⏸️ T1.6–T1.10 aguardando o servidor. **M2 (Lote B) concluído** em emulação, adiantado a pedido do usuário.
 
 ---
 
@@ -26,7 +26,7 @@
 
 - [ ] **Servidor de referência** com DeckLink e GPU para as tarefas T1.6 a T1.10 (fecham o Lote A)
 - [ ] Criar o repositório privado `tvatalaia/Morfeu` no GitHub e avisar; o histórico Git local está pronto para envio
-- [ ] Aprovar o ADR-006 (parâmetros fixos do mux TS), nascido da PoC
+- [ ] Aprovar o ADR-006 (parâmetros fixos do mux TS), nascido da PoC — **já aplicado provisoriamente** na validação da taxa do TS (T2.5)
 
 ## Lote A — prova de conceito (M1)
 
@@ -41,6 +41,28 @@
 
 Achados: A1 (crash do `mpegtsmux` com PCR curto → ADR-006), A2 (x264 em 4:4:4), A3 (TS para durante a espera do slate), A4 (marcação BISS de pacotes curtos), A5 (enchimento no PID de vídeo), A6 (`timeoverlay` ausente).
 
+## Marco M2 — Domínio (Lote B)
+
+| Tarefa | Situação | Onde |
+|---|---|---|
+| T2.1 Tipos de configuração do canal | ✅ | `morfeu-proto::config` |
+| T2.2 Entradas, saídas e segredo mascarado | ✅ | `morfeu-proto::{io, secret}` |
+| T2.3 Mensagens IPC e enquadramento por linha | ✅ | `morfeu-proto::ipc` |
+| T2.4 Validação de faixas com erro por campo | ✅ | `morfeu-core::validation` |
+| T2.5 PIDs e taxa do TS (folga de 10%, ADR-006) | ✅ | `morfeu-core::validation` |
+| T2.6 Validação de áudio | ✅ | `morfeu-core::validation` |
+| T2.7 Conflitos de rede e de porta SDI | ✅ | `morfeu-core::conflicts` |
+| T2.8 Estimador de capacidade (custos provisórios) | ✅ | `morfeu-core::capacity` |
+| T2.9 Máquina de estados e watchdog | ✅ | `morfeu-core::state` |
+
+Testes: 25 no `morfeu-proto` e 85 no `morfeu-core` (51 de validação, 12 de conflitos, 9 de capacidade, 13 de estados).
+
+Decisões tomadas na implementação:
+- Recepção multicast é compartilhável; SRT e UDP unicast na mesma porta conflitam (doc do banco atualizado).
+- Novo campo `scte.manual` para aceitar breaks manuais e pela API (OpenAPI atualizado).
+- Pass-through de áudio entra no cálculo do mux como 640 kbit/s (pior caso AC-3 5.1).
+- Custos de capacidade **provisórios**: com eles, 4 canais 1080i com HLS de 3 perfis cabem em 24 núcleos e não cabem em 16. Recalibrar no T1.10.
+
 ## Progresso por fase
 
 | Fase | Entregáveis | Estado |
@@ -48,7 +70,7 @@ Achados: A1 (crash do `mpegtsmux` com PCR curto → ADR-006), A2 (x264 em 4:4:4)
 | 1 — Produto | `docs/01-produto/PRD.md`, `USER_STORIES.md`, `USER_FLOWS.md` | ✅ Aprovada em 2026-12-06 |
 | 2 — Arquitetura | `ARCHITECTURE.md`, `DATABASE_SCHEMA.md`, `API_SPEC.md` + `openapi.yaml`, `SECURITY_AND_COMPLIANCE.md`, `ADR/001–005` | ✅ Aprovada em 2026-12-06 |
 | 3 — Planejamento | `EXECUTION_PLAN.md`, `CONTRIBUTING.md`, `STYLE_GUIDE.md`, setup do repositório | ✅ Aprovada em 2026-12-06 |
-| 4 — Desenvolvimento | Milestones do plano de execução | 🔄 Lote A em andamento (5 de 10 tarefas) |
+| 4 — Desenvolvimento | Milestones do plano de execução | 🔄 Lote A: 5 de 10 tarefas · Lote B: M2 concluído (9 de 45 tarefas) |
 | 5 — QA | `TEST_REPORT.md`, auditoria de segurança | ⬜ Não iniciada |
 | 6 — Operação | CI/CD, `DEPLOYMENT_GUIDE.md`, `OBSERVABILITY.md`, `RUNBOOK.md`, `USER_MANUAL.md` | ⬜ Não iniciada |
 
@@ -77,4 +99,4 @@ Ubuntu 24.04, GStreamer 1.24.2, Rust estável 1.97, Node 22, x264, libdvbcsa, TS
 
 ## Próximo passo
 
-Com o servidor disponível: T1.6 a T1.10 e fechamento do Lote A (validação com você). Enquanto isso, se você autorizar, posso adiantar o marco M2 (tipos, validação e regras de domínio), que roda todo em emulação e não depende dos resultados pendentes da PoC.
+Sem depender do servidor: **M3** (API base: banco SQLite, login, perfis de acesso, auditoria). Com o servidor: T1.6 a T1.10 para fechar o Lote A.

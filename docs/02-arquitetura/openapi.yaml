@@ -439,8 +439,12 @@ components:
         scte:
           type: object
           properties:
-            from_scte104: {type: boolean}
-            auto_return: {type: boolean}
+            from_scte104: {type: boolean, default: false}
+            auto_return: {type: boolean, default: true}
+            manual:
+              type: boolean
+              default: false
+              description: Aceita breaks manuais e pela API (US-6.2)
         captions:
           type: object
           properties:

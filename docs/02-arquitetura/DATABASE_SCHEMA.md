@@ -204,7 +204,8 @@ Tabela central para **impedir conflitos** de porta e destino (US-2.3, US-3.1).
 Índices de unicidade:
 - `UNIQUE (proto, port) WHERE mode = 'listen' AND active = 1` — duas escutas na mesma porta são proibidas.
 - `UNIQUE (dest_addr, port) WHERE mode = 'send' AND active = 1 AND is_multicast = 1` — dois canais no mesmo grupo multicast e porta são proibidos.
-- `UNIQUE (dest_addr, port) WHERE mode = 'receive' AND active = 1`.
+- Recepção multicast **não** é exclusiva: dois decoders podem receber o mesmo grupo. Recepção unicast ocupa a porta local e é registrada como `listen`.
+- SRT roda sobre UDP: uma escuta SRT e uma recepção UDP unicast na mesma porta também conflitam (regra em `morfeu-core::conflicts`).
 
 ### 3.3 Canais
 
@@ -239,7 +240,7 @@ Exemplo de `config` (encoder):
   "ts": {"tsid": 1, "onid": 1, "service_id": 1, "service_name": "TV Atalaia",
          "provider": "Sistema Atalaia", "pmt_pid": 256, "pcr_pid": 257,
          "video_pid": 257, "scte35_pid": 500, "mux_rate_kbps": 14000},
-  "scte": {"from_scte104": true, "auto_return": true},
+  "scte": {"from_scte104": true, "auto_return": true, "manual": true},
   "captions": {"passthrough_608_708": true, "webvtt": true, "absence_alarm_s": 30},
   "input_loss": {"freeze_ms": 2000, "then": "slate"}
 }
