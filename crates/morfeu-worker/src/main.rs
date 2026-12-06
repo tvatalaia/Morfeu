@@ -1,26 +1,82 @@
 //! Binário `morfeu-worker`.
 //!
-//! Uso nesta fase:
 //! - `morfeu-worker --version`
 //! - `morfeu-worker check` — lista os elementos GStreamer exigidos.
+//! - `morfeu-worker run <config.json>` — põe o canal no ar (usado pelo systemd).
+//!
+//! Códigos de saída: 0 parado a pedido, 2 configuração inválida, 3 não entrou no ar
+//! em 10 s, 4 erro do pipeline, 5 falha ao iniciar.
 
 use std::process::ExitCode;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
 
-use morfeu_worker::{check_elements, REQUIRED_EMULATION, REQUIRED_PRODUCTION};
+use morfeu_proto::worker::{WorkerConfig, WORKER_CONFIG_VERSION};
+use morfeu_worker::{check_elements, runtime, REQUIRED_EMULATION, REQUIRED_PRODUCTION};
 
 fn main() -> ExitCode {
-    let arg = std::env::args().nth(1);
-    match arg.as_deref() {
+    let args: Vec<String> = std::env::args().collect();
+    match args.get(1).map(String::as_str) {
         Some("--version") => {
             println!("morfeu-worker {}", morfeu_core::VERSION);
             ExitCode::SUCCESS
         }
         Some("check") => check(),
-        _ => {
-            eprintln!("uso: morfeu-worker [--version | check]");
-            ExitCode::from(2)
+        Some("run") => match args.get(2) {
+            Some(path) => run(path),
+            None => usage(),
+        },
+        _ => usage(),
+    }
+}
+
+fn usage() -> ExitCode {
+    eprintln!("uso: morfeu-worker [--version | check | run <config.json>]");
+    ExitCode::from(2)
+}
+
+fn run(path: &str) -> ExitCode {
+    let cfg: WorkerConfig = match std::fs::read(path)
+        .map_err(|e| e.to_string())
+        .and_then(|b| serde_json::from_slice(&b).map_err(|e| e.to_string()))
+    {
+        Ok(c) => c,
+        Err(e) => {
+            eprintln!("morfeu-worker: configuração inválida em {path}: {e}");
+            return ExitCode::from(2);
+        }
+    };
+    if cfg.v != WORKER_CONFIG_VERSION {
+        eprintln!("morfeu-worker: versão de configuração {} não suportada (esperada {WORKER_CONFIG_VERSION})", cfg.v);
+        return ExitCode::from(2);
+    }
+    let term = Arc::new(AtomicBool::new(false));
+    for sig in [signal_hook::consts::SIGTERM, signal_hook::consts::SIGINT] {
+        if let Err(e) = signal_hook::flag::register(sig, Arc::clone(&term)) {
+            eprintln!("morfeu-worker: não foi possível tratar o sinal {sig}: {e}");
         }
     }
+    let handle = match runtime::start(&cfg) {
+        Ok(h) => h,
+        Err(e) => {
+            eprintln!(
+                "morfeu-worker: falha ao iniciar o canal {}: {e}",
+                cfg.channel_id
+            );
+            return ExitCode::from(5);
+        }
+    };
+    eprintln!(
+        "morfeu-worker: canal {} iniciando (socket {})",
+        cfg.channel_id,
+        handle.socket.display()
+    );
+    let exit = handle.wait_with(|| term.load(Ordering::SeqCst));
+    eprintln!(
+        "morfeu-worker: canal {} encerrado: {exit:?}",
+        cfg.channel_id
+    );
+    ExitCode::from(exit.code())
 }
 
 fn check() -> ExitCode {

@@ -24,6 +24,8 @@ axum = { version = "0.8", features = ["macros"] }
 tower = { version = "0.5", features = ["util"] }
 http-body-util = "0.1"
 gstreamer = { version = "0.23", features = ["v1_24"] }
+gstreamer-app = { version = "0.23", features = ["v1_24"] }
+gst-plugin-fallbackswitch = { version = "0.13", default-features = false }
 sqlx = { version = "0.8", default-features = false, features = ["runtime-tokio", "sqlite", "migrate", "macros", "json"] }
 argon2 = "0.5"
 rand = "0.8"
@@ -31,6 +33,7 @@ sha2 = "0.10"
 hex = "0.4"
 base64 = "0.22"
 uuid = { version = "1", features = ["v7"] }
+signal-hook = "0.3"
 time = { version = "0.3", features = ["formatting", "parsing", "macros", "serde"] }
 axum-extra = { version = "0.10", features = ["cookie"] }
 

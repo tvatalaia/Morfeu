@@ -1,26 +1,43 @@
-//! Biblioteca do worker de mídia.
+//! Plano de mídia do Morfeu: um processo por canal (ARCHITECTURE §3, ADR-004).
 //!
-//! Nesta fase: verificação dos elementos GStreamer exigidos e um pipeline de
-//! teste montado pela API do GStreamer (nunca por texto de `gst-launch`, ver
-//! `SECURITY_AND_COMPLIANCE.md` §6, A03).
+//! - [`pipeline`]: montagem do pipeline GStreamer pela API (nunca por texto).
+//! - [`runtime`]: ciclo de vida, métricas, congelamento e encerramento limpo.
+//! - [`ipc`]: socket Unix de controle.
+//!
+//! O worker escreve diagnósticos no stderr, que o systemd leva ao journald.
+
+pub mod ipc;
+pub mod pipeline;
+pub mod runtime;
+pub mod shared;
 
 use anyhow::{bail, Context, Result};
 use gstreamer as gst;
 use gstreamer::prelude::*;
 
 /// Elementos obrigatórios para o modo emulação (sem DeckLink nem GPU).
-pub const REQUIRED_EMULATION: &[&str] = &["videotestsrc", "audiotestsrc", "mpegtsmux", "tsdemux"];
+pub const REQUIRED_EMULATION: &[&str] = &[
+    "videotestsrc",
+    "audiotestsrc",
+    "x264enc",
+    "avenc_aac",
+    "mpegtsmux",
+    "tsdemux",
+    "udpsink",
+    "fallbackswitch",
+    "jpegenc",
+    "level",
+];
 
 /// Elementos necessários em produção. A ausência gera aviso, não erro, até o marco M15.
 pub const REQUIRED_PRODUCTION: &[&str] = &[
     "decklinkvideosrc",
     "decklinkvideosink",
     "nvh264enc",
-    "x264enc",
     "srtsink",
     "srtsrc",
-    "fallbackswitch",
     "hlssink3",
+    "fdkaacenc",
 ];
 
 /// Resultado da verificação de elementos.
@@ -32,12 +49,13 @@ pub struct ElementReport {
     pub missing: Vec<&'static str>,
 }
 
-/// Verifica quais elementos da lista estão registrados no GStreamer.
+/// Verifica quais elementos da lista estão registrados no GStreamer
+/// (incluindo os embutidos no binário, como o `fallbackswitch`).
 ///
 /// # Errors
 /// Retorna erro se o GStreamer não inicializar.
 pub fn check_elements(names: &[&'static str]) -> Result<ElementReport> {
-    gst::init().context("falha ao inicializar o GStreamer")?;
+    runtime::init_gst().context("falha ao inicializar o GStreamer")?;
     let mut report = ElementReport::default();
     for &name in names {
         if gst::ElementFactory::find(name).is_some() {

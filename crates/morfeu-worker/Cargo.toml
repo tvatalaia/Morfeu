@@ -9,8 +9,15 @@ publish.workspace = true
 
 [dependencies]
 morfeu-core.workspace = true
+morfeu-proto.workspace = true
 gstreamer.workspace = true
+gstreamer-app.workspace = true
+gst-plugin-fallbackswitch.workspace = true
 anyhow.workspace = true
+thiserror.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+signal-hook.workspace = true
 
 [lints]
 workspace = true

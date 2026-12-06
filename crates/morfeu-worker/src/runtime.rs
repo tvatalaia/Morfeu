@@ -1,0 +1,329 @@
+//! Ciclo de vida do worker: monta, põe no ar, publica métricas, alimenta o
+//! congelamento e encerra de forma limpa.
+
+use std::collections::BTreeMap;
+use std::path::PathBuf;
+use std::sync::atomic::Ordering;
+use std::sync::Arc;
+use std::thread::JoinHandle;
+use std::time::{Duration, Instant};
+
+use gstreamer as gst;
+use gstreamer::prelude::*;
+use morfeu_core::state::ChannelEvent;
+use morfeu_proto::ipc::{Event, Metrics, OutputMetrics, OutputState, WorkerMessage};
+use morfeu_proto::state::ChannelState;
+use morfeu_proto::worker::WorkerConfig;
+
+use crate::pipeline::{build, BuildError, Built};
+use crate::shared::{lock, Shared};
+
+/// Prazo para o pipeline entrar no ar (US-2.1).
+pub const START_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// Como o worker terminou (vira o código de saída do processo).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Exit {
+    /// Encerrado a pedido. Código 0.
+    Stopped,
+    /// Não entrou no ar a tempo. Código 3.
+    StartTimeout,
+    /// Erro do pipeline. Código 4.
+    PipelineError(String),
+}
+
+impl Exit {
+    /// Código de saída do processo.
+    #[must_use]
+    pub fn code(&self) -> u8 {
+        match self {
+            Self::Stopped => 0,
+            Self::StartTimeout => 3,
+            Self::PipelineError(_) => 4,
+        }
+    }
+}
+
+/// Erro ao iniciar.
+#[derive(Debug, thiserror::Error)]
+pub enum StartError {
+    /// Montagem.
+    #[error(transparent)]
+    Build(#[from] BuildError),
+    /// Sistema (socket, diretório).
+    #[error("E/S: {0}")]
+    Io(#[from] std::io::Error),
+    /// GStreamer.
+    #[error("GStreamer: {0}")]
+    Gst(String),
+}
+
+/// Worker em execução.
+#[derive(Debug)]
+pub struct WorkerHandle {
+    /// Estado compartilhado.
+    pub shared: Arc<Shared>,
+    /// Socket de controle.
+    pub socket: PathBuf,
+    pipeline: gst::Pipeline,
+    threads: Vec<JoinHandle<()>>,
+    started: Instant,
+}
+
+/// Inicializa o GStreamer e registra os elementos Rust embutidos no binário.
+///
+/// # Errors
+/// Falha do GStreamer.
+pub fn init_gst() -> Result<(), StartError> {
+    gst::init().map_err(|e| StartError::Gst(e.to_string()))?;
+    gstfallbackswitch::plugin_register_static().map_err(|e| StartError::Gst(e.to_string()))?;
+    Ok(())
+}
+
+/// Monta e põe o canal no ar.
+///
+/// # Errors
+/// [`StartError`] se a montagem ou o socket falharem.
+pub fn start(cfg: &WorkerConfig) -> Result<WorkerHandle, StartError> {
+    init_gst()?;
+    std::fs::create_dir_all(&cfg.run_dir)?;
+    let sh = Arc::new(Shared::new(cfg.emulation, cfg.spec.config.audio.len()));
+    let Built {
+        pipeline,
+        freeze_src,
+        frame_duration,
+    } = build(cfg, &sh)?;
+
+    let mut threads = vec![crate::ipc::serve(&cfg.socket_path(), Arc::clone(&sh))?];
+    threads.push(bus_thread(&pipeline, &sh)?);
+    threads.push(metrics_thread(cfg, &sh));
+    threads.push(freeze_thread(
+        freeze_src,
+        frame_duration,
+        cfg.spec.config.input_loss.freeze_ms,
+        &sh,
+    ));
+
+    pipeline
+        .set_state(gst::State::Playing)
+        .map_err(|e| StartError::Gst(e.to_string()))?;
+    Ok(WorkerHandle {
+        shared: sh,
+        socket: cfg.socket_path(),
+        pipeline,
+        threads,
+        started: Instant::now(),
+    })
+}
+
+impl WorkerHandle {
+    /// Bloqueia até o encerramento (pedido por IPC, erro ou prazo de início).
+    #[must_use]
+    pub fn wait(self) -> Exit {
+        self.wait_with(|| false)
+    }
+
+    /// Como [`Self::wait`], mas também encerra quando `stop()` devolver verdadeiro (SIGTERM).
+    pub fn wait_with(self, stop: impl Fn() -> bool) -> Exit {
+        let sh = Arc::clone(&self.shared);
+        loop {
+            if let Some(err) = lock(&sh.fatal).clone() {
+                return self.finish(Exit::PipelineError(err));
+            }
+            if sh.state() == ChannelState::Starting && self.started.elapsed() > START_TIMEOUT {
+                sh.transition(
+                    ChannelEvent::StartTimeout,
+                    Some("pipeline não entrou no ar em 10 s".into()),
+                );
+                return self.finish(Exit::StartTimeout);
+            }
+            if sh.shutdown.load(Ordering::SeqCst) || stop() {
+                return self.finish(Exit::Stopped);
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    }
+
+    /// Pede o encerramento (equivale ao comando IPC `shutdown`).
+    pub fn request_shutdown(&self) {
+        self.shared.shutdown.store(true, Ordering::SeqCst);
+    }
+
+    fn finish(self, exit: Exit) -> Exit {
+        let sh = &self.shared;
+        if exit == Exit::Stopped {
+            sh.transition(ChannelEvent::Stop, None);
+            // EOS limpo: o mux fecha os pacotes pendentes antes de parar
+            self.pipeline.send_event(gst::event::Eos::new());
+            let deadline = Instant::now() + Duration::from_secs(5);
+            while !sh.eos.load(Ordering::SeqCst) && Instant::now() < deadline {
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            sh.transition(ChannelEvent::Stopped, None);
+        }
+        let _ = self.pipeline.set_state(gst::State::Null);
+        sh.shutdown.store(true, Ordering::SeqCst);
+        for t in self.threads {
+            let _ = t.join();
+        }
+        let _ = std::fs::remove_file(&self.socket);
+        exit
+    }
+}
+
+fn bus_thread(pipeline: &gst::Pipeline, sh: &Arc<Shared>) -> Result<JoinHandle<()>, StartError> {
+    let bus = pipeline
+        .bus()
+        .ok_or_else(|| StartError::Gst("pipeline sem barramento".into()))?;
+    let sh = Arc::clone(sh);
+    Ok(std::thread::spawn(move || {
+        while !sh.shutdown.load(Ordering::SeqCst) {
+            let Some(msg) = bus.timed_pop(gst::ClockTime::from_mseconds(100)) else {
+                continue;
+            };
+            match msg.view() {
+                gst::MessageView::Eos(_) => sh.eos.store(true, Ordering::SeqCst),
+                gst::MessageView::Error(e) => {
+                    let src = e.src().map(|s| s.name().to_string()).unwrap_or_default();
+                    *lock(&sh.fatal) = Some(format!("{src}: {}", e.error()));
+                }
+                gst::MessageView::Element(el) => record_level(el, &sh),
+                _ => {}
+            }
+        }
+    }))
+}
+
+fn record_level(el: &gst::message::Element, sh: &Shared) {
+    let Some(s) = el.structure() else { return };
+    if s.name() != "level" {
+        return;
+    }
+    let Some(idx) = el.src().and_then(|src| {
+        src.name()
+            .strip_prefix("level_")
+            .and_then(|n| n.parse::<usize>().ok())
+    }) else {
+        return;
+    };
+    let Ok(peaks) = s.get::<gst::glib::ValueArray>("peak") else {
+        return;
+    };
+    let peak = peaks
+        .iter()
+        .filter_map(|v| v.get::<f64>().ok())
+        .fold(f64::NEG_INFINITY, f64::max);
+    if let Some(slot) = lock(&sh.audio_peaks).get_mut(idx) {
+        *slot = peak;
+    }
+}
+
+fn metrics_thread(cfg: &WorkerConfig, sh: &Arc<Shared>) -> JoinHandle<()> {
+    let sh = Arc::clone(sh);
+    let ids: Vec<String> = cfg
+        .spec
+        .outputs
+        .iter()
+        .enumerate()
+        .map(|(i, o)| o.id.clone().unwrap_or_else(|| format!("o{i}")))
+        .collect();
+    let disabled: Vec<bool> = cfg.spec.outputs.iter().map(|o| !o.enabled).collect();
+    std::thread::spawn(move || {
+        let mut last_frames = 0u64;
+        let mut last_bytes: BTreeMap<String, u64> = BTreeMap::new();
+        let mut last_t = Instant::now();
+        while !sh.shutdown.load(Ordering::SeqCst) {
+            std::thread::sleep(Duration::from_millis(100));
+            let dt = last_t.elapsed();
+            if dt < Duration::from_secs(1) {
+                continue;
+            }
+            last_t = Instant::now();
+            let secs = dt.as_secs_f64();
+            let frames = sh.frames.load(Ordering::Relaxed);
+            #[allow(clippy::cast_precision_loss)]
+            let fps = (frames - last_frames) as f64 / secs;
+            last_frames = frames;
+
+            let bytes = lock(&sh.output_bytes).clone();
+            let errors = lock(&sh.output_errors).clone();
+            let mut outputs = BTreeMap::new();
+            for (id, off) in ids.iter().zip(&disabled) {
+                let now = bytes.get(id).copied().unwrap_or(0);
+                let before = last_bytes.get(id).copied().unwrap_or(0);
+                #[allow(clippy::cast_precision_loss)]
+                let kbps = (now - before) as f64 * 8.0 / 1000.0 / secs;
+                let state = if *off {
+                    OutputState::Disabled
+                } else if errors.contains_key(id) {
+                    OutputState::Error
+                } else {
+                    OutputState::Sending
+                };
+                outputs.insert(
+                    id.clone(),
+                    OutputMetrics {
+                        state,
+                        bitrate_kbps: kbps,
+                        srt: None,
+                    },
+                );
+            }
+            last_bytes = bytes;
+
+            let m = Metrics {
+                input_present: sh.input_present.load(Ordering::SeqCst),
+                input_format: None,
+                input_bitrate_kbps: None,
+                input_srt: None,
+                fps,
+                dropped_frames: 0,
+                captions_present: false,
+                audio_peak_dbfs: lock(&sh.audio_peaks).clone(),
+                outputs,
+            };
+            sh.broadcast(None, &WorkerMessage::Event(Event::Metrics(m)));
+        }
+    })
+}
+
+/// Repete o último quadro ao vivo enquanto a queda durar menos que `freeze_ms`.
+/// Depois disso para de alimentar, e o `fallbackswitch` cai para o slate.
+fn freeze_thread(
+    src: gstreamer_app::AppSrc,
+    frame: Duration,
+    freeze_ms: u32,
+    sh: &Arc<Shared>,
+) -> JoinHandle<()> {
+    let sh = Arc::clone(sh);
+    let window = Duration::from_millis(u64::from(freeze_ms));
+    std::thread::spawn(move || {
+        let mut next = Instant::now();
+        while !sh.shutdown.load(Ordering::SeqCst) {
+            next += frame;
+            let now = Instant::now();
+            if next > now {
+                std::thread::sleep(next - now);
+            } else {
+                next = now;
+            }
+            let recent = lock(&sh.last_live_at).is_some_and(|t| t.elapsed() < window);
+            if !recent {
+                continue;
+            }
+            let Some(buf) = lock(&sh.last_frame).clone() else {
+                continue;
+            };
+            let mut copy = buf.copy();
+            {
+                let b = copy.make_mut();
+                b.set_pts(gst::ClockTime::NONE);
+                b.set_dts(gst::ClockTime::NONE);
+                b.set_duration(gst::ClockTime::NONE);
+            }
+            if src.push_buffer(copy).is_err() {
+                break;
+            }
+        }
+    })
+}

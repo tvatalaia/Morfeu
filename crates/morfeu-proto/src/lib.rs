@@ -8,5 +8,6 @@ pub mod io;
 pub mod ipc;
 pub mod secret;
 pub mod state;
+pub mod worker;
 
 pub use ipc::{Envelope, IPC_PROTOCOL_VERSION};

@@ -79,6 +79,11 @@ pub enum Command {
     },
     /// Encerra o pipeline de forma limpa.
     Shutdown,
+    /// **Só em modo emulação:** simula a presença ou a perda da entrada (testes da troca para slate).
+    EmulateInput {
+        /// Entrada presente.
+        present: bool,
+    },
 }
 
 /// Direção do splice.
