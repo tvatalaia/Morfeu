@@ -93,7 +93,7 @@ Objetivo: medir os 6 riscos da §9 do `ARCHITECTURE.md` **antes** de construir o
 
 | ID | Tarefa | Amb. | Depende | h | Pronto quando |
 |---|---|---|---|---|---|
-| T1.1 | Instalar TSDuck (analisador TS) e criar o script `scripts/tr101290.sh` | 💻 | M0 | 1 | Analisa um TS e devolve erros P1/P2 |
+| T1.1 | Instalar TSDuck (analisador TS) e criar o verificador `scripts/tr101290.py` | 💻 | M0 | 1 | Analisa um TS e devolve erros P1/P2 |
 | T1.2 | Pipeline encoder sintético → `mpegtsmux` CBR → UDP, medido pelo TSDuck | 💻 | T1.1 | 2 | 0 erros P1/P2 em 10 min |
 | T1.3 | Troca para slate com `fallbackswitch` (compilar `gst-plugins-rs` se o pacote não existir) | 💻 | T1.2 | 2 | Troca ≤ 1 s, 0 erros P1 |
 | T1.4 | SRT caller/listener em loopback com carimbo de tempo no vídeo, medindo latência | 💻 | T1.2 | 2 | Latência medida e registrada |
@@ -114,7 +114,7 @@ Objetivo: medir os 6 riscos da §9 do `ARCHITECTURE.md` **antes** de construir o
 | T2.2 | Tipos de entrada e saída (SDI, SRT, UDP/RTP, HLS) e de segredo mascarado | T2.1 | 2 | 2.3, 3.1 | Testes de ida e volta JSON |
 | T2.3 | Mensagens IPC (comandos, estado, métricas, eventos) e enquadramento por linha | T2.1 | 1,5 | — | Testes de mensagens parciais e inválidas |
 | T2.4 | Validação de faixas (bitrate, GOP, latência SRT, segmento HLS) com erros por campo | T2.1 | 2 | 2.1 | Mensagens iguais às do `API_SPEC.md` §3 |
-| T2.5 | Validação de PIDs (reservados, duplicados) e do bitrate total do TS | T2.4 | 1,5 | 2.4 | Casos de borda da US-2.4 cobertos |
+| T2.5 | Validação de PIDs (reservados, duplicados) e do bitrate total do TS com folga mínima de 10% (ADR-006) | T2.4 | 1,5 | 2.4 | Casos de borda da US-2.4 cobertos |
 | T2.6 | Validação de áudio (formato × bitrate, pares, idioma) | T2.4 | 1 | 2.2 | Casos de borda da US-2.2 |
 | T2.7 | Detecção de conflitos de rede e de porta SDI (regra pura) | T2.2 | 1,5 | 2.3, 3.1 | Conflitos de listener, multicast e SDI detectados |
 | T2.8 | Estimador de capacidade (tabela de custos por operação) | T2.2 | 1,5 | 9.3 | Usa números da PoC; testes com 4 canais |
@@ -142,12 +142,12 @@ Objetivo: medir os 6 riscos da §9 do `ARCHITECTURE.md` **antes** de construir o
 | ID | Tarefa | Amb. | Depende | h | US | Pronto quando |
 |---|---|---|---|---|---|---|
 | T4.1 | Leitura da configuração em `/run` e montagem da fonte (teste ou DeckLink) | 💻 | T2.1 | 2 | 2.1 | Fonte escolhida pelo tipo de entrada |
-| T4.2 | Ramo de vídeo: escolha do codificador (`auto`, NVENC, x264) e parâmetros | 💻 | T4.1 | 2 | 2.1 | Parâmetros aplicados conferidos no caps |
+| T4.2 | Ramo de vídeo: escolha do codificador (`auto`, NVENC, x264), parâmetros e 4:2:0 forçado (achado A2) | 💻 | T4.1 | 2 | 2.1 | Perfil High 4:2:0 conferido no TS |
 | T4.3 | Ramo de áudio: seleção de pares, AAC e MP2, medidores | 💻 | T4.1 | 2 | 2.2 | Níveis publicados |
-| T4.4 | Multiplexação TS com PSI/SI e CBR | 💻 | T4.2, T4.3 | 2 | 2.4 | TSDuck: PIDs e nomes corretos, 0 erros P1/P2 |
+| T4.4 | Multiplexação TS com PSI/SI e CBR, PCR fixo em 35 ms e teste de matriz na CI (ADR-006) | 💻 | T4.2, T4.3 | 2 | 2.4 | TSDuck: PIDs e nomes corretos, 0 erros P1/P2 em toda a matriz |
 | T4.5 | Saída UDP/RTP com interface de mídia e TTL | 💻 | T4.4 | 1 | 2.3 | Recebido por `tsp` |
 | T4.6 | Servidor IPC no socket Unix (ping, estado, métricas por segundo) | 💻 | T2.3 | 2 | 9.1 | Cliente de teste recebe métricas |
-| T4.7 | Slate com congelamento e troca (`fallbackswitch`) | 💻 | T4.4, T1.3 | 2 | 10.4 | Perda de entrada → slate ≤ 1 s |
+| T4.7 | Slate com congelamento e troca (`fallbackswitch` com espera ≤ 300 ms; congelamento como fonte de reserva, achado A3) | 💻 | T4.4, T1.3 | 2 | 10.4 | Perda de entrada → slate ≤ 1 s, 0 erros P1 |
 | T4.8 | Miniatura de preview em baixa prioridade | 💻 | T4.1 | 1,5 | 9.1 | JPEG atualizado; CPU do preview medida |
 | T4.9 | Detecção e mudança de formato de entrada (auto-formato) | 🖥️ | T4.1 | 2 | 2.1 | Troca 1080i → 720p tratada |
 | T4.10 | Encoder com DeckLink e NVENC/x264 reais | 🖥️ | T4.9 | 2 | 2.1 | Canal real no ar com 0 erros P1/P2 |
@@ -242,7 +242,7 @@ Objetivo: medir os 6 riscos da §9 do `ARCHITECTURE.md` **antes** de construir o
 | ID | Tarefa | Amb. | Depende | h | US | Pronto quando |
 |---|---|---|---|---|---|---|
 | T11.1 | Ligação com a libdvbcsa (FFI isolada num módulo com `unsafe` revisado) | 💻 | T1.5 | 2 | 8.1 | Testes de vetor conhecido |
-| T11.2 | Elemento `morfeubiss` (cifrar), seleção de PIDs | 💻 | T11.1 | 2 | 8.1 | TSDuck decifra |
+| T11.2 | Elemento `morfeubiss` (cifrar), seleção de PIDs, pacotes curtos marcados como no TSDuck (achado A4) | 💻 | T11.1 | 2 | 8.1 | TSDuck decifra para o original byte a byte |
 | T11.3 | BISS-E: decifrar a palavra de sessão com o ID | 💻 | T11.2 | 2 | 8.1 | Vetores BISS-E conferidos |
 | T11.4 | Decifração na entrada do decoder e `BISS_CHAVE_INVALIDA` | 💻 | T11.2, M7 | 1,5 | 8.2 | Chave errada → slate e alarme |
 | T11.5 | Revelação auditada de chaves e mascaramento | 💻 | T5.2 | 1 | 8.1 | Só A e E revelam |

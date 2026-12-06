@@ -1,0 +1,127 @@
+# POC_REPORT — Morfeu (Lote A, marco M1)
+
+> **Status:** Parcial — tarefas em emulação (💻 T1.1 a T1.5) concluídas em 2026-12-06. Tarefas no servidor (🖥️ T1.6 a T1.10) aguardando o hardware.
+> Ambiente: nuvem, Ubuntu 24.04, **2 núcleos de CPU, sem GPU e sem DeckLink**, GStreamer 1.24.2, x264, libdvbcsa, TSDuck 3.45.
+> Código: `poc/` (não vai para produção) e `scripts/tr101290.py`.
+
+---
+
+## 1. Resumo
+
+| # | Risco (ARCHITECTURE §9) | Situação | Resultado |
+|---|---|---|---|
+| — | TS conforme TR 101 290 (T1.2) | ✅ **Aprovado** | 10 min, 0 erros P1/P2, CBR exato de 5,000 Mbit/s, PCR sem jitter > 1 ms |
+| 6 | Troca para slate ≤ 1 s (T1.3) | ✅ **Aprovado com ajuste** | 392 ms, volta em 1 quadro, 0 erros — **exige espera ≤ 300 ms** (ver A3) |
+| 1 | Latência (parte de rede, T1.4) | ✅ **Aprovado (parcial)** | 135 ms de encoder + mux + SRT 120 ms + decoder; AES-256 sem custo mensurável |
+| 5 | BISS-1 com libdvbcsa (T1.5) | ✅ **Aprovado (parcial)** | TSDuck decifra para o original **byte a byte**; falta o IRD comercial (T11.6) |
+| 1 | Latência glass-to-glass com SDI (T1.8) | ⏳ Aguarda servidor | — |
+| 2 | 1080i no NVENC (T1.7) | ⏳ Aguarda servidor | — |
+| 3 | Capacidade com 4 canais (T1.10) | ⏳ Aguarda servidor | — |
+| 4 | VANC: CC e SCTE-104 (T1.9) | ⏳ Aguarda servidor | — |
+
+**Achado mais importante:** o multiplexador TS do GStreamer 1.24.2 **trava o processo** (falha de segmentação) em algumas combinações de bitrate e intervalo de PCR no modo CBR (ver A1). O problema é contornável e já tem regra definida, mas mostra que **cada configuração de mux exposta ao usuário precisa de teste automatizado**.
+
+---
+
+## 2. Resultados por tarefa
+
+### T1.1 — Verificador TR 101 290 (`scripts/tr101290.py`)
+
+O TSDuck não tem um verificador TR 101 290 completo, então foi escrito um verificador próprio com os indicadores de prioridade 1 (sincronismo, PAT, continuidade, PMT, PID referenciado) e de prioridade 2 (erro de transporte, CRC, repetição e descontinuidade de PCR, PTS), usando o PCR como base de tempo.
+
+**Validação:** num TS corrompido de propósito (3 pacotes removidos, 1 bit TEI ligado, 1 byte de sincronismo quebrado), o verificador acusou os três defeitos. O TSDuck acusou os mesmos dois defeitos que ele verifica (perda de sincronismo e 3 pacotes faltando). Num TS íntegro, os dois não acusaram nada.
+
+### T1.2 — Encoder → TS CBR → UDP, 10 minutos
+
+Configuração: 1280×720 a 29,97 qps, x264 `superfast` 4 Mbit/s CBR sem B-frames, AAC 128 kbit/s, `mpegtsmux` CBR 5 Mbit/s, PCR a cada 35 ms, saída em arquivo e UDP ao mesmo tempo.
+
+| Medida | Resultado |
+|---|---|
+| Duração | 599,995 s (1.994.671 pacotes) |
+| Erros P1 / P2 (verificador próprio) | **0 / 0** |
+| Continuidade (TSDuck) | 0 erros |
+| PCR (TSDuck `pcrverify`) | 1.912.228 PCRs, **0 com jitter acima de 1 ms** |
+| Bitrate médio do arquivo | **5,000 Mbit/s** (configurado 5,000) |
+| CPU (720p, `superfast`) | cerca de 60% de um núcleo |
+
+### T1.3 — Troca para slate (`fallbackswitch`)
+
+A entrada principal "cai" entre 10 s e 20 s; o slate é uma barra de cores fixa.
+
+| Espera configurada | Queda → slate | Volta → ao vivo | Erros P1/P2 |
+|---|---|---|---|
+| 500 ms | 583 ms | 33 ms (1 quadro) | **2 erros P1** (PAT e PMT sem envio por 570 ms) |
+| **300 ms** | **392 ms** | **33 ms** | **0** |
+
+O `fallbackswitch` foi incorporado **estaticamente** no binário (crate `gst-plugin-fallbackswitch` 0.13), sem precisar instalar o pacote de plugins Rust no sistema. A mesma abordagem serve para o `hlssink3`.
+
+### T1.4 — Latência do SRT (loopback, mesmo relógio)
+
+Os quadros foram casados pelo PTS do PES dentro do TS, na saída do mux e na chegada do receptor. 720p, x264 `superfast` com `zerolatency`, 30 s por medição.
+
+| Latência SRT configurada | Encoder | Mux (p95) | Mux → SRT → receptor | Decoder | **Soma das medianas** |
+|---|---|---|---|---|---|
+| 20 ms | 8,9 ms | 0,1 (35,5) ms | 21,0 ms | 2,7 ms | **32,7 ms** |
+| 120 ms | 9,5 ms | 0,1 (36,7) ms | 122,1 ms | 3,0 ms | **134,8 ms** |
+| 120 ms + AES-256 | 10,0 ms | 0,1 (36,3) ms | 121,1 ms | 3,2 ms | **134,4 ms** |
+| 500 ms | — | — | — | 2,9 ms | **514,8 ms** |
+
+Conclusões:
+- O SRT entrega exatamente a latência configurada, mais cerca de 1 ms em loopback. **A criptografia AES-256 não acrescentou latência mensurável.**
+- O pipeline em software acrescenta cerca de 13 ms (mediana). O p95 do mux chega a 36 ms por causa do agrupamento de 7 pacotes por envio.
+- **Estimativa para o glass-to-glass na LAN** (a confirmar no T1.8): 135 ms + captura SDI (~1 quadro) + saída SDI (1 a 2 quadros) ≈ **235 a 270 ms**, abaixo da meta de 400 ms.
+- Na internet, a latência SRT recomendada é de 3 a 4 vezes o RTT; ela deve ser o primeiro ajuste da externa.
+
+### T1.5 — BISS-1 com libdvbcsa
+
+Palavra de sessão de teste `A1B2C3D4E5F6` → control word `A1B2C316D4E5F6AF` (bytes de checagem BISS calculados pelo Morfeu). 5 s de TS com vídeo e áudio, PIDs 0x41 e 0x42.
+
+| Verificação | Resultado |
+|---|---|
+| Pacotes cifrados | 16.162 de 26.544 (só os PIDs de vídeo e áudio) |
+| **TSDuck decifra o TS do Morfeu com a mesma CW** | **Resultado idêntico ao original, byte a byte** |
+| TSDuck cifra o original com a mesma CW e compara | O conteúdo cifrado é idêntico; mudam só 44 pacotes de marcação (ver A4) |
+
+---
+
+## 3. Achados e decisões para o produto
+
+| ID | Achado | Impacto | Decisão / ação | Onde entra |
+|---|---|---|---|---|
+| **A1** | `mpegtsmux` (GStreamer 1.24.2) **trava o processo** em CBR quando o intervalo de PCR é curto e sobra pouca banda. Matriz testada (vídeo 4 Mbit/s): PCR a 20 ms trava até 6,5 Mbit/s de mux; 25 ms até 5 Mbit/s; 30 ms em 4,5 Mbit/s; **35 e 40 ms nunca travaram** | Alto: uma configuração errada derrubaria o canal em laço de reinício | 1) Intervalo de PCR **fixo em 35 ms**, não exposto ao usuário; 2) validação de folga mínima do mux; 3) **teste de matriz na CI** com as combinações permitidas; 4) avaliar GStreamer 1.26 (Release 2 ou antes, se outro defeito aparecer) | T2.5, T4.4, novo ADR-006 |
+| **A2** | Sem formato fixado, o x264 escolheu sozinho **4:4:4 (High 4:4:4 Predictive)**, que receptores de TV não decodificam | Alto: sinal no ar incompatível | Forçar **4:2:0 (I420/NV12)** antes do codificador e conferir o perfil num teste automatizado | T4.2 |
+| **A3** | Durante a espera do `fallbackswitch`, nada chega ao mux e **o TS para de sair**: com 500 ms, PAT e PMT ficaram 570 ms sem envio (erro P1) | Médio: erro de conformidade em toda queda de entrada | Espera da troca **≤ 300 ms**; o "congelar por N s" (US-4.1, US-10.4) vira uma **fonte de reserva com o último quadro** (`imagefreeze`), e não uma pausa | T4.7, T7.5 |
+| **A4** | Em pacotes com menos de 8 bytes de dados, o DVB-CSA não cifra. O TSDuck marca esses pacotes como cifrados mesmo assim; o protótipo os deixava em claro | Baixo: os dois são decifráveis; um IRD pode estranhar a diferença | Seguir o comportamento do TSDuck (marcar como cifrado) | T11.2 |
+| **A5** | Em CBR, o mux pôs PCR em quase todos os pacotes de vídeo e preencheu a taxa com enchimento dentro do PID de vídeo (o vídeo aparece com 4,8 Mbit/s para 4,0 configurados) | Baixo: o TS é válido, mas alguns multiplexadores preferem pacotes nulos | Investigar as opções do mux; se não houver, aceitar e documentar | T4.4 |
+| **A6** | O `timeoverlay` (plugin `pango`) não vem nos pacotes instalados | Baixo | Para medir latência visual no T1.8, instalar `gstreamer1.0-x` ou usar claquete por padrão de imagem | T1.8 |
+
+### 3.1 Efeito no plano
+
+- **Nenhum risco reprovou.** A arquitetura se mantém.
+- Tarefas atualizadas pelos achados: T2.5 (folga do mux), T4.2 (4:2:0), T4.4 (PCR fixo e teste de matriz), T4.7 e T7.5 (congelamento como fonte de reserva), T11.2 (marcação de pacotes curtos).
+- Novo ADR a registrar: **ADR-006 — Parâmetros fixos do multiplexador TS** (PCR a 35 ms, folga mínima, teste de matriz).
+
+---
+
+## 4. Pendências no servidor (🖥️)
+
+| Tarefa | O que medir | Pré-requisito |
+|---|---|---|
+| T1.6 | Preparar o servidor: Ubuntu 24.04, driver NVIDIA, Desktop Video, GStreamer com `nvcodec` e `decklink`; `morfeu-worker check` sem ausências | Servidor com DeckLink e GPU |
+| T1.7 | Capacidades do NVENC: codificação entrelaçada (1080i) e número de sessões → decide o ADR-005 e a CPU | T1.6 |
+| T1.8 | Latência glass-to-glass SDI → SRT → SDI na LAN (meta ≤ 400 ms) | T1.6 + gerador de sinal ou câmera com claquete |
+| T1.9 | CC 608/708 e SCTE-104 no VANC capturado → decide se o `morfeuvanc` é necessário | T1.6 + sinal com legenda e SCTE-104 (playout) |
+| T1.10 | 4 canais com todas as saídas por 1 h | T1.7 |
+
+## 5. Como reproduzir
+
+```bash
+cd poc && cargo build --release
+./target/release/poc_encoder 600 /tmp/longo.ts           # T1.2
+python3 -I ../scripts/tr101290.py /tmp/longo.ts
+./target/release/poc_slate /tmp/slate.ts 300              # T1.3
+./target/release/poc_srt 30 120 [passphrase]              # T1.4
+./target/release/poc_biss entrada.ts saida.ts A1B2C3D4E5F6 65,66   # T1.5
+tsp -I file saida.ts -P descrambler 1 --cw A1B2C316D4E5F6AF -O file decifrado.ts
+cmp entrada.ts decifrado.ts
+```
