@@ -56,12 +56,15 @@ Formato **Problem Details (RFC 9457)**, `Content-Type: application/problem+json`
 | 401 | `UNAUTHENTICATED` | Sem sessão ou token válido |
 | 401 | `PASSWORD_CHANGE_REQUIRED` | Primeiro acesso: só a troca de senha é permitida |
 | 403 | `FORBIDDEN` | Perfil sem permissão |
+| 403 | `CSRF_INVALID` | Cabeçalho `X-Morfeu-CSRF` ausente ou diferente do recebido no login |
 | 403 | `CHANNEL_PROTECTED` | Operador tentando parar canal protegido |
 | 404 | `NOT_FOUND` | Recurso inexistente ou excluído |
 | 409 | `CONFLICT_BINDING` | Porta ou destino de rede já usado (inclui `conflicting_channel`) |
 | 409 | `CONFLICT_SDI_PORT` | Porta SDI já usada |
 | 409 | `INVALID_STATE` | Ação incompatível com o estado (ex.: excluir canal no ar) |
 | 409 | `SETUP_ALREADY_DONE` | Assistente já concluído |
+| 409 | `SETUP_REQUIRED` | Qualquer rota (exceto `/setup`) antes de concluir o assistente |
+| 409 | `LAST_ADMIN` | Excluir ou rebaixar o último administrador |
 | 412 | `VERSION_MISMATCH` | `If-Match` diferente da versão atual (inclui `current_version`, `updated_by`, `updated_at`) |
 | 413 | `PAYLOAD_TOO_LARGE` | Upload acima do limite (slate: 10 MB) |
 | 415 | `UNSUPPORTED_MEDIA_TYPE` | Formato de arquivo não aceito |
@@ -104,20 +107,20 @@ Perfis: **A** Admin · **E** Engenharia · **O** Operador · **V** Somente-leitu
 |---|---|---|---|
 | `GET /setup` | Estado do assistente (`completed`, hardware detectado) | público até concluir | 1.1 |
 | `POST /setup` | Conclui o assistente (cria Admin, NICs, fuso) | público até concluir | 1.1 |
-| `POST /auth/login` | Login; devolve cookie e token CSRF | público | 11.1 |
+| `POST /auth/login` | Login `{username, password}`; devolve cookie, `csrf_token`, usuário e permissões efetivas | público | 11.1 |
 | `POST /auth/logout` | Encerra a sessão | todos | — |
 | `GET /auth/me` | Usuário atual e permissões efetivas | todos | — |
-| `POST /auth/password` | Troca a própria senha | todos | 11.1 |
+| `POST /auth/password` | Troca a própria senha `{current_password, new_password}`; encerra as outras sessões | todos | 11.1 |
 
 ### 5.2 Usuários e tokens
 
 | Método e caminho | Descrição | Perfis | US |
 |---|---|---|---|
-| `GET /users` · `POST /users` | Listar · criar | A | 11.1 |
+| `GET /users` · `POST /users` | Listar · criar (resposta traz `temporary_password`, exibida uma vez; troca obrigatória no 1º acesso) | A | 11.1 |
 | `GET /users/{id}` · `PATCH /users/{id}` · `DELETE /users/{id}` | Detalhar · alterar · excluir | A | 11.1 |
 | `POST /users/{id}/actions/unlock` | Desbloquear conta | A | 11.1 |
 | `POST /users/{id}/actions/reset-password` | Gera senha temporária (exibida uma vez) | A | 11.1 |
-| `GET /tokens` · `POST /tokens` · `DELETE /tokens/{id}` | Tokens de API (o segredo aparece só na criação) | A | 11.1 |
+| `GET /tokens` · `POST /tokens` · `DELETE /tokens/{id}` | Tokens de API. Criação: `{name, role, permissions?, expires_at?}` → `{id, prefix, token}`; o `token` aparece só nesta resposta. O perfil `integration` exige `permissions` explícitas, limitadas a `channel.read`, `channel.start_stop` e `channel.splice` | A | 11.1 |
 
 ### 5.3 Sistema
 
@@ -234,7 +237,7 @@ O servidor envia `ping` a cada 15 s; sem `pong` em 30 s, a conexão fecha. Ao re
 
 | Escopo | Limite | Onde |
 |---|---|---|
-| `POST /auth/login` por IP | 10 por minuto | nginx |
+| `POST /auth/login` por IP | 10 por minuto | nginx e API |
 | Login por usuário | 5 falhas em 10 min → bloqueio de 15 min (423) | API |
 | Requisições por sessão ou token | 300 por minuto | API |
 | `POST /channels/{id}/splices` por canal | 10 por minuto | API |

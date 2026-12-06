@@ -89,7 +89,8 @@ Morfeu/
 ## 4. SQL e migrations
 
 - Arquivos `NNNN_descricao.sql` em `crates/morfeu-api/migrations/`, nunca editados depois de entrar no `main`.
-- Consultas com `sqlx::query!` / `query_as!` (verificadas na compilação). Proibido montar SQL concatenando texto.
+- Consultas com `sqlx::query` / `query_as` **sempre com `.bind()`**; proibido montar SQL concatenando texto. As macros verificadas na compilação (`query!`) entram quando o `sqlx-cli` estiver na CI (Fase 6); até lá, os testes de integração cobrem cada consulta.
+- Toda escrita que grava auditoria segura o `write_lock` do estado **antes** de abrir a transação (garante a cadeia de hashes e evita disputa de escrita no SQLite).
 - Nomes de tabelas no singular e `snake_case` (`channel_output`), como no `DATABASE_SCHEMA.md`.
 
 ## 5. TypeScript e React

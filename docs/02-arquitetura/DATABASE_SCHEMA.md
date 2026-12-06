@@ -130,8 +130,10 @@ erDiagram
 | `password_hash` | TEXT | Argon2id no formato PHC |
 | `must_change_password` | INTEGER | 0/1, padrão 1 |
 | `failed_logins` | INTEGER | padrão 0 |
+| `first_failed_at` | TEXT | Início da janela de 10 min das falhas |
 | `locked_until` | TEXT | NULL |
 | `last_login_at` | TEXT | NULL |
+| `version` | INTEGER | Concorrência otimista (`If-Match`) |
 | `created_at`, `updated_at` | TEXT | NOT NULL |
 | `deleted_at` | TEXT | NULL |
 
@@ -142,6 +144,7 @@ erDiagram
 |---|---|---|
 | `id` | TEXT | PK — **hash SHA-256** do token do cookie (o token em si nunca é gravado) |
 | `user_id` | TEXT | FK → `user.id` ON DELETE CASCADE |
+| `csrf_token` | TEXT | Token CSRF da sessão |
 | `created_at`, `last_seen_at`, `expires_at` | TEXT | NOT NULL |
 | `ip`, `user_agent` | TEXT | Para auditoria |
 
@@ -155,6 +158,7 @@ erDiagram
 | `prefix` | TEXT | Primeiros 8 caracteres, exibidos na lista; único |
 | `secret_hash` | TEXT | SHA-256 do segredo |
 | `role` | TEXT | Mesmo domínio de `user.role`, mais `'integration'` |
+| `permissions` | TEXT | JSON com as permissões explícitas (perfil `integration`) |
 | `created_by` | TEXT | FK → `user.id` |
 | `expires_at`, `last_used_at`, `revoked_at` | TEXT | NULL |
 | `created_at` | TEXT | NOT NULL |
@@ -413,7 +417,7 @@ Registro **somente de inclusão**, com encadeamento de hash para detectar altera
 |---|---|---|
 | `seq` | INTEGER | PK autoincremento |
 | `at` | TEXT | NOT NULL |
-| `actor_type` | TEXT | `CHECK (actor_type IN ('user','token','system'))` |
+| `actor_type` | TEXT | `CHECK (actor_type IN ('user','token','system','anonymous'))` — `anonymous` = tentativa de login sem autenticação |
 | `actor_id` | TEXT | NULL para `system` |
 | `actor_name` | TEXT | Cópia do nome no momento da ação |
 | `ip` | TEXT | NULL |

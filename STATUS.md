@@ -2,9 +2,9 @@
 
 > Fonte única da verdade do projeto. Em um novo contexto, leia este arquivo e a pasta `/docs` antes de qualquer ação.
 
-**Última atualização:** 2026-12-06 (Fase 4 — Lote A + M2)
+**Última atualização:** 2026-12-06 (Fase 4 — Lote A + M2 + M3)
 **Fase atual:** 4 — Desenvolvimento · **Lote A** (marco M1, prova de conceito)
-**Situação:** Lote A: 💻 T1.1–T1.5 concluídas · ⏸️ T1.6–T1.10 aguardando o servidor. **M2 (Lote B) concluído** em emulação, adiantado a pedido do usuário.
+**Situação:** Lote A: 💻 T1.1–T1.5 concluídas · ⏸️ T1.6–T1.10 aguardando o servidor. **M2 e M3 (Lote B) concluídos** em emulação, adiantados a pedido do usuário.
 
 ---
 
@@ -63,6 +63,32 @@ Decisões tomadas na implementação:
 - Pass-through de áudio entra no cálculo do mux como 640 kbit/s (pior caso AC-3 5.1).
 - Custos de capacidade **provisórios**: com eles, 4 canais 1080i com HLS de 3 perfis cabem em 24 núcleos e não cabem em 16. Recalibrar no T1.10.
 
+## Marco M3 — API base, acesso e auditoria (Lote B)
+
+| Tarefa | Situação | Onde |
+|---|---|---|
+| T3.1 SQLite (WAL), PRAGMAs e migration 0001 | ✅ | `db.rs`, `migrations/0001_acesso_e_auditoria.sql` |
+| T3.2 Erros RFC 9457, `request_id`, logs estruturados | ✅ | `error.rs`, `request_id.rs` |
+| T3.3 Argon2id (64 MiB, t=3) e política de senha | ✅ | `password.rs` |
+| T3.4 Login, logout, cookie seguro, CSRF | ✅ | `routes/auth.rs`, `principal.rs` |
+| T3.5 Bloqueio (5 falhas/10 min → 15 min) e mensagem genérica | ✅ | `routes/auth.rs` |
+| T3.6 Perfis e matriz de permissões | ✅ | `rbac.rs` (testada linha a linha contra o documento de segurança) |
+| T3.7 Tokens de API | ✅ | `routes/tokens.rs` |
+| T3.8 Auditoria com cadeia de hashes | ✅ | `audit.rs` (travas no banco + verificação) |
+| T3.9 Assistente de configuração inicial | ✅ | `routes/setup.rs` |
+| T3.10 Usuários, desbloqueio, reset de senha | ✅ | `routes/users.rs` |
+| T3.11 Limite de requisições | ✅ | `ratelimit.rs` |
+| T3.12 Auditoria paginada e CSV | ✅ | `routes/audit.rs` |
+
+Testes: 12 unitários + 38 de integração na API (sobem a API inteira com banco em memória e relógio de teste). Teste manual com o servidor real, banco em arquivo e curl: setup, login, criação de usuário, token da Íris, auditoria íntegra.
+
+Decisões tomadas na implementação:
+- Novos códigos de erro: `SETUP_REQUIRED`, `CSRF_INVALID`, `LAST_ADMIN` (API e OpenAPI atualizados).
+- Usuários criados pelo Admin recebem **senha temporária** gerada pelo sistema, exibida uma vez.
+- Mudar o perfil de um usuário derruba as sessões dele; trocar a própria senha derruba as outras sessões.
+- Consultas SQL com `bind` (sem as macros verificadas na compilação até o `sqlx-cli` entrar na CI) — registrado no guia de estilo.
+- Exportação CSV protegida contra injeção de fórmulas de planilha.
+
 ## Progresso por fase
 
 | Fase | Entregáveis | Estado |
@@ -70,7 +96,7 @@ Decisões tomadas na implementação:
 | 1 — Produto | `docs/01-produto/PRD.md`, `USER_STORIES.md`, `USER_FLOWS.md` | ✅ Aprovada em 2026-12-06 |
 | 2 — Arquitetura | `ARCHITECTURE.md`, `DATABASE_SCHEMA.md`, `API_SPEC.md` + `openapi.yaml`, `SECURITY_AND_COMPLIANCE.md`, `ADR/001–005` | ✅ Aprovada em 2026-12-06 |
 | 3 — Planejamento | `EXECUTION_PLAN.md`, `CONTRIBUTING.md`, `STYLE_GUIDE.md`, setup do repositório | ✅ Aprovada em 2026-12-06 |
-| 4 — Desenvolvimento | Milestones do plano de execução | 🔄 Lote A: 5 de 10 tarefas · Lote B: M2 concluído (9 de 45 tarefas) |
+| 4 — Desenvolvimento | Milestones do plano de execução | 🔄 Lote A: 5 de 10 tarefas · Lote B: M2 e M3 concluídos (21 de 45 tarefas) |
 | 5 — QA | `TEST_REPORT.md`, auditoria de segurança | ⬜ Não iniciada |
 | 6 — Operação | CI/CD, `DEPLOYMENT_GUIDE.md`, `OBSERVABILITY.md`, `RUNBOOK.md`, `USER_MANUAL.md` | ⬜ Não iniciada |
 
@@ -99,4 +125,4 @@ Ubuntu 24.04, GStreamer 1.24.2, Rust estável 1.97, Node 22, x264, libdvbcsa, TS
 
 ## Próximo passo
 
-Sem depender do servidor: **M3** (API base: banco SQLite, login, perfis de acesso, auditoria). Com o servidor: T1.6 a T1.10 para fechar o Lote A.
+Sem depender do servidor: **M4** em emulação (worker encoder: fonte de teste → x264 4:2:0 → TS CBR com PCR a 35 ms → UDP, servidor IPC, slate) e depois **M5** (controle de canais pela API). As tarefas 🖥️ de M4 e M5 ficam para a janela no servidor.

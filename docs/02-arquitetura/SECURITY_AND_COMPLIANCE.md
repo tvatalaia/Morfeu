@@ -128,6 +128,7 @@ O Morfeu **não** trata dados de telespectadores nem armazena o conteúdo de ví
 | **A06 Componentes vulneráveis** | `cargo audit` e `cargo deny` (licenças e vulnerabilidades), `npm audit` na interface, SBOM (CycloneDX) a cada versão; acompanhamento de alertas do GStreamer, libsrt e nginx |
 | **A07 Falhas de autenticação** | §2: Argon2id, bloqueio, sessões seguras, mensagens genéricas, troca obrigatória de senha |
 | **A08 Integridade de software e dados** | Pacote `.deb` assinado; dependências com versão travada (`Cargo.lock`, `package-lock.json`); importação de configuração com simulação e validação; cadeia de hashes na auditoria |
+| **A03 (CSV)** | A exportação da auditoria neutraliza fórmulas de planilha (campos iniciados por `=`, `+`, `-`, `@` recebem `'` na frente) |
 | **A09 Falhas de log e monitoramento** | Auditoria completa (US-11.2); logs estruturados; alarmes para falhas de login em sequência e revelação de segredos |
 | **A10 SSRF** | Destinos de webhook validados (só `http`/`https`); bloqueio de endereços de loopback e link-local por padrão; os destinos SRT e UDP são configuração de mídia (o propósito do sistema), restritos ao perfil Engenharia |
 
