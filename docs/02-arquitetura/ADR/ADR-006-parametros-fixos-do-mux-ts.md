@@ -1,13 +1,13 @@
 # ADR-006 — Parâmetros fixos do multiplexador TS
 
-- **Status:** Proposto (achado A1 da PoC, `docs/04-qa/POC_REPORT.md`)
+- **Status:** Proposto (achado A1 da PoC, `docs/04-qa/POC_REPORT.md`) · **Revisto em 2026-12-06** após correção da unidade do `pcr-interval`
 - **Data:** 2026-12-06
 
 ## Contexto
-Na PoC, o `mpegtsmux` do GStreamer 1.24.2 travou o processo (falha de segmentação) em modo CBR quando o intervalo de PCR era curto (20 a 30 ms) e a folga entre a taxa do mux e a do conteúdo era pequena. Com intervalo de 35 ou 40 ms, nenhuma combinação testada travou. Sem formato fixado, o x264 também escolheu 4:4:4, incompatível com receptores de TV (achado A2).
+Na PoC, o `mpegtsmux` do GStreamer 1.24.2 travou o processo (falha de segmentação) em modo CBR. Depois se viu que a propriedade `pcr-interval` é em **ticks de 90 kHz**: a PoC pedia PCR a cada 0,2 a 0,4 ms, não 20 a 40 ms. Com a unidade certa, nenhuma combinação travou. O defeito existe, mas só aparece com intervalos absurdos — o que reforça não deixar esse parâmetro nas mãos do usuário. Sem formato fixado, o x264 também escolheu 4:4:4, incompatível com receptores de TV (achado A2).
 
 ## Decisão
-1. Intervalo de PCR **fixo em 35 ms** (dentro do limite de 40 ms do TR 101 290), **não configurável** pelo usuário.
+1. Intervalo de PCR **fixo em 35 ms = 3150 ticks de 90 kHz** (dentro do limite de 40 ms do TR 101 290), **não configurável** pelo usuário. A constante no código é `PCR_INTERVAL_MS` e a conversão para ticks fica num lugar só.
 2. Validação (T2.5): taxa do mux ≥ soma de vídeo, áudios e tabelas **+ 10%** de folga mínima.
 3. Formato de vídeo **4:2:0** forçado antes do codificador (T4.2).
 4. **Teste de matriz na CI** (T4.4): todas as combinações permitidas de taxa de mux, bitrate de vídeo e áudio rodam por alguns segundos e passam pelo `scripts/tr101290.py`.

@@ -113,6 +113,10 @@ Cada canal roda num processo próprio, iniciado pelo systemd com o identificador
 
 A falha de um worker afeta só o próprio canal. O systemd reinicia o processo; a API detecta pelo socket e gera o alarme `CANAL_REINICIADO`.
 
+**Formato da configuração** (`morfeu-proto::worker::WorkerConfig`): o canal (`ChannelSpec`), o modo emulação, o diretório em `/run` e os segredos **à parte**, num mapa `caminho do campo → valor` (`outputs[0].srt.passphrase`), porque os campos secretos sempre se serializam mascarados.
+
+**Códigos de saída do worker** (o systemd e a API usam para decidir o alarme): 0 parado a pedido · 2 configuração inválida · 3 não entrou no ar em 10 s · 4 erro do pipeline · 5 falha ao iniciar. O SIGTERM do systemd encerra de forma limpa (EOS no mux antes de parar). O worker escreve diagnósticos no stderr, que vai para o journald.
+
 ### 3.2 Pipeline do canal ENCODER (SDI → IP)
 
 ```mermaid
@@ -139,6 +143,8 @@ flowchart LR
 ```
 
 - Cada saída fica atrás de uma **fila com vazamento** (`queue leaky=downstream`). Uma saída travada descarta os próprios pacotes e não segura o resto (US-2.3).
+- **Perda de entrada (implementado no M4):** o `fallbackswitch` tem três entradas com prioridade: ao vivo (0), congelado (1) e slate (2), com espera de 300 ms (achado A3). O "congelado" é uma fonte que repete o último quadro ao vivo enquanto a queda durar menos que `input_loss.freeze_ms`; depois ela para e o slate assume. Cada faixa de áudio tem o mesmo esquema com silêncio.
+- **Formato forçado em 4:2:0 (I420)** antes do codificador (achado A2); os testes conferem o perfil High e o `chroma_format_idc` no SPS.
 - Saídas são adicionadas e removidas **a quente** ligando e desligando ramos do `tee` (US-2.3, fluxo 9 dos User Flows).
 - O **preview** tem a menor prioridade e taxa limitada; se faltar recurso, ele é o primeiro a perder quadros.
 

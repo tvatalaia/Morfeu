@@ -2,9 +2,9 @@
 
 > Fonte única da verdade do projeto. Em um novo contexto, leia este arquivo e a pasta `/docs` antes de qualquer ação.
 
-**Última atualização:** 2026-12-06 (Fase 4 — Lote A + M2 + M3)
+**Última atualização:** 2026-12-06 (Fase 4 — Lote A + M2 + M3 + M4 em emulação)
 **Fase atual:** 4 — Desenvolvimento · **Lote A** (marco M1, prova de conceito)
-**Situação:** Lote A: 💻 T1.1–T1.5 concluídas · ⏸️ T1.6–T1.10 aguardando o servidor. **M2 e M3 (Lote B) concluídos** em emulação, adiantados a pedido do usuário.
+**Situação:** Lote A: 💻 T1.1–T1.5 concluídas · ⏸️ T1.6–T1.10 aguardando o servidor. **M2 e M3 concluídos; M4 concluído em emulação** (T4.9 e T4.10 aguardam o servidor). Adiantados a pedido do usuário.
 
 ---
 
@@ -89,6 +89,25 @@ Decisões tomadas na implementação:
 - Consultas SQL com `bind` (sem as macros verificadas na compilação até o `sqlx-cli` entrar na CI) — registrado no guia de estilo.
 - Exportação CSV protegida contra injeção de fórmulas de planilha.
 
+## Marco M4 — Worker encoder (Lote B)
+
+| Tarefa | Situação | Resultado |
+|---|---|---|
+| T4.1 Configuração em `/run` e fonte | ✅ emulação | `WorkerConfig` no proto; fonte de teste ou DeckLink |
+| T4.2 Vídeo com 4:2:0 forçado | ✅ emulação | High 4:2:0 conferido no SPS; 480i com codificação por campos conferida |
+| T4.3 Áudio AAC/MP2 com medidores | ✅ emulação | HE-AAC pendente (A8 → T4.12) |
+| T4.4 Mux TS CBR, PCR 35 ms, PIDs | ✅ emulação | 0 erros P1/P2; taxa dentro de 2%; matriz ADR-006 na CI. TSID/SDT pendentes (A7 → T4.11) |
+| T4.5 Saídas UDP e RTP | ✅ emulação | Filas com vazamento; saída não suportada fica em erro sem derrubar o canal |
+| T4.6 Servidor IPC | ✅ | Ping, estado, métricas por segundo, encerramento limpo |
+| T4.7 Congelado e slate | ✅ emulação | Queda detectada em < 1 s, volta em < 0,5 s, TS sem erros; sequência conferida em imagem |
+| T4.8 Miniatura | ✅ | JPEG 320×180, 1 por segundo, gravação atômica |
+| T4.9 Mudança de formato de entrada | ⏸️ servidor | — |
+| T4.10 DeckLink, NVENC e áudio embutido reais | ⏸️ servidor | — |
+
+Testes: 12 de ponta a ponta no worker (sobem o canal, capturam o UDP e conferem o TS byte a byte).
+
+**Correção importante:** a unidade do `pcr-interval` do `mpegtsmux` é tick de 90 kHz, não milissegundo. A PoC errou a unidade; o relatório da PoC e o ADR-006 foram corrigidos. A decisão do ADR-006 (intervalo fixo, sem ajuste pelo usuário) se mantém, agora com 35 ms de verdade (3150 ticks).
+
 ## Progresso por fase
 
 | Fase | Entregáveis | Estado |
@@ -96,7 +115,7 @@ Decisões tomadas na implementação:
 | 1 — Produto | `docs/01-produto/PRD.md`, `USER_STORIES.md`, `USER_FLOWS.md` | ✅ Aprovada em 2026-12-06 |
 | 2 — Arquitetura | `ARCHITECTURE.md`, `DATABASE_SCHEMA.md`, `API_SPEC.md` + `openapi.yaml`, `SECURITY_AND_COMPLIANCE.md`, `ADR/001–005` | ✅ Aprovada em 2026-12-06 |
 | 3 — Planejamento | `EXECUTION_PLAN.md`, `CONTRIBUTING.md`, `STYLE_GUIDE.md`, setup do repositório | ✅ Aprovada em 2026-12-06 |
-| 4 — Desenvolvimento | Milestones do plano de execução | 🔄 Lote A: 5 de 10 tarefas · Lote B: M2 e M3 concluídos (21 de 45 tarefas) |
+| 4 — Desenvolvimento | Milestones do plano de execução | 🔄 Lote A: 5 de 10 tarefas · Lote B: M2, M3 e M4 (emulação) concluídos (29 de 47 tarefas) |
 | 5 — QA | `TEST_REPORT.md`, auditoria de segurança | ⬜ Não iniciada |
 | 6 — Operação | CI/CD, `DEPLOYMENT_GUIDE.md`, `OBSERVABILITY.md`, `RUNBOOK.md`, `USER_MANUAL.md` | ⬜ Não iniciada |
 
@@ -125,4 +144,4 @@ Ubuntu 24.04, GStreamer 1.24.2, Rust estável 1.97, Node 22, x264, libdvbcsa, TS
 
 ## Próximo passo
 
-Sem depender do servidor: **M4** em emulação (worker encoder: fonte de teste → x264 4:2:0 → TS CBR com PCR a 35 ms → UDP, servidor IPC, slate) e depois **M5** (controle de canais pela API). As tarefas 🖥️ de M4 e M5 ficam para a janela no servidor.
+Sem depender do servidor: **M5** (controle de canais pela API: cadastro com validação, conflitos e capacidade, cofre de segredos, supervisor em emulação, iniciar/parar/reiniciar, estado ao vivo por WebSocket, watchdog). Fecha o Lote B em emulação. Também podem entrar T4.11 (SDT/TSID) e T4.12 (HE-AAC).

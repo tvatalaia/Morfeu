@@ -19,7 +19,9 @@
 | 3 | Capacidade com 4 canais (T1.10) | ⏳ Aguarda servidor | — |
 | 4 | VANC: CC e SCTE-104 (T1.9) | ⏳ Aguarda servidor | — |
 
-**Achado mais importante:** o multiplexador TS do GStreamer 1.24.2 **trava o processo** (falha de segmentação) em algumas combinações de bitrate e intervalo de PCR no modo CBR (ver A1). O problema é contornável e já tem regra definida, mas mostra que **cada configuração de mux exposta ao usuário precisa de teste automatizado**.
+> ⚠️ **Correção (2026-12-06, durante o M4):** a propriedade `pcr-interval` do `mpegtsmux` é em **ticks de 90 kHz**, não em milissegundos. Nos testes T1.2 a T1.4 e na matriz do A1, os valores 20 a 40 significaram **0,2 a 0,4 ms**, não 20 a 40 ms. Refeita com a unidade certa (3150 ticks = 35 ms), a matriz **não travou em nenhuma combinação**, nem com o mux apertado. Os achados A1 e A5 foram revistos abaixo; os resultados de conformidade, latência, slate e BISS continuam válidos (o PCR em excesso não gerou erro de TR 101 290).
+
+**Achado mais importante:** o multiplexador TS do GStreamer 1.24.2 **trava o processo** quando se pede PCR em intervalos abaixo de 1 ms em modo CBR (ver A1). Com o intervalo normal (35 a 40 ms), não trava. O intervalo fica fixo no código e coberto por teste automatizado.
 
 ---
 
@@ -88,12 +90,19 @@ Palavra de sessão de teste `A1B2C3D4E5F6` → control word `A1B2C316D4E5F6AF` (
 
 | ID | Achado | Impacto | Decisão / ação | Onde entra |
 |---|---|---|---|---|
-| **A1** | `mpegtsmux` (GStreamer 1.24.2) **trava o processo** em CBR quando o intervalo de PCR é curto e sobra pouca banda. Matriz testada (vídeo 4 Mbit/s): PCR a 20 ms trava até 6,5 Mbit/s de mux; 25 ms até 5 Mbit/s; 30 ms em 4,5 Mbit/s; **35 e 40 ms nunca travaram** | Alto: uma configuração errada derrubaria o canal em laço de reinício | 1) Intervalo de PCR **fixo em 35 ms**, não exposto ao usuário; 2) validação de folga mínima do mux; 3) **teste de matriz na CI** com as combinações permitidas; 4) avaliar GStreamer 1.26 (Release 2 ou antes, se outro defeito aparecer) | T2.5, T4.4, novo ADR-006 |
+| **A1** *(revisto)* | `mpegtsmux` (GStreamer 1.24.2) **trava o processo** em CBR quando o PCR é pedido a cada fração de milissegundo e sobra pouca banda (a PoC pediu isso sem querer, por erro de unidade). Matriz refeita com a unidade certa (vídeo 4 Mbit/s, mux de 4,5 a 8 Mbit/s): **20, 35 e 40 ms nunca travaram**; só 20 *ticks* (0,2 ms) trava | Médio: só alcançável com um intervalo absurdo | 1) Intervalo de PCR **fixo em 35 ms (3150 ticks)**, não exposto ao usuário; 2) validação de folga mínima do mux; 3) **teste de matriz na CI**; 4) avaliar GStreamer 1.26 se outro defeito aparecer | T2.5, T4.4, ADR-006 |
 | **A2** | Sem formato fixado, o x264 escolheu sozinho **4:4:4 (High 4:4:4 Predictive)**, que receptores de TV não decodificam | Alto: sinal no ar incompatível | Forçar **4:2:0 (I420/NV12)** antes do codificador e conferir o perfil num teste automatizado | T4.2 |
 | **A3** | Durante a espera do `fallbackswitch`, nada chega ao mux e **o TS para de sair**: com 500 ms, PAT e PMT ficaram 570 ms sem envio (erro P1) | Médio: erro de conformidade em toda queda de entrada | Espera da troca **≤ 300 ms**; o "congelar por N s" (US-4.1, US-10.4) vira uma **fonte de reserva com o último quadro** (`imagefreeze`), e não uma pausa | T4.7, T7.5 |
 | **A4** | Em pacotes com menos de 8 bytes de dados, o DVB-CSA não cifra. O TSDuck marca esses pacotes como cifrados mesmo assim; o protótipo os deixava em claro | Baixo: os dois são decifráveis; um IRD pode estranhar a diferença | Seguir o comportamento do TSDuck (marcar como cifrado) | T11.2 |
-| **A5** | Em CBR, o mux pôs PCR em quase todos os pacotes de vídeo e preencheu a taxa com enchimento dentro do PID de vídeo (o vídeo aparece com 4,8 Mbit/s para 4,0 configurados) | Baixo: o TS é válido, mas alguns multiplexadores preferem pacotes nulos | Investigar as opções do mux; se não houver, aceitar e documentar | T4.4 |
+| **A5** *(explicado)* | O PCR em quase todos os pacotes de vídeo era efeito do mesmo erro de unidade (PCR a cada 0,4 ms). Os campos de adaptação com PCR inflaram o PID de vídeo para 4,8 Mbit/s. Com 35 ms, há cerca de 29 PCRs por segundo | Nenhum | Conferir a taxa do PID de vídeo no T4.4 | T4.4 |
 | **A6** | O `timeoverlay` (plugin `pango`) não vem nos pacotes instalados | Baixo | Para medir latência visual no T1.8, instalar `gstreamer1.0-x` ou usar claquete por padrão de imagem | T1.8 |
+
+### 3.0 Achados do marco M4 (implementação do encoder em emulação)
+
+| ID | Achado | Decisão / ação | Onde entra |
+|---|---|---|---|
+| **A7** | O `mpegtsmux` 1.24 não expõe TSID, ONID, nome do serviço nem provedor, e não gera SDT. Service ID e PID da PMT funcionam pelo `prog-map` (o PID da PMT precisa ir como inteiro **sem sinal**; com inteiro com sinal o mux ignora em silêncio) | Nova tarefa T4.11 (SDT e TSID). Antes da multiprogramação, que é a etapa 4 da adoção | T4.11 |
+| **A8** | O codificador HE-AAC (`fdkaacenc`) não vem nos pacotes do Ubuntu (a biblioteca fdk-aac não é livre). HE-AAC é o áudio típico do ISDB-Tb | Nova tarefa T4.12: compilar o plugin ou definir alternativa com a Engenharia. AAC-LC e MP2 já funcionam | T4.12 |
 
 ### 3.1 Efeito no plano
 
