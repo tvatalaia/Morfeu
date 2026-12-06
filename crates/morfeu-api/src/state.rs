@@ -1,0 +1,55 @@
+//! Estado compartilhado pelas rotas.
+
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
+
+use sqlx::SqlitePool;
+use tokio::sync::Mutex;
+
+use crate::clock::{iso, Clock};
+use crate::config::Config;
+use crate::ratelimit::RateLimiter;
+
+/// Estado da aplicação.
+#[derive(Debug, Clone)]
+pub struct AppState {
+    /// Banco.
+    pub db: SqlitePool,
+    /// Configuração.
+    pub cfg: Arc<Config>,
+    /// Relógio.
+    pub clock: Arc<dyn Clock>,
+    /// Limitador de requisições.
+    pub limiter: Arc<RateLimiter>,
+    /// Serializa as escritas (`SQLite` tem um escritor só; garante a cadeia da auditoria).
+    pub write_lock: Arc<Mutex<()>>,
+    /// Cache de "configuração inicial concluída".
+    pub setup_done: Arc<AtomicBool>,
+}
+
+impl AppState {
+    /// Agora, em ISO-8601.
+    #[must_use]
+    pub fn now_iso(&self) -> String {
+        iso(self.clock.now())
+    }
+
+    /// A configuração inicial foi concluída?
+    ///
+    /// # Errors
+    /// Erro do banco.
+    pub async fn is_setup_done(&self) -> Result<bool, sqlx::Error> {
+        if self.setup_done.load(Ordering::Acquire) {
+            return Ok(true);
+        }
+        let done: Option<String> =
+            sqlx::query_scalar("SELECT value FROM setting WHERE key = 'setup.completed'")
+                .fetch_optional(&self.db)
+                .await?;
+        let done = done.is_some();
+        if done {
+            self.setup_done.store(true, Ordering::Release);
+        }
+        Ok(done)
+    }
+}

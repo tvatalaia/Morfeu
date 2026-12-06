@@ -1,0 +1,12 @@
+//! Rotas HTTP.
+//!
+//! Os erros possíveis de cada rota estão documentados no `API_SPEC.md` (§3 e §5),
+//! não repetidos aqui em cada função.
+#![allow(clippy::missing_errors_doc)]
+
+pub mod audit;
+pub mod auth;
+pub mod ops;
+pub mod setup;
+pub mod tokens;
+pub mod users;
