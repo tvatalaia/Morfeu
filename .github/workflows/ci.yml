@@ -1,4 +1,4 @@
-# CI mínima da Fase 3. A Fase 6 acrescenta auditoria de dependências, pacote .deb e deploy.
+# CI: Rust, painel web e pacote. A Fase 6 acrescenta auditoria de dependências e deploy.
 name: CI
 
 on:
@@ -38,6 +38,40 @@ jobs:
       - run: cargo fmt --all -- --check
       - run: cargo clippy --workspace --all-targets -- -D warnings
       - run: cargo test --workspace
+      - name: Cópia de segurança e restauração (T15.6)
+        run: scripts/test-backup-restore.sh
+
+  pacote:
+    # scripts do pacote, unidades systemd e firewall (T15.1, T15.2)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends shellcheck nftables
+      - run: shellcheck -S warning packaging/bin/morfeuctl packaging/deb/postinst packaging/deb/prerm packaging/deb/postrm deploy/emulacao/entrypoint.sh scripts/build-deb.sh scripts/test-backup-restore.sh
+      - run: sudo nft -c -f packaging/nftables/morfeu.nft
+      - name: Exposição das unidades (systemd-analyze security)
+        run: |
+          for u in packaging/systemd/*.service; do
+            systemd-analyze security --offline=yes --threshold=20 --no-pager "$u" | tail -1
+          done
+      - name: Dependências de compilação
+        run: |
+          sudo apt-get install -y --no-install-recommends \
+            libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev libdvbcsa-dev libsqlite3-dev dpkg-dev lintian
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - name: Pacote .deb (T15.1)
+        run: scripts/build-deb.sh
+      - run: lintian --suppress-tags bogus-mail-host,bogus-mail-host-in-debian-changelog,no-manual-page,non-standard-file-perm,command-with-path-in-maintainer-script target/deb/*.deb
+      - uses: actions/upload-artifact@v4
+        with:
+          name: morfeu-deb
+          path: target/deb/*.deb
 
   web:
     runs-on: ubuntu-24.04

@@ -97,7 +97,7 @@ impl Config {
     pub fn production_defaults() -> Self {
         Self {
             listen: "127.0.0.1:8080".into(),
-            database_url: "sqlite:///var/lib/morfeu/morfeu.db".into(),
+            database_url: "sqlite:///var/lib/morfeu/db/morfeu.db".into(),
             cookie_secure: true,
             rate_limit_per_min: 300,
             login_per_ip_per_min: 10,

@@ -233,7 +233,10 @@ pub async fn list(State(st): State<AppState>, p: Principal) -> ApiResult<Json<Va
     let mut items = Vec::with_capacity(all.len());
     for c in &all {
         let live = st.manager.live(&c.id).await;
-        let alarms = counts.iter().find(|(id, _)| *id == c.id).map_or(0, |(_, n)| *n);
+        let alarms = counts
+            .iter()
+            .find(|(id, _)| *id == c.id)
+            .map_or(0, |(_, n)| *n);
         let bitrate: f64 = live
             .metrics
             .as_ref()

@@ -1,0 +1,7 @@
+#!/bin/sh
+set -e
+# Na remoção, para o serviço. Na atualização, o postinst reinicia só a API.
+if [ "$1" = "remove" ] && [ -d /run/systemd/system ]; then
+    deb-systemd-invoke stop morfeu-backup.timer morfeu-api.service > /dev/null || true
+fi
+exit 0

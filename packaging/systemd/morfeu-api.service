@@ -1,0 +1,73 @@
+# Morfeu: API, painel e supervisão dos canais (ARCHITECTURE §3, ADR-004).
+# Instalada pelo pacote em /usr/lib/systemd/system. Ajustes locais: `systemctl edit morfeu-api`.
+[Unit]
+Description=Morfeu (API e supervisão dos canais)
+Documentation=file:///usr/share/doc/morfeu/README.md
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=exec
+User=morfeu
+Group=morfeu
+# DeckLink (/dev/blackmagic) e GPU (/dev/nvidia*, /dev/dri) pertencem a estes grupos;
+# morfeu-hls é o grupo que o nginx usa para ler só a pasta do HLS
+SupplementaryGroups=video render morfeu-hls
+EnvironmentFile=/etc/morfeu/morfeu.env
+ExecStart=/usr/lib/morfeu/morfeu-api
+Restart=on-failure
+RestartSec=2
+TimeoutStopSec=20
+LimitNOFILE=65536
+
+# Pastas: /var/lib/morfeu (banco, slates, HLS), /run/morfeu (configuração ativa,
+# sockets e miniaturas) e /etc/morfeu (somente leitura). /var/lib/morfeu fica 0751
+# para o nginx atravessar até o HLS; o banco tem o próprio modo 0640.
+StateDirectory=morfeu
+StateDirectoryMode=0751
+RuntimeDirectory=morfeu morfeu/channels
+RuntimeDirectoryMode=0750
+ConfigurationDirectory=morfeu
+ConfigurationDirectoryMode=0750
+UMask=0027
+
+# Endurecimento (T15.2). Verificar com: systemd-analyze security morfeu-api
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+AmbientCapabilities=
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateUsers=no
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+ProtectProc=invisible
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+RemoveIPC=yes
+KeyringMode=private
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallFilter=~@privileged @obsolete
+SystemCallErrorNumber=EPERM
+# AF_NETLINK: lista das interfaces de rede (saúde e escolha da interface de mídia)
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
+# Dispositivos: só os da captura/saída SDI e da GPU, além dos básicos
+DevicePolicy=closed
+DeviceAllow=char-blackmagic rw
+DeviceAllow=char-nvidia-frontend rw
+DeviceAllow=char-nvidia-uvm rw
+DeviceAllow=char-nvidia-caps rw
+DeviceAllow=char-drm rw
+# MemoryDenyWriteExecute fica desligado de propósito: o GStreamer (liborc) gera
+# código em tempo de execução para as conversões de vídeo e áudio.
+MemoryDenyWriteExecute=no
+
+[Install]
+WantedBy=multi-user.target

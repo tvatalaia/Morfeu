@@ -1,0 +1,15 @@
+Package: morfeu
+Version: @VERSION@
+Architecture: amd64
+Maintainer: Engenharia Televisão Atalaia <engenharia@tvatalaia.local>
+Section: video
+Priority: optional
+Depends: @SHLIBS@, gstreamer1.0-plugins-base, gstreamer1.0-plugins-good, gstreamer1.0-plugins-bad, gstreamer1.0-plugins-ugly, gstreamer1.0-libav, nginx, sqlite3, openssl, adduser, snmp
+Recommends: nftables, tsduck
+Description: encoder, decoder e transcoder de vídeo da TV Atalaia (Morfeu)
+ Canais SDI, SRT, UDP/RTP e HLS com SCTE-35, closed caption, BISS e alarmes
+ por SNMP e webhook. Painel web e API REST atrás do nginx com TLS.
+ .
+ Inclui a morfeu-api (supervisão e painel), o morfeu-worker (um processo por
+ canal), a configuração do nginx, as regras de firewall (aplicadas à mão) e a
+ cópia de segurança diária do banco.

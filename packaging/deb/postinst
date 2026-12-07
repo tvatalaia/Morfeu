@@ -1,0 +1,82 @@
+#!/bin/sh
+# Instalação e atualização do Morfeu.
+set -e
+
+if [ "$1" = "configure" ]; then
+    # usuário de serviço sem login; morfeu-hls é o grupo que o nginx usa para ler o HLS
+    getent group morfeu-hls > /dev/null || addgroup --system --quiet morfeu-hls
+    if ! getent passwd morfeu > /dev/null; then
+        adduser --system --quiet --group --home /var/lib/morfeu --no-create-home \
+            --shell /usr/sbin/nologin --gecos "Morfeu" morfeu
+    fi
+    for g in video render morfeu-hls; do
+        getent group "$g" > /dev/null && adduser --quiet morfeu "$g" > /dev/null || true
+    done
+    getent passwd www-data > /dev/null && adduser --quiet www-data morfeu-hls > /dev/null || true
+
+    # pastas (o systemd também cria; aqui para o banco e o HLS terem os modos certos)
+    install -d -o morfeu -g morfeu -m 0751 /var/lib/morfeu
+    install -d -o morfeu -g morfeu -m 0750 /var/lib/morfeu/db
+    install -d -o morfeu -g morfeu -m 0700 /var/lib/morfeu/backup
+    # setgid: tudo o que os workers gravarem no HLS fica do grupo morfeu-hls
+    install -d -o morfeu -g morfeu-hls -m 2750 /var/lib/morfeu/hls
+    install -d -o root -g morfeu -m 0750 /etc/morfeu
+    chown root:morfeu /etc/morfeu/morfeu.env && chmod 0640 /etc/morfeu/morfeu.env
+
+    # chave mestra do cofre de segredos: criada uma vez, nunca sobrescrita
+    if [ ! -f /etc/morfeu/master.key ]; then
+        umask 077
+        head -c 32 /dev/urandom > /etc/morfeu/master.key
+        chown root:morfeu /etc/morfeu/master.key
+        chmod 0640 /etc/morfeu/master.key
+        echo "Morfeu: chave mestra criada em /etc/morfeu/master.key."
+        echo "        Guarde uma cópia fora do servidor (cofre de senhas): sem ela, os"
+        echo "        segredos dos backups (chaves BISS, passphrases) não abrem."
+    fi
+
+    # certificado autoassinado na primeira instalação
+    if [ ! -f /etc/morfeu/tls/morfeu.crt ]; then
+        /usr/sbin/morfeuctl tls-autoassinado > /dev/null 2>&1 || \
+            echo "Morfeu: não foi possível gerar o certificado; rode: sudo morfeuctl tls-autoassinado"
+    fi
+
+    # nginx: liga o site do Morfeu e tira o padrão do Ubuntu (que ocupa a porta 80)
+    ln -sf /etc/nginx/sites-available/morfeu.conf /etc/nginx/sites-enabled/morfeu.conf
+    if [ -L /etc/nginx/sites-enabled/default ]; then
+        rm -f /etc/nginx/sites-enabled/default
+    fi
+    if nginx -t -q 2> /dev/null; then
+        if [ -d /run/systemd/system ]; then systemctl reload-or-restart nginx || true; fi
+    else
+        echo "Morfeu: a configuração do nginx tem erro; confira com: sudo nginx -t"
+    fi
+fi
+
+# systemd: habilita e (re)inicia. Em produção os canais seguem no ar durante a
+# atualização da API (ADR-004); em emulação, eles param e voltam com ela.
+if [ "$1" = "configure" ] || [ "$1" = "abort-upgrade" ] || [ "$1" = "abort-deconfigure" ] || [ "$1" = "abort-remove" ]; then
+    for unit in morfeu-api.service morfeu-backup.timer; do
+        deb-systemd-helper unmask "$unit" > /dev/null || true
+        if deb-systemd-helper --quiet was-enabled "$unit"; then
+            deb-systemd-helper enable "$unit" > /dev/null || true
+        else
+            deb-systemd-helper update-state "$unit" > /dev/null || true
+            deb-systemd-helper enable "$unit" > /dev/null || true
+        fi
+    done
+    if [ -d /run/systemd/system ]; then
+        systemctl --system daemon-reload > /dev/null || true
+        if [ -n "$2" ]; then
+            deb-systemd-invoke restart morfeu-api.service > /dev/null || true
+        else
+            deb-systemd-invoke start morfeu-api.service > /dev/null || true
+        fi
+        deb-systemd-invoke start morfeu-backup.timer > /dev/null || true
+    fi
+fi
+
+if [ "$1" = "configure" ] && [ -z "$2" ]; then
+    echo "Morfeu instalado. Abra https://$(hostname -f 2>/dev/null || hostname)/ para criar o administrador."
+    echo "Firewall: revise /etc/morfeu/nftables.nft e aplique com: sudo morfeuctl firewall aplicar"
+fi
+exit 0

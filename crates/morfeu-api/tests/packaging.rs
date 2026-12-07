@@ -55,3 +55,101 @@ fn mib_do_morfeu_em_ascii_e_na_raiz_padrao() {
         );
     }
 }
+
+fn file(rel: &str) -> String {
+    std::fs::read_to_string(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../..")
+            .join(rel),
+    )
+    .unwrap()
+}
+
+/// Valor de `CHAVE=valor` num arquivo de ambiente do systemd.
+fn env_value(env: &str, key: &str) -> String {
+    env.lines()
+        .find_map(|l| l.strip_prefix(&format!("{key}=")))
+        .unwrap_or_else(|| panic!("falta {key}"))
+        .to_string()
+}
+
+#[test]
+fn nginx_repassa_o_ip_do_cliente_para_bloqueio_auditoria_e_metrics() {
+    let c = conf();
+    // a API lê X-Real-IP (principal.rs); sem ele, todo mundo vira 127.0.0.1 e o
+    // bloqueio de login por IP trava a casa inteira
+    for loc in [
+        "location /api/ {",
+        "location = /api/v1/ws {",
+        "location = /metrics {",
+    ] {
+        let start = c.find(loc).unwrap_or_else(|| panic!("falta {loc}"));
+        let block = &c[start..start + c[start..].find('}').unwrap()];
+        assert!(
+            block.contains("proxy_set_header X-Real-IP $remote_addr;"),
+            "{loc} sem X-Real-IP"
+        );
+    }
+}
+
+#[test]
+fn nginx_cabecalhos_de_seguranca_valem_para_a_pagina_e_aceitam_as_fontes_do_build() {
+    let c = conf();
+    // o location da index.html redefine add_header: precisa repetir tudo
+    assert_eq!(c.matches("add_header Content-Security-Policy").count(), 2);
+    assert_eq!(
+        c.matches("font-src 'self' data:").count(),
+        2,
+        "o Vite embute fontes pequenas em data:"
+    );
+    for h in [
+        "X-Frame-Options",
+        "Strict-Transport-Security",
+        "Referrer-Policy",
+        "Permissions-Policy",
+    ] {
+        assert!(c.matches(h).count() >= 2, "{h}");
+    }
+    assert!(c.contains("ssl_protocols TLSv1.2 TLSv1.3;"));
+    assert!(c.contains("server_tokens off;"));
+}
+
+#[test]
+fn ambiente_do_pacote_bate_com_a_unidade_e_com_os_padroes() {
+    let env = file("packaging/etc/morfeu.env");
+    let unit = file("packaging/systemd/morfeu-api.service");
+    let cfg = Config::production_defaults();
+    assert_eq!(env_value(&env, "MORFEU_LISTEN"), cfg.listen);
+    assert_eq!(
+        format!("sqlite://{}", env_value(&env, "MORFEU_DB_PATH")),
+        cfg.database_url
+    );
+    assert_eq!(
+        env_value(&env, "MORFEU_RUN_DIR"),
+        cfg.run_dir.display().to_string()
+    );
+    assert_eq!(
+        env_value(&env, "MORFEU_WORKER_BIN"),
+        cfg.worker_bin.display().to_string()
+    );
+    assert_eq!(
+        env_value(&env, "MORFEU_EMULATION"),
+        "0",
+        "pacote sai em produção"
+    );
+    // o systemd cria /run/morfeu/channels e /var/lib/morfeu
+    assert!(unit.contains("RuntimeDirectory=morfeu morfeu/channels"));
+    assert!(unit.contains("StateDirectory=morfeu"));
+    assert!(unit.contains("ExecStart=/usr/lib/morfeu/morfeu-api"));
+    for k in [
+        "NoNewPrivileges=yes",
+        "ProtectSystem=strict",
+        "CapabilityBoundingSet=\n",
+        "DevicePolicy=closed",
+    ] {
+        assert!(unit.contains(k), "falta {k}");
+    }
+    // o nginx lê o HLS pelo grupo morfeu-hls, que o postinst cria
+    assert!(unit.contains("morfeu-hls"));
+    assert!(file("packaging/deb/postinst").contains("-g morfeu-hls -m 2750 /var/lib/morfeu/hls"));
+}

@@ -1,5 +1,5 @@
 # Atalhos de desenvolvimento. `make check` roda tudo o que a CI roda.
-.PHONY: check fmt lint test web-install web-check build run-api worker-check
+.PHONY: check fmt lint test web-install web-check build run-api worker-check deb
 
 check: fmt-check lint test web-check
 
@@ -31,3 +31,6 @@ run-api:
 
 worker-check:
 	cargo run -q -p morfeu-worker -- check
+
+deb:
+	scripts/build-deb.sh

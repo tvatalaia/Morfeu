@@ -278,7 +278,9 @@ async fn login_por_ip_tem_limite_por_minuto() {
 async fn auth_me_devolve_o_csrf_da_sessao_para_o_painel_recarregado() {
     let app = TestApp::new().await;
     let admin = app.admin().await;
-    let Auth::Session(s) = &admin else { unreachable!() };
+    let Auth::Session(s) = &admin else {
+        unreachable!()
+    };
     let r = app.get("/api/v1/auth/me", &admin).await;
     r.expect(200);
     assert_eq!(r.json["csrf_token"].as_str(), Some(s.csrf.as_str()));

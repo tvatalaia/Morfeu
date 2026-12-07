@@ -1,0 +1,223 @@
+#!/usr/bin/env bash
+# morfeuctl: tarefas de administração do servidor Morfeu.
+#
+#   morfeuctl estado                     serviços, certificado, última cópia, firewall
+#   morfeuctl backup                     cópia do banco agora (a mesma do timer diário)
+#   morfeuctl restaurar <arquivo>        volta o banco de uma cópia (para a API durante)
+#   morfeuctl tls-autoassinado [nome]    gera um certificado autoassinado novo
+#   morfeuctl tls-instalar <cert> <chave>  instala o certificado da CA interna
+#   morfeuctl firewall aplicar|mostrar   regras do nftables do pacote
+#   morfeuctl emulacao ligar|desligar    modo emulação (notebook, treinamento)
+set -euo pipefail
+
+ENV_FILE=${MORFEU_ENV_FILE:-/etc/morfeu/morfeu.env}
+if [ -r "$ENV_FILE" ]; then
+    set -a
+    # shellcheck source=/dev/null
+    . "$ENV_FILE"
+    set +a
+fi
+DB=${MORFEU_DB_PATH:-/var/lib/morfeu/db/morfeu.db}
+STATE=${MORFEU_DATA_DIR:-/var/lib/morfeu}
+BACKUP_DIR=${MORFEU_BACKUP_DIR:-$STATE/backup}
+KEEP=${MORFEU_BACKUP_KEEP:-14}
+TLS_DIR=${MORFEU_TLS_DIR:-/etc/morfeu/tls}
+NFT_FILE=${MORFEU_NFT_FILE:-/etc/morfeu/nftables.nft}
+
+die() { echo "morfeuctl: $*" >&2; exit 1; }
+need_root() { [ "$(id -u)" -eq 0 ] || die "rode com sudo"; }
+has_systemd() { [ -d /run/systemd/system ]; }
+
+# ---------------------------------------------------------------- cópia de segurança
+
+backup() {
+    [ -f "$DB" ] || die "banco não encontrado em $DB"
+    install -d -m 0700 "$BACKUP_DIR"
+    local stamp out tmp
+    stamp=$(date +%Y%m%d-%H%M%S)
+    out="$BACKUP_DIR/morfeu-$stamp.db"
+    tmp="$out.tmp"
+    rm -f "$tmp"
+    # VACUUM INTO: cópia consistente com a API no ar (lê uma transação só)
+    sqlite3 "$DB" "VACUUM INTO '$tmp'"
+    local check
+    check=$(sqlite3 "$tmp" "PRAGMA integrity_check" 2>&1 | head -1) || true
+    [ "$check" = "ok" ] || { rm -f "$tmp"; die "cópia corrompida: $check"; }
+    gzip -9 "$tmp"
+    mv "$tmp.gz" "$out.gz"
+    chmod 0600 "$out.gz"
+    echo "cópia: $out.gz ($(du -h "$out.gz" | cut -f1))"
+    # mantém só as mais novas
+    find "$BACKUP_DIR" -maxdepth 1 -name 'morfeu-*.db.gz' -printf '%f\n' | sort -r \
+        | tail -n +"$((KEEP + 1))" | while read -r old; do rm -f "$BACKUP_DIR/$old"; done
+    if [ -n "${MORFEU_BACKUP_COPY_DIR:-}" ]; then
+        if [ -d "$MORFEU_BACKUP_COPY_DIR" ] && [ -w "$MORFEU_BACKUP_COPY_DIR" ]; then
+            cp "$out.gz" "$MORFEU_BACKUP_COPY_DIR/" && echo "cópia de rede: $MORFEU_BACKUP_COPY_DIR"
+            find "$MORFEU_BACKUP_COPY_DIR" -maxdepth 1 -name 'morfeu-*.db.gz' -printf '%f\n' | sort -r \
+                | tail -n +"$((KEEP + 1))" | while read -r old; do rm -f "$MORFEU_BACKUP_COPY_DIR/$old"; done
+        else
+            # a cópia local já está feita; falha para o timer aparecer como erro
+            die "pasta de rede $MORFEU_BACKUP_COPY_DIR indisponível (cópia local feita)"
+        fi
+    fi
+}
+
+restore() {
+    # dono do banco restaurado (vazio = o usuário atual, para testes fora do servidor)
+    local owner=${MORFEU_DB_OWNER-morfeu:morfeu}
+    [ -z "$owner" ] || need_root
+    local src=${1:-}
+    [ -n "$src" ] && [ -f "$src" ] || die "uso: morfeuctl restaurar <arquivo .db ou .db.gz>"
+    local work
+    work=$(mktemp -d)
+    trap 'rm -rf "$work"' RETURN
+    case "$src" in
+        *.gz) gzip -dc "$src" > "$work/novo.db" 2> /dev/null || die "$src não é um .gz válido" ;;
+        *) cp "$src" "$work/novo.db" ;;
+    esac
+    local check
+    check=$(sqlite3 "$work/novo.db" "PRAGMA integrity_check" 2>&1 | head -1) || true
+    [ "$check" = "ok" ] || die "o arquivo não é um banco íntegro: $check"
+    sqlite3 "$work/novo.db" "SELECT count(*) FROM _sqlx_migrations" > /dev/null 2>&1 \
+        || die "o arquivo não é um banco do Morfeu"
+    local was_running=0
+    if has_systemd && systemctl is-active --quiet morfeu-api; then
+        was_running=1
+        echo "parando a morfeu-api (em emulação, os canais param junto)"
+        systemctl stop morfeu-api
+    fi
+    if [ -f "$DB" ]; then
+        local keep
+        keep="$DB.antes-restauracao-$(date +%Y%m%d-%H%M%S)"
+        cp -p "$DB" "$keep"
+        echo "banco atual guardado em $keep"
+    fi
+    rm -f "$DB-wal" "$DB-shm"
+    if [ -n "$owner" ]; then
+        install -o "${owner%%:*}" -g "${owner##*:}" -m 0640 "$work/novo.db" "$DB"
+    else
+        install -m 0640 "$work/novo.db" "$DB"
+    fi
+    echo "banco restaurado de $src"
+    if [ "$was_running" -eq 1 ]; then
+        systemctl start morfeu-api
+        echo "morfeu-api de volta; os canais marcados para ficar no ar sobem sozinhos"
+    fi
+    echo "atenção: os segredos (chaves BISS, passphrases) só abrem com a mesma chave mestra"
+}
+
+# ---------------------------------------------------------------- TLS
+
+tls_selfsigned() {
+    need_root
+    local name=${1:-$(hostname -f 2>/dev/null || hostname)}
+    install -d -o root -g root -m 0755 "$TLS_DIR"
+    local san
+    san="DNS:$name,DNS:$(hostname),DNS:localhost,IP:127.0.0.1"
+    local ip
+    for ip in $(hostname -I 2>/dev/null); do
+        case "$ip" in *:*) ;; *) san="$san,IP:$ip" ;; esac
+    done
+    openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 825 \
+        -subj "/O=Televisao Atalaia/CN=$name" -addext "subjectAltName=$san" \
+        -addext "extendedKeyUsage=serverAuth" \
+        -keyout "$TLS_DIR/morfeu.key.new" -out "$TLS_DIR/morfeu.crt.new" 2> /dev/null
+    install_pair "$TLS_DIR/morfeu.crt.new" "$TLS_DIR/morfeu.key.new"
+    rm -f "$TLS_DIR/morfeu.crt.new" "$TLS_DIR/morfeu.key.new"
+    echo "certificado autoassinado para $name (vale 825 dias); o navegador vai pedir confirmação"
+    echo "para tirar o aviso, instale o da CA interna: morfeuctl tls-instalar <cert> <chave>"
+}
+
+tls_install() {
+    need_root
+    local crt=${1:-} key=${2:-}
+    [ -f "$crt" ] && [ -f "$key" ] || die "uso: morfeuctl tls-instalar <certificado.pem> <chave.pem>"
+    openssl x509 -in "$crt" -noout 2> /dev/null || die "$crt não é um certificado PEM"
+    local a b
+    a=$(openssl x509 -in "$crt" -noout -pubkey | openssl sha256)
+    b=$(openssl pkey -in "$key" -pubout 2> /dev/null | openssl sha256) || die "$key não é uma chave PEM sem senha"
+    [ "$a" = "$b" ] || die "a chave não corresponde ao certificado"
+    openssl x509 -in "$crt" -noout -checkend 0 > /dev/null || die "o certificado já venceu"
+    install_pair "$crt" "$key"
+    echo "certificado instalado: $(openssl x509 -in "$crt" -noout -subject -enddate | tr '\n' ' ')"
+}
+
+install_pair() {
+    install -d -o root -g root -m 0755 "$TLS_DIR"
+    # o nginx lê como root na partida; ninguém mais lê a chave
+    install -o root -g root -m 0644 "$1" "$TLS_DIR/morfeu.crt"
+    install -o root -g root -m 0600 "$2" "$TLS_DIR/morfeu.key"
+    if command -v nginx > /dev/null && [ -e /etc/nginx/sites-enabled/morfeu.conf ] && nginx -t -q; then
+        if has_systemd; then
+            systemctl reload nginx || true
+        elif [ -s /run/nginx.pid ]; then
+            nginx -s reload || true   # contêiner de emulação, sem systemd
+        fi
+    fi
+}
+
+# ---------------------------------------------------------------- firewall
+
+firewall() {
+    case "${1:-mostrar}" in
+        aplicar)
+            need_root
+            nft -c -f "$NFT_FILE" || die "regras inválidas em $NFT_FILE"
+            nft -f "$NFT_FILE"
+            echo "regras aplicadas. Para valer depois de reiniciar: inclua $NFT_FILE no /etc/nftables.conf"
+            echo "  (include \"$NFT_FILE\") e rode: systemctl enable nftables"
+            ;;
+        mostrar) nft list table inet morfeu 2> /dev/null || echo "regras do Morfeu não aplicadas (morfeuctl firewall aplicar)" ;;
+        *) die "uso: morfeuctl firewall aplicar|mostrar" ;;
+    esac
+}
+
+# ---------------------------------------------------------------- emulação
+
+emulation() {
+    need_root
+    local v
+    case "${1:-}" in
+        ligar) v=1 ;;
+        desligar) v=0 ;;
+        *) die "uso: morfeuctl emulacao ligar|desligar" ;;
+    esac
+    if grep -q '^MORFEU_EMULATION=' "$ENV_FILE"; then
+        sed -i "s/^MORFEU_EMULATION=.*/MORFEU_EMULATION=$v/" "$ENV_FILE"
+    else
+        echo "MORFEU_EMULATION=$v" >> "$ENV_FILE"
+    fi
+    echo "modo emulação: ${1}"
+    if has_systemd; then systemctl restart morfeu-api && echo "morfeu-api reiniciada"; fi
+}
+
+# ---------------------------------------------------------------- estado
+
+status() {
+    if has_systemd; then
+        for u in morfeu-api nginx morfeu-backup.timer; do
+            printf '%-22s %s\n' "$u" "$(systemctl is-active "$u" 2> /dev/null || true)"
+        done
+    fi
+    printf '%-22s %s\n' "modo" "$([ "${MORFEU_EMULATION:-0}" = 1 ] && echo emulação || echo produção)"
+    if [ -f "$TLS_DIR/morfeu.crt" ]; then
+        printf '%-22s %s\n' "certificado" "$(openssl x509 -in "$TLS_DIR/morfeu.crt" -noout -enddate | cut -d= -f2)"
+    fi
+    local last
+    last=$(find "$BACKUP_DIR" -maxdepth 1 -name 'morfeu-*.db.gz' -printf '%f\n' 2> /dev/null | sort -r | head -1)
+    printf '%-22s %s\n' "última cópia" "${last:-nenhuma}"
+    printf '%-22s %s\n' "firewall" "$(nft list table inet morfeu > /dev/null 2>&1 && echo aplicado || echo 'não aplicado')"
+}
+
+cmd=${1:-}
+shift || true
+case "$cmd" in
+    backup) backup ;;
+    restaurar | restore) restore "$@" ;;
+    tls-autoassinado) tls_selfsigned "$@" ;;
+    tls-instalar) tls_install "$@" ;;
+    firewall) firewall "$@" ;;
+    emulacao) emulation "$@" ;;
+    estado | status) status ;;
+    *) sed -n '2,11p' "$0" | sed 's/^# \{0,1\}//'; [ -z "$cmd" ] || exit 1 ;;
+esac

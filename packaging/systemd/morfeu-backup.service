@@ -1,0 +1,40 @@
+# Cópia diária do banco do Morfeu (T15.6). Disparada pelo morfeu-backup.timer.
+[Unit]
+Description=Morfeu: cópia de segurança do banco
+After=morfeu-api.service
+
+[Service]
+Type=oneshot
+User=morfeu
+Group=morfeu
+EnvironmentFile=/etc/morfeu/morfeu.env
+ExecStart=/usr/sbin/morfeuctl backup
+UMask=0077
+StateDirectory=morfeu
+StateDirectoryMode=0751
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+PrivateNetwork=no
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+ProtectProc=invisible
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallFilter=~@privileged @resources
+RestrictAddressFamilies=AF_UNIX
+# a cópia na pasta de rede (MORFEU_BACKUP_COPY_DIR) precisa poder gravar lá
+ReadWritePaths=-/mnt -/media -/srv
+

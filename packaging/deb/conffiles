@@ -1,0 +1,3 @@
+/etc/morfeu/morfeu.env
+/etc/morfeu/nftables.nft
+/etc/nginx/sites-available/morfeu.conf

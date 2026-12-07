@@ -1,0 +1,22 @@
+# Morfeu em emulação no notebook (Docker Desktop no Windows ou Docker no Linux).
+#   docker compose up -d --build     depois abra https://localhost:8443
+#   docker compose down              para (os dados ficam nos volumes)
+services:
+  morfeu:
+    build: .
+    image: morfeu-emulacao
+    container_name: morfeu-emulacao
+    restart: unless-stopped
+    environment:
+      MORFEU_NOME: localhost
+    ports:
+      - "127.0.0.1:8443:443"
+      # SRT em modo listener (canais decoder e transcoder recebendo do notebook)
+      - "127.0.0.1:9000-9009:9000-9009/udp"
+    volumes:
+      - morfeu-dados:/var/lib/morfeu
+      - morfeu-config:/etc/morfeu
+
+volumes:
+  morfeu-dados:
+  morfeu-config:

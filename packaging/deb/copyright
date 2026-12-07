@@ -1,0 +1,11 @@
+Format: https://www.debian.org/doc/packaging-manuals/copyright-format/1.0/
+Upstream-Name: morfeu
+Comment: Software interno da Televisão Atalaia de Comunicação. Uso restrito.
+
+Files: *
+Copyright: 2026 Televisão Atalaia de Comunicação
+License: proprietária
+ Todos os direitos reservados. Distribuição apenas para uso interno.
+ Componentes de terceiros mantêm as próprias licenças (Cargo.lock e
+ web/package-lock.json listam as versões); o plugin HE-AAC (libfdk-aac),
+ quando incluído, segue a licença da Fraunhofer.

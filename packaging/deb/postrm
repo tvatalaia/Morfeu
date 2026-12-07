@@ -1,0 +1,23 @@
+#!/bin/sh
+set -e
+if [ "$1" = "remove" ] || [ "$1" = "purge" ]; then
+    rm -f /etc/nginx/sites-enabled/morfeu.conf
+    if [ -d /run/systemd/system ]; then
+        systemctl --system daemon-reload > /dev/null || true
+        deb-systemd-invoke reload nginx.service > /dev/null 2>&1 || true
+    fi
+fi
+if [ "$1" = "remove" ]; then
+    deb-systemd-helper mask morfeu-api.service morfeu-backup.timer > /dev/null 2>&1 || true
+fi
+if [ "$1" = "purge" ]; then
+    deb-systemd-helper purge morfeu-api.service morfeu-backup.timer > /dev/null 2>&1 || true
+    deb-systemd-helper unmask morfeu-api.service morfeu-backup.timer > /dev/null 2>&1 || true
+fi
+# purge apaga só o certificado. Ficam a chave mestra (/etc/morfeu/master.key) e os
+# dados em /var/lib/morfeu: sem a chave, os segredos do banco e dos backups não abrem.
+if [ "$1" = "purge" ]; then
+    rm -rf /etc/morfeu/tls
+    echo "Morfeu removido. Ficaram a chave mestra em /etc/morfeu e os dados em /var/lib/morfeu."
+fi
+exit 0

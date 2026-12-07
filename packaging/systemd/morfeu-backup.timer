@@ -1,0 +1,10 @@
+[Unit]
+Description=Morfeu: cópia de segurança diária do banco
+
+[Timer]
+OnCalendar=*-*-* 03:17
+RandomizedDelaySec=10min
+Persistent=true
+
+[Install]
+WantedBy=timers.target
