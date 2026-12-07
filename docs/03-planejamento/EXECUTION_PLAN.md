@@ -171,7 +171,7 @@ Objetivo: medir os 6 riscos da §9 do `ARCHITECTURE.md` **antes** de construir o
 | T5.11 | `actions/apply` com rollback automático | 💻 | T5.6 | 2 | 10.2 | Configuração rejeitada volta à anterior |
 | T5.12 | Canal protegido e `CHANNEL_PROTECTED` | 💻 | T5.6, T3.6 | 1 | 10.2 | Operador recebe 403 |
 | T5.13 | Upload e recodificação de slate | 💻 | T5.1 | 1,5 | 10.4 | Arquivo malformado → 415 |
-| T5.14 | Unidade systemd `morfeu-worker@.service` e regra polkit | 🖥️ | T5.5 | 1,5 | 10.3 | API controla só `morfeu-worker@*` |
+| T5.14 | Unidade systemd `morfeu-worker@.service`, regra polkit e detecção das portas SDI reais (parte de produção do T5.10) | 🖥️ | T5.5 | 2 | 10.3 | API controla só `morfeu-worker@*`; portas da DeckLink listadas |
 
 > **Lote B — validação:** demonstração na nuvem (emulação) e no servidor: login, criar canal pela API, canal no ar em UDP, matar o processo e ver o retorno automático, auditoria registrada.
 

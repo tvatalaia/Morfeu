@@ -2,9 +2,9 @@
 
 > Fonte única da verdade do projeto. Em um novo contexto, leia este arquivo e a pasta `/docs` antes de qualquer ação.
 
-**Última atualização:** 2026-12-06 (Fase 4 — Lote A + M2 + M3 + M4 em emulação)
+**Última atualização:** 2026-12-06 (Fase 4 — Lote B completo em emulação)
 **Fase atual:** 4 — Desenvolvimento · **Lote A** (marco M1, prova de conceito)
-**Situação:** Lote A: 💻 T1.1–T1.5 concluídas · ⏸️ T1.6–T1.10 aguardando o servidor. **M2 e M3 concluídos; M4 concluído em emulação** (T4.9 e T4.10 aguardam o servidor). Adiantados a pedido do usuário.
+**Situação:** Lote A: 💻 T1.1–T1.5 concluídas · ⏸️ T1.6–T1.10 aguardando o servidor. **Lote B completo em emulação** (M2 a M5); ⏸️ **aguardando a validação do Lote B** com a demonstração em `docs/04-qa/DEMO_LOTE_B.md`. T4.9, T4.10 e T5.14 aguardam o servidor.
 
 ---
 
@@ -108,6 +108,33 @@ Testes: 12 de ponta a ponta no worker (sobem o canal, capturam o UDP e conferem 
 
 **Correção importante:** a unidade do `pcr-interval` do `mpegtsmux` é tick de 90 kHz, não milissegundo. A PoC errou a unidade; o relatório da PoC e o ADR-006 foram corrigidos. A decisão do ADR-006 (intervalo fixo, sem ajuste pelo usuário) se mantém, agora com 35 ms de verdade (3150 ticks).
 
+## Marco M5 — Controle de canais (Lote B)
+
+| Tarefa | Situação | Resultado |
+|---|---|---|
+| T5.1 Migration de canais | ✅ | `0002_canais.sql`: canal, saídas, `resource_claim`, segredo, porta SDI, slate |
+| T5.2 Cofre AES-256-GCM | ✅ | AAD `canal|campo`; segredo nunca em JSON, log ou auditoria (testado) |
+| T5.3 Validar e criar | ✅ | Erros por campo com limites; 409 com o canal dono; aviso de capacidade |
+| T5.4 Ler, alterar, excluir com `If-Match` | ✅ | 412 com a versão atual; segredo mantido quando o cliente devolve `{"set": true}` |
+| T5.5 Supervisor | ✅ emulação | Processos filhos; systemd fica para o T5.14 |
+| T5.6 Iniciar, parar, reiniciar | ✅ | Idempotentes; parar no ar exige o nome do canal |
+| T5.7 Estado ao vivo | ✅ | Estado, motivo, métricas, PID e reinícios por canal |
+| T5.8 WebSocket | ✅ | Tópicos por canal, todos os canais e configuração |
+| T5.9 Watchdog | ✅ | Reinicia o worker morto; desiste no limite; falha de montagem não é repetida |
+| T5.10 Retomada no boot | ✅ emulação | Canais no ar voltam; porta SDI ausente → `failed` com `HARDWARE_AUSENTE`. Detecção real da DeckLink → T5.14 |
+| T5.11 Aplicar com volta automática | ✅ | Configuração que não sobe é desfeita e a anterior volta ao ar (`CONFIG_REJECTED`) |
+| T5.12 Canal protegido | ✅ | Operador recebe `CHANNEL_PROTECTED` |
+| T5.13 Slate | ✅ | PNG/JPEG conferido pelo conteúdo, recodificado, até 10 MB; exclusão bloqueada se em uso |
+| T5.14 systemd, polkit, portas reais | ⏸️ servidor | — |
+
+Testes: 16 de ponta a ponta com workers reais (incluindo WebSocket em servidor HTTP real) + 5 do cofre.
+
+Decisões e limites registrados:
+- `network_binding` virou `resource_claim` (inclui portas SDI); as regras de sobreposição ficam no `morfeu-core`.
+- O rollback do `apply` restaura a configuração, mas **não** os segredos alterados no mesmo PATCH.
+- A capacidade bloqueia só na hora de iniciar; no cadastro é aviso (US-9.3).
+- Reinícios automáticos ainda não geram alarme nem registro de auditoria: entram com os alarmes no M12 (`CANAL_REINICIADO`).
+
 ## Progresso por fase
 
 | Fase | Entregáveis | Estado |
@@ -115,7 +142,7 @@ Testes: 12 de ponta a ponta no worker (sobem o canal, capturam o UDP e conferem 
 | 1 — Produto | `docs/01-produto/PRD.md`, `USER_STORIES.md`, `USER_FLOWS.md` | ✅ Aprovada em 2026-12-06 |
 | 2 — Arquitetura | `ARCHITECTURE.md`, `DATABASE_SCHEMA.md`, `API_SPEC.md` + `openapi.yaml`, `SECURITY_AND_COMPLIANCE.md`, `ADR/001–005` | ✅ Aprovada em 2026-12-06 |
 | 3 — Planejamento | `EXECUTION_PLAN.md`, `CONTRIBUTING.md`, `STYLE_GUIDE.md`, setup do repositório | ✅ Aprovada em 2026-12-06 |
-| 4 — Desenvolvimento | Milestones do plano de execução | 🔄 Lote A: 5 de 10 tarefas · Lote B: M2, M3 e M4 (emulação) concluídos (29 de 47 tarefas) |
+| 4 — Desenvolvimento | Milestones do plano de execução | 🔄 Lote A: 5 de 10 tarefas · Lote B: completo em emulação (42 de 47 tarefas; 5 no servidor) · ⏸️ validação do Lote B |
 | 5 — QA | `TEST_REPORT.md`, auditoria de segurança | ⬜ Não iniciada |
 | 6 — Operação | CI/CD, `DEPLOYMENT_GUIDE.md`, `OBSERVABILITY.md`, `RUNBOOK.md`, `USER_MANUAL.md` | ⬜ Não iniciada |
 
@@ -144,4 +171,4 @@ Ubuntu 24.04, GStreamer 1.24.2, Rust estável 1.97, Node 22, x264, libdvbcsa, TS
 
 ## Próximo passo
 
-Sem depender do servidor: **M5** (controle de canais pela API: cadastro com validação, conflitos e capacidade, cofre de segredos, supervisor em emulação, iniciar/parar/reiniciar, estado ao vivo por WebSocket, watchdog). Fecha o Lote B em emulação. Também podem entrar T4.11 (SDT/TSID) e T4.12 (HE-AAC).
+**Validação do Lote B** (regra dos portões): roteiro em `docs/04-qa/DEMO_LOTE_B.md`, reproduzível com `scripts/demo-lote-b.sh`. Após o "APROVADO": **Lote C** (M6 SRT, M7 decoder, M8 saídas a quente e HLS) — o cenário da externa do Sergipano.

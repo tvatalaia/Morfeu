@@ -115,6 +115,8 @@ A falha de um worker afeta só o próprio canal. O systemd reinicia o processo; 
 
 **Formato da configuração** (`morfeu-proto::worker::WorkerConfig`): o canal (`ChannelSpec`), o modo emulação, o diretório em `/run` e os segredos **à parte**, num mapa `caminho do campo → valor` (`outputs[0].srt.passphrase`), porque os campos secretos sempre se serializam mascarados.
 
+**Supervisor em emulação (M5):** sem systemd, a própria API sobe cada worker como processo filho, aplica a mesma política de reinício (5 falhas em 10 min) e não repete falhas determinísticas (códigos 2 e 5). Ao encerrar a API em emulação, os workers param junto; em produção eles seguem no ar (ADR-004). O caminho do socket (`<run_dir>/<id>/ctl.sock`) precisa caber nos 108 bytes do `sun_path`; a API confere antes de iniciar.
+
 **Códigos de saída do worker** (o systemd e a API usam para decidir o alarme): 0 parado a pedido · 2 configuração inválida · 3 não entrou no ar em 10 s · 4 erro do pipeline · 5 falha ao iniciar. O SIGTERM do systemd encerra de forma limpa (EOS no mux antes de parar). O worker escreve diagnósticos no stderr, que vai para o journald.
 
 ### 3.2 Pipeline do canal ENCODER (SDI → IP)

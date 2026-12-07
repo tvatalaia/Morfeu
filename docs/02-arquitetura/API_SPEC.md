@@ -65,11 +65,14 @@ Formato **Problem Details (RFC 9457)**, `Content-Type: application/problem+json`
 | 409 | `SETUP_ALREADY_DONE` | Assistente já concluído |
 | 409 | `SETUP_REQUIRED` | Qualquer rota (exceto `/setup`) antes de concluir o assistente |
 | 409 | `LAST_ADMIN` | Excluir ou rebaixar o último administrador |
+| 409 | `CONFIG_REJECTED` | `actions/apply`: a nova configuração não entrou no ar; a anterior foi restaurada (inclui `status`) |
+| 409 | `SLATE_IN_USE` | Excluir slate usado por algum canal |
 | 412 | `VERSION_MISMATCH` | `If-Match` diferente da versão atual (inclui `current_version`, `updated_by`, `updated_at`) |
 | 413 | `PAYLOAD_TOO_LARGE` | Upload acima do limite (slate: 10 MB) |
 | 415 | `UNSUPPORTED_MEDIA_TYPE` | Formato de arquivo não aceito |
 | 422 | `VALIDATION_FAILED` | Regras de negócio (lista em `errors`) |
-| 422 | `CAPACITY_EXCEEDED` | Sem capacidade de GPU ou CPU (inclui uso atual e necessário) |
+| 422 | `CAPACITY_EXCEEDED` | Sem capacidade de GPU ou CPU ao iniciar (em `errors[0].code`; inclui `resource`, `used`, `needed`, `limit`). No cadastro, vira só `capacity_warning` |
+| 422 | `CONFIRMATION_REQUIRED` | Parar canal no ar sem `confirm_name` igual ao nome (em `errors[0].code`) |
 | 423 | `ACCOUNT_LOCKED` | Conta bloqueada por tentativas (inclui `locked_until`) |
 | 428 | `PRECONDITION_REQUIRED` | Faltou `If-Match` numa alteração |
 | 429 | `RATE_LIMITED` | Limite de requisições (cabeçalho `Retry-After`) |
@@ -143,7 +146,7 @@ Perfis: **A** Admin · **E** Engenharia · **O** Operador · **V** Somente-leitu
 | `GET /channels/{id}` | Configuração completa (segredos mascarados) | A E O V I | — |
 | `PATCH /channels/{id}` | Altera; resposta indica `restart_required` | A E | 10.2 |
 | `DELETE /channels/{id}` | Exclusão lógica; exige estado parado e não estar em MPTS | A E | 10.2 |
-| `GET /channels/{id}/status` | Estado ao vivo, métricas, alarmes ativos | A E O V I | 9.1 |
+| `GET /channels/{id}/status` | Estado ao vivo (`state`, `reason`, `since`, `metrics`, `pid` em emulação, `restarts`) | A E O V I | 9.1 |
 | `GET /channels/{id}/thumbnail.jpg` | Miniatura do preview | A E O V I | 9.1 |
 | `POST /channels/{id}/actions/start` | Inicia | A E O · I com permissão | 10.2 |
 | `POST /channels/{id}/actions/stop` | Para; corpo `{"confirm_name": "..."}` se estiver no ar | A E O (não protegido) | 10.2 |
@@ -176,7 +179,7 @@ Perfis: **A** Admin · **E** Engenharia · **O** Operador · **V** Somente-leitu
 | `POST /muxes/{id}/actions/start` · `.../stop` | Controle do MPTS | A E O | 2.5 |
 | `GET/POST /presets` · `GET/PATCH/DELETE /presets/{id}` | Presets | A E (O V leitura) | 10.1 |
 | `POST /channels/{id}/actions/save-as-preset` | Cria preset a partir do canal | A E | 10.1 |
-| `GET /slates` · `POST /slates` (multipart) · `DELETE /slates/{id}` | Imagens de segurança | A E | 10.4 |
+| `GET /slates` · `POST /slates` (multipart: `name`, `file`) · `DELETE /slates/{id}` | Imagens de segurança: PNG ou JPEG até 10 MB, conferidas pelo conteúdo e regravadas em PNG pelo servidor | A E | 10.4 |
 
 ### 5.8 Alarmes e notificações
 
@@ -212,6 +215,8 @@ Perfis: **A** Admin · **E** Engenharia · **O** Operador · **V** Somente-leitu
 ## 6. WebSocket `/api/v1/ws`
 
 Autenticação pela sessão (cookie) ou por `?token=` só para tokens de integração. Mensagens JSON com `type`.
+
+Tópicos: `channels.status` (todos os canais), `channel:<id>` (um canal), `config` (alterações de configuração).
 
 **Cliente → servidor**
 ```json

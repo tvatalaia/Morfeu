@@ -188,7 +188,12 @@ Preenchida pela detecção de hardware a cada inicialização.
 
 Regra de aplicação: sempre pelo menos uma interface `management` (US-1.2).
 
-#### `network_binding`
+#### `network_binding` → implementada como `resource_claim` (migration 0002)
+
+> **Como ficou no M5:** a tabela se chama `resource_claim (channel_id, field, key, active)` e cobre também as portas SDI. A `key` é exata (`sdi:decklink:0:1`, `listen:*:9001`, `mcast:239.1.1.1:5000`) com índice único entre as ativas. As regras de **sobreposição** ("todos os IPs" × IP específico, SRT × UDP na mesma porta) ficam em `morfeu-core::conflicts`, que roda antes e devolve a mensagem com o canal dono; o índice é a rede de segurança.
+
+Desenho original (referência):
+
 Tabela central para **impedir conflitos** de porta e destino (US-2.3, US-3.1).
 
 | Coluna | Tipo | Regras |
@@ -250,7 +255,10 @@ Exemplo de `config` (encoder):
 }
 ```
 
-#### `channel_input`
+#### `channel_input` → coluna `channel.input` (JSON) na migration 0002
+
+> **Como ficou no M5:** a entrada é um JSON na própria linha do canal; a exclusividade da porta SDI é garantida pela `resource_claim`. Outras colunas novas em `channel`: `applied` (JSON da última especificação que entrou no ar, usado no rollback do `apply`).
+
 | Coluna | Tipo | Regras |
 |---|---|---|
 | `id` | TEXT | PK |
@@ -317,6 +325,8 @@ Restrições: `CHECK ((channel_id IS NULL) <> (mpts_mux_id IS NULL))` (pertence 
 
 #### `secret`
 Guarda chaves BISS e passphrases SRT **cifradas** (ver `SECURITY_AND_COMPLIANCE.md` §4).
+
+> **Como ficou no M5:** chave única `(channel_id, field)`, com `field` estável (`input.srt.passphrase`, `output:<id>.biss.key`). A cifra usa `channel_id|field` como dado associado (AAD): copiada para outro canal, não abre.
 
 | Coluna | Tipo | Regras |
 |---|---|---|
