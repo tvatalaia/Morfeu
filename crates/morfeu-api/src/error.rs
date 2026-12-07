@@ -54,6 +54,22 @@ impl ApiError {
         }))
     }
 
+    /// Mensagens legíveis: o detalhe e "campo: mensagem" de cada erro de campo.
+    #[must_use]
+    pub fn messages(&self) -> Vec<String> {
+        let mut v: Vec<String> = self.0.detail.iter().cloned().collect();
+        v.extend(
+            self.0
+                .errors
+                .iter()
+                .map(|e| format!("{}: {}", e.field, e.message)),
+        );
+        if v.is_empty() {
+            v.push(self.0.title.to_string());
+        }
+        v
+    }
+
     /// Acrescenta o detalhe.
     #[must_use]
     pub fn detail(mut self, d: impl Into<String>) -> Self {

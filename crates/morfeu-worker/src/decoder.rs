@@ -255,7 +255,7 @@ fn audio_chain(
 // ===================================================================== recepção
 
 /// Recepção da entrada IP, num pipeline próprio.
-struct Receiver {
+pub(crate) struct Receiver {
     cfg: WorkerConfig,
     video: gst_app::AppSrc,
     audio: gst_app::AppSrc,
@@ -265,7 +265,7 @@ struct Receiver {
 }
 
 /// Chave BISS da entrada (T11.4), se configurada.
-fn input_key(cfg: &WorkerConfig) -> Result<Option<Arc<crate::csa::CsaKey>>, BuildError> {
+pub(crate) fn input_key(cfg: &WorkerConfig) -> Result<Option<Arc<crate::csa::CsaKey>>, BuildError> {
     let biss = match &cfg.spec.input {
         Input::Srt { biss, .. } | Input::Udp { biss, .. } | Input::Rtp { biss, .. } => biss,
         Input::Sdi { .. } => &None,
@@ -313,7 +313,7 @@ impl KeyCheck {
 }
 
 impl Receiver {
-    fn new(
+    pub(crate) fn new(
         cfg: &WorkerConfig,
         video: gst_app::AppSrc,
         audio: gst_app::AppSrc,
@@ -338,7 +338,7 @@ impl Receiver {
         }
     }
 
-    fn spawn(self) -> std::thread::JoinHandle<()> {
+    pub(crate) fn spawn(self) -> std::thread::JoinHandle<()> {
         std::thread::spawn(move || self.run())
     }
 
@@ -384,6 +384,9 @@ impl Receiver {
         // bytes e continuidade do TS, antes do demux (T7.8)
         let (sh, cc, csa) = (Arc::clone(&self.sh), Arc::clone(cc), self.csa.clone());
         let check = Mutex::new(KeyCheck::default());
+        // transcoder: o SCTE-35 recebido é lido aqui e refeito na saída (US-12.1)
+        let cues = (self.cfg.spec.channel_type == morfeu_proto::config::ChannelType::Transcoder)
+            .then(|| Mutex::new(morfeu_core::tsread::ScteWatcher::new(service_id)));
         if let Some(pad) = src_tail.static_pad("src") {
             pad.add_probe(gst::PadProbeType::BUFFER, move |_, info| {
                 if sh.emulation && !sh.emulated_input.load(Ordering::SeqCst) {
@@ -419,6 +422,12 @@ impl Receiver {
                     }
                     if k.invalid {
                         return gst::PadProbeReturn::Drop;
+                    }
+                }
+                if let (Some(w), Ok(map)) = (&cues, buf.map_readable()) {
+                    let found = lock(w).feed(map.as_slice());
+                    for cue in &found {
+                        crate::transcoder::relay_cue(&sh, cue);
                     }
                 }
                 gst::PadProbeReturn::Ok

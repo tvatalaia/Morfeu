@@ -151,15 +151,10 @@ fn hardware(emulation: bool) -> Hardware {
 /// # Errors
 /// [`BuildError`] quando falta elemento ou a configuração não é suportada.
 pub fn build(cfg: &WorkerConfig, sh: &Arc<Shared>) -> Result<Built, BuildError> {
-    match cfg.spec.channel_type {
-        ChannelType::Encoder => {}
-        ChannelType::Decoder => return crate::decoder::build(cfg, sh),
-        ChannelType::Transcoder => {
-            return Err(BuildError::Unsupported(
-                "canal transcoder entra no marco M14".into(),
-            ))
-        }
+    if cfg.spec.channel_type == ChannelType::Decoder {
+        return crate::decoder::build(cfg, sh);
     }
+    let transcoder = cfg.spec.channel_type == ChannelType::Transcoder;
     let c = &cfg.spec.config;
     if c.ts.pcr_pid != c.ts.video_pid {
         return Err(BuildError::Unsupported(
@@ -173,7 +168,11 @@ pub fn build(cfg: &WorkerConfig, sh: &Arc<Shared>) -> Result<Built, BuildError> 
     *lock(&sh.captions) = Some(Arc::new(crate::captions::Presence::new(
         c.captions.absence_alarm_s,
     )));
-    let live_out = live_video_source(cfg, &pipeline, &caps, sh)?;
+    let live_out = if transcoder {
+        crate::transcoder::video_in(cfg, &pipeline, &caps)?
+    } else {
+        live_video_source(cfg, &pipeline, &caps, sh)?
+    };
     let (vswitch, freeze_src) = video_sources(cfg, &pipeline, &live_out, &caps, sh)?;
 
     // ---------------------------------------------------------------- vídeo: tee → codificador + miniatura
@@ -228,11 +227,39 @@ pub fn build(cfg: &WorkerConfig, sh: &Arc<Shared>) -> Result<Built, BuildError> 
     thumbnail_branch(cfg, &pipeline, &vtee)?;
 
     // ---------------------------------------------------------------- áudio
-    for (i, t) in c.audio.iter().enumerate() {
-        audio_track(cfg, &pipeline, &mux, i, t, sh)?;
+    audio_tracks(cfg, &pipeline, &mux, sh, transcoder)?;
+
+    announce_on_mux(&mux, sh)?;
+
+    let ttee = ts_tee(&pipeline, &mux)?;
+    let taps = crate::outputs::Taps {
+        pipeline: pipeline.clone(),
+        ts: Some(ttee),
+        video: vtee.clone(),
+        audio: pipeline.by_name("a0_rawtee"),
+        fps: c.video.fps,
+        audio_kbps: c.audio.first().and_then(|a| a.bitrate_kbps).unwrap_or(128),
+    };
+    let mut outs = crate::outputs::Outputs::new(taps, cfg);
+    outs.build_all(sh);
+    *lock(&sh.outputs) = Some(outs);
+
+    if transcoder {
+        let (video, audio) = crate::transcoder::appsrcs(&pipeline)?;
+        let rx =
+            crate::decoder::Receiver::new(cfg, video, audio, sh, crate::decoder::input_key(cfg)?);
+        lock(&sh.side_threads).push(rx.spawn());
     }
 
-    // primeiro pacote na saída do mux = pipeline no ar
+    Ok(Built {
+        pipeline,
+        freeze_src,
+        frame_duration,
+    })
+}
+
+/// Primeiro pacote na saída do mux = pipeline no ar.
+fn announce_on_mux(mux: &gst::Element, sh: &Arc<Shared>) -> Result<(), BuildError> {
     let sh_up = Arc::clone(sh);
     let fired = std::sync::atomic::AtomicBool::new(false);
     mux.static_pad("src")
@@ -248,24 +275,26 @@ pub fn build(cfg: &WorkerConfig, sh: &Arc<Shared>) -> Result<Built, BuildError> 
             },
         );
 
-    let ttee = ts_tee(&pipeline, &mux)?;
-    let taps = crate::outputs::Taps {
-        pipeline: pipeline.clone(),
-        ts: Some(ttee),
-        video: vtee.clone(),
-        audio: pipeline.by_name("a0_rawtee"),
-        fps: c.video.fps,
-        audio_kbps: c.audio.first().and_then(|a| a.bitrate_kbps).unwrap_or(128),
-    };
-    let mut outs = crate::outputs::Outputs::new(taps, cfg);
-    outs.build_all(sh);
-    *lock(&sh.outputs) = Some(outs);
+    Ok(())
+}
 
-    Ok(Built {
-        pipeline,
-        freeze_src,
-        frame_duration,
-    })
+/// Faixas de áudio; no transcoder, todas partem do áudio recebido.
+fn audio_tracks(
+    cfg: &WorkerConfig,
+    pipeline: &gst::Pipeline,
+    mux: &gst::Element,
+    sh: &Arc<Shared>,
+    transcoder: bool,
+) -> Result<(), BuildError> {
+    let rx_audio = if transcoder {
+        Some(crate::transcoder::audio_in(pipeline)?)
+    } else {
+        None
+    };
+    for (i, t) in cfg.spec.config.audio.iter().enumerate() {
+        audio_track(cfg, pipeline, mux, i, t, sh, rx_audio.as_ref())?;
+    }
+    Ok(())
 }
 
 /// Três fontes de vídeo no `fallbackswitch`: ao vivo (0), congelado (1), slate (2).
@@ -591,6 +620,7 @@ fn audio_track(
     i: usize,
     t: &AudioTrack,
     sh: &Arc<Shared>,
+    received: Option<&gst::Element>,
 ) -> Result<(), BuildError> {
     let channels = i32::try_from(t.pairs.len() * 2).unwrap_or(2);
     let caps = audio_caps(channels);
@@ -599,7 +629,11 @@ fn audio_track(
     // fonte ao vivo
     let live_caps = make("capsfilter", &n("caps"))?;
     live_caps.set_property("caps", &caps);
-    if cfg.emulation {
+    if let Some(tee) = received {
+        // transcoder: todas as faixas partem do áudio recebido (o 1º do programa)
+        pipeline.add(&live_caps)?;
+        crate::transcoder::audio_track_source(pipeline, tee, &live_caps, &n)?;
+    } else if cfg.emulation {
         let src = make("audiotestsrc", &n("src"))?;
         src.set_property("is-live", true);
         src.set_property("freq", 440.0 * f64::from(u32::try_from(i + 1).unwrap_or(1)));

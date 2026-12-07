@@ -68,7 +68,17 @@ async fn settle(app: &TestApp) {
     app.st.alarms.tick_now().await;
 }
 
+/// Alarmes abertos de canais (os do servidor, como CPU alta com o relógio de teste
+/// avançado e a máquina ocupada, ficam de fora).
 async fn active(app: &TestApp, auth: &Auth) -> Vec<Value> {
+    active_all(app, auth)
+        .await
+        .into_iter()
+        .filter(|a| !a["channel_id"].is_null())
+        .collect()
+}
+
+async fn active_all(app: &TestApp, auth: &Auth) -> Vec<Value> {
     let r = app.get("/api/v1/alarms/active", auth).await;
     r.expect(200);
     r.json["items"].as_array().unwrap().clone()
@@ -520,7 +530,7 @@ async fn webhook_assinado_com_novas_tentativas_e_desistencia() {
     assert!(gave_up.is_some());
     assert_eq!(err.as_deref(), Some("HTTP 500"));
     settle(&app).await;
-    let open = active(&app, &admin).await;
+    let open = active_all(&app, &admin).await;
     let fail = open
         .iter()
         .find(|a| a["code"] == "NOTIFICACAO_FALHOU")
@@ -545,7 +555,7 @@ async fn webhook_assinado_com_novas_tentativas_e_desistencia() {
     settle(&app).await;
     app.st.notifier.run_once().await;
     settle(&app).await;
-    assert!(!codes(&active(&app, &admin).await).contains(&"NOTIFICACAO_FALHOU".to_string()));
+    assert!(!codes(&active_all(&app, &admin).await).contains(&"NOTIFICACAO_FALHOU".to_string()));
     assert!(app
         .audit_actions()
         .await
@@ -851,7 +861,7 @@ async fn alarme_de_limite_do_sistema() {
     .expect(200);
     app.st.health.sample().await;
     settle(&app).await;
-    let a = active(&app, &admin).await;
+    let a = active_all(&app, &admin).await;
     let mem = a
         .iter()
         .find(|x| x["code"] == "MEMORIA_ALTA")

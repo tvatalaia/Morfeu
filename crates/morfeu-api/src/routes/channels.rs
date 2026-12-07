@@ -372,9 +372,21 @@ pub async fn validate(
 pub async fn create(
     State(st): State<AppState>,
     p: Principal,
-    JsonBody(b): JsonBody<CreateBody>,
+    JsonBody(raw): JsonBody<Value>,
 ) -> ApiResult<Response> {
     p.require(Permission::ChannelWrite)?;
+    // a partir de um preset (US-10.1): o pedido traz nome, entrada e ajustes das saídas
+    let raw = match raw["preset_id"].as_str() {
+        Some(pid) => super::presets::spec_from_preset(&st, pid, &raw).await?,
+        None => raw,
+    };
+    let b: CreateBody = serde_json::from_value(raw).map_err(|e| {
+        ApiError::field(
+            "body",
+            "INVALID_VALUE",
+            format!("Canal incompleto ou inválido: {e}"),
+        )
+    })?;
     let mut spec = b.spec;
     if spec.outputs.iter().any(|o| o.id.is_some()) {
         return Err(ApiError::field(
@@ -583,6 +595,12 @@ pub async fn delete(
     let cur = find(&st, &id).await?;
     if cur.version != expected {
         return Err(ApiError::version_mismatch(cur.version, &cur.updated_at));
+    }
+    if let Some(mux) = super::muxes::mux_of(&st, &id).await? {
+        return Err(ApiError::conflict(
+            "CHANNEL_IN_MPTS",
+            format!("O canal faz parte do MPTS \"{mux}\"; tire-o do MPTS antes de excluir"),
+        ));
     }
     if cur.desired_state == "running" || st.manager.running().await.contains_key(&id) {
         return Err(ApiError::conflict(

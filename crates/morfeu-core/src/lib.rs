@@ -12,11 +12,13 @@ pub mod conflicts;
 pub mod decoder;
 pub mod health;
 pub mod hls;
+pub mod mpts;
 pub mod prometheus;
 pub mod scte104;
 pub mod scte35;
 pub mod srt;
 pub mod state;
+pub mod tsread;
 pub mod validation;
 
 /// Versão do pacote, exposta para a API e os workers.

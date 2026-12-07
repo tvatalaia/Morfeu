@@ -37,6 +37,8 @@ pub struct AppState {
     pub notifier: Arc<crate::notify::Notifier>,
     /// Saúde do servidor e métricas por minuto (M12).
     pub health: Arc<crate::health::Health>,
+    /// Processos de MPTS (M14).
+    pub muxes: Arc<crate::mpts::Muxes>,
     /// Respostas por `Idempotency-Key` (breaks SCTE-35).
     pub idempotency: Arc<crate::routes::splices::IdempotencyStore>,
 }

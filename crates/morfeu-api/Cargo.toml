@@ -32,7 +32,7 @@ image.workspace = true
 futures-util.workspace = true
 reqwest.workspace = true
 hmac.workspace = true
-nix = { workspace = true, features = ["fs"] }
+nix = { workspace = true, features = ["fs", "signal"] }
 
 [dev-dependencies]
 tokio-tungstenite.workspace = true

@@ -119,7 +119,7 @@ async fn hot_wc(
 }
 
 /// Valida, aplica a quente (se no ar) e grava. Devolve o canal gravado.
-async fn commit(
+pub(crate) async fn commit(
     st: &AppState,
     p: &Principal,
     cur: &ChannelRecord,
@@ -308,6 +308,18 @@ pub async fn delete(
     let expected = if_match(&headers)?;
     let cur = find(&st, &id).await?;
     let (pos, _) = find_output(&cur.spec, &oid)?;
+    let feeds: Option<String> = sqlx::query_scalar(
+        "SELECT m.name FROM mpts_member x JOIN mpts_mux m ON m.id = x.mpts_mux_id WHERE x.output_id = ?",
+    )
+    .bind(&oid)
+    .fetch_optional(&st.db)
+    .await?;
+    if let Some(mux) = feeds {
+        return Err(ApiError::conflict(
+            "OUTPUT_IN_MPTS",
+            format!("Esta saída alimenta o MPTS \"{mux}\"; exclua o MPTS para removê-la"),
+        ));
+    }
     let mut spec = cur.spec.clone();
     spec.outputs.remove(pos);
     let rec = commit(

@@ -213,6 +213,20 @@ pub struct VideoConfig {
     /// Modo de latência.
     #[serde(default)]
     pub latency_mode: LatencyMode,
+    /// Desentrelaçamento da entrada recebida (canal transcoder, US-12.1).
+    #[serde(default)]
+    pub deinterlace: Deinterlace,
+}
+
+/// Desentrelaçamento da entrada no transcoder.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Deinterlace {
+    /// Desentrelaça só o que chega entrelaçado, quando a saída é progressiva.
+    #[default]
+    Adaptive,
+    /// Não desentrelaça.
+    None,
 }
 
 impl VideoConfig {

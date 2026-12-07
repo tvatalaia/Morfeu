@@ -14,12 +14,14 @@ pub mod csa;
 pub mod decoder;
 pub mod disk;
 pub mod ipc;
+pub mod mpts;
 pub mod outputs;
 pub mod pipeline;
 pub mod runtime;
 pub mod scte;
 pub mod shared;
 pub mod srt;
+pub mod transcoder;
 
 use anyhow::{bail, Context, Result};
 use gstreamer as gst;

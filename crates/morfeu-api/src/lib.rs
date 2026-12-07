@@ -13,6 +13,7 @@ pub mod error;
 pub mod extract;
 pub mod health;
 pub mod manager;
+pub mod mpts;
 pub mod notify;
 pub mod password;
 pub mod principal;
@@ -91,7 +92,12 @@ pub async fn build_state(cfg: Config, clock: Arc<dyn Clock>) -> anyhow::Result<A
         Arc::clone(&write_lock),
         cfg.data_dir.clone(),
     );
+    let muxes = Arc::new(mpts::Muxes::new(
+        cfg.worker_bin.clone(),
+        cfg.run_dir.clone(),
+    ));
     Ok(AppState {
+        muxes,
         alarms,
         notifier,
         health,
@@ -166,9 +172,37 @@ async fn not_found() -> ApiError {
     ApiError::not_found()
 }
 
-/// Rotas do M12: alarmes, notificações e saúde do servidor.
-fn m12_routes() -> Router<AppState> {
+/// Rotas do Lote E: presets e MPTS (M14); alarmes, notificações e saúde (M12).
+fn lote_e_routes() -> Router<AppState> {
     Router::new()
+        .route(
+            "/presets",
+            get(routes::presets::list).post(routes::presets::create),
+        )
+        .route(
+            "/presets/{id}",
+            get(routes::presets::get)
+                .patch(routes::presets::patch)
+                .delete(routes::presets::delete),
+        )
+        .route(
+            "/channels/{id}/actions/save-as-preset",
+            post(routes::presets::save_as),
+        )
+        .route("/config/export", get(routes::config::export))
+        .route("/config/import", post(routes::config::import))
+        .route(
+            "/muxes",
+            get(routes::muxes::list).post(routes::muxes::create),
+        )
+        .route(
+            "/muxes/{id}",
+            get(routes::muxes::get)
+                .patch(routes::muxes::patch)
+                .delete(routes::muxes::delete),
+        )
+        .route("/muxes/{id}/actions/start", post(routes::muxes::start))
+        .route("/muxes/{id}/actions/stop", post(routes::muxes::stop))
         .route("/system/health", get(system::health))
         .route("/system/health/history", get(system::health_history))
         .route("/alarms/active", get(routes::alarms::active))
@@ -264,7 +298,7 @@ pub fn router(st: AppState) -> Router {
         )
         .route("/slates/{id}", delete(slates::delete))
         .route("/ws", get(ws::upgrade))
-        .merge(m12_routes())
+        .merge(lote_e_routes())
         .fallback(not_found)
         .layer(from_fn_with_state(st.clone(), setup_gate));
 

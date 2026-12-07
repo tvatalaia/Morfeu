@@ -262,8 +262,14 @@ fn ffprobe_audio_profile(ts: &[u8], tag: &str) -> Option<String> {
 #[test]
 fn configuracoes_ainda_nao_suportadas_dao_erro_claro() {
     let _g = serial();
-    let (tc, _) = config("transcoder", |v| v["spec"]["type"] = json!("transcoder"));
-    assert!(runtime::start(&tc).unwrap_err().to_string().contains("M14"));
+    // o transcoder entrou no M14; segue sem suporte o PCR em PID próprio
+    let (pcr, _) = config("pcr-proprio", |v| {
+        v["spec"]["config"]["ts"]["pcr_pid"] = json!(300)
+    });
+    assert!(runtime::start(&pcr)
+        .unwrap_err()
+        .to_string()
+        .contains("PCR em PID"));
 }
 
 #[test]

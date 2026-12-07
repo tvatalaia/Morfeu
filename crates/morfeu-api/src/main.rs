@@ -24,7 +24,20 @@ async fn main() -> anyhow::Result<()> {
         .with_context(|| format!("não foi possível escutar em {addr}"))?;
     tracing::info!(%addr, version = morfeu_core::VERSION, "morfeu-api iniciada");
 
+    // canais e MPTS que estavam no ar voltam sozinhos (US-10.3), sem segurar a API
+    let boot = st.clone();
+    tokio::spawn(async move {
+        match morfeu_api::routes::channels::resume_on_boot(&boot).await {
+            Ok(n) => tracing::info!(canais = n, "canais retomados"),
+            Err(e) => tracing::error!(error = ?e.code(), "retomada dos canais falhou"),
+        }
+        match morfeu_api::routes::muxes::resume_on_boot(&boot).await {
+            Ok(n) => tracing::info!(mpts = n, "MPTS retomados"),
+            Err(e) => tracing::error!(error = ?e.code(), "retomada dos MPTS falhou"),
+        }
+    });
     let manager = std::sync::Arc::clone(&st.manager);
+    let muxes = std::sync::Arc::clone(&st.muxes);
     let emulation = st.cfg.emulation;
     let served = axum::serve(listener, morfeu_api::router(st))
         .with_graceful_shutdown(stop_signal())
@@ -35,6 +48,8 @@ async fn main() -> anyhow::Result<()> {
     if emulation {
         manager.stop_all().await;
     }
+    // os MPTS são filhos da API (ver ARCHITECTURE.md): param junto
+    muxes.stop_all().await;
     served
 }
 
