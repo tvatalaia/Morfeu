@@ -618,19 +618,53 @@ fn audio_track(
     level.set_property("post-messages", true);
     let conv = make("audioconvert", &n("conv"))?;
     let resample = make("audioresample", &n("resample"))?;
-    let mut he_caps: Option<gst::Element> = None;
-    let (enc, parse) = match t.codec {
+    let (enc, he_caps, parse) = audio_encoder(pipeline, t, &n)?;
+    enc.set_property("bitrate", i32_of(t.bitrate_kbps.unwrap_or(128) * 1000));
+    let q_out = make("queue", &n("q_out"))?;
+    // áudio cru para as saídas que codificam de novo (HLS)
+    let rawtee = make("tee", &n("rawtee"))?;
+    rawtee.set_property("allow-not-linked", true);
+    let qenc = make("queue", &n("q_enc"))?;
+    pipeline.add_many([
+        &level, &rawtee, &qenc, &conv, &resample, &enc, &parse, &q_out,
+    ])?;
+    link(&aswitch, &level)?;
+    gst::Element::link_many([&level, &rawtee, &qenc, &conv, &resample, &enc])?;
+    match &he_caps {
+        Some(c) => gst::Element::link_many([&enc, c, &parse])?,
+        None => link(&enc, &parse)?,
+    }
+    link(&parse, &q_out)?;
+    let pad = mux
+        .request_pad_simple(&format!("sink_{}", t.pid))
+        .ok_or_else(|| BuildError::Gst("pad de áudio do mux".into()))?;
+    q_out
+        .static_pad("src")
+        .ok_or_else(|| BuildError::Gst("fila sem src".into()))?
+        .link(&pad)?;
+    Ok(())
+}
+
+/// Codificador da faixa: (codificador, caps do perfil HE-AAC, parser).
+fn audio_encoder(
+    pipeline: &gst::Pipeline,
+    t: &AudioTrack,
+    n: &dyn Fn(&str) -> String,
+) -> Result<(gst::Element, Option<gst::Element>, gst::Element), BuildError> {
+    Ok(match t.codec {
         AudioCodec::AacLc => (
             make("avenc_aac", &n("enc"))?,
+            None,
             make("aacparse", &n("parse"))?,
         ),
         AudioCodec::Mp2 => (
             make("avenc_mp2", &n("enc"))?,
+            None,
             make("mpegaudioparse", &n("parse"))?,
         ),
         AudioCodec::HeAacV1 | AudioCodec::HeAacV2 => {
-            // fdkaacenc: plugin compilado no pacote (packaging/fdkaac, achado A8). O
-            // perfil sai das caps pedidas logo depois do codificador.
+            // fdkaacenc: plugin compilado no pacote (packaging/fdkaac, achados A8 e A14).
+            // O perfil sai das caps pedidas logo depois do codificador.
             let enc = make("fdkaacenc", &n("enc"))?;
             let profile = if t.codec == AudioCodec::HeAacV1 {
                 "he-aac-v1"
@@ -647,38 +681,15 @@ fn audio_track(
                     .field("stream-format", "adts")
                     .build(),
             );
-            let parse = make("aacparse", &n("parse"))?;
             pipeline.add(&caps)?;
-            he_caps = Some(caps);
-            (enc, parse)
+            (enc, Some(caps), make("aacparse", &n("parse"))?)
         }
         AudioCodec::Passthrough => {
             return Err(BuildError::Unsupported(
                 "pass-through de áudio exige a DeckLink (T4.10)".into(),
             ));
         }
-    };
-    enc.set_property("bitrate", i32_of(t.bitrate_kbps.unwrap_or(128) * 1000));
-    let q = make("queue", &n("q_out"))?;
-    // áudio cru para as saídas que codificam de novo (HLS)
-    let rawtee = make("tee", &n("rawtee"))?;
-    rawtee.set_property("allow-not-linked", true);
-    let qenc = make("queue", &n("q_enc"))?;
-    pipeline.add_many([&level, &rawtee, &qenc, &conv, &resample, &enc, &parse, &q])?;
-    link(&aswitch, &level)?;
-    gst::Element::link_many([&level, &rawtee, &qenc, &conv, &resample, &enc])?;
-    match &he_caps {
-        Some(c) => gst::Element::link_many([&enc, c, &parse])?,
-        None => link(&enc, &parse)?,
-    }
-    link(&parse, &q)?;
-    let pad = mux
-        .request_pad_simple(&format!("sink_{}", t.pid))
-        .ok_or_else(|| BuildError::Gst("pad de áudio do mux".into()))?;
-    q.static_pad("src")
-        .ok_or_else(|| BuildError::Gst("fila sem src".into()))?
-        .link(&pad)?;
-    Ok(())
+    })
 }
 
 /// Miniatura JPEG 1 vez por segundo, em baixa prioridade (fila com vazamento de 1 quadro).
