@@ -310,11 +310,15 @@ impl Outputs {
         let mut srt = None;
         let mut hls = None;
         match &o.kind {
-            OutputKind::Udp { udp, biss: None } | OutputKind::Rtp { udp, biss: None } => {
+            OutputKind::Udp { udp, biss } | OutputKind::Rtp { udp, biss } => {
                 let rtp = matches!(o.kind, OutputKind::Rtp { .. });
-                wants.push((self.ts_tap()?, udp_bin(&bin, id, udp, rtp, sh)?));
+                let pad = udp_bin(&bin, id, udp, rtp, sh)?;
+                if let Some(b) = biss {
+                    self.attach_scrambler(&pad, id, b)?;
+                }
+                wants.push((self.ts_tap()?, pad));
             }
-            OutputKind::Srt { srt: s, biss: None } => {
+            OutputKind::Srt { srt: s, biss } => {
                 let tee = self.ts_tap()?;
                 let pass = self
                     .cfg
@@ -327,6 +331,9 @@ impl Outputs {
                     ));
                 }
                 let (pad, handle) = srt_bin(&bin, id, s, pass, sh)?;
+                if let Some(b) = biss {
+                    self.attach_scrambler(&pad, id, b)?;
+                }
                 wants.push((tee, pad));
                 srt = Some(handle);
             }
@@ -345,9 +352,6 @@ impl Outputs {
                 if let Some(atee) = &self.taps.audio {
                     wants.push((atee.clone(), a));
                 }
-            }
-            OutputKind::Udp { .. } | OutputKind::Rtp { .. } | OutputKind::Srt { .. } => {
-                return Err(BuildError::Unsupported("BISS entra no marco M11".into()));
             }
         }
 
@@ -371,6 +375,66 @@ impl Outputs {
             srt,
             hls,
         })
+    }
+
+    /// BISS na saída (T11.2): cifra os PIDs elementares logo na entrada do bloco. O
+    /// pacote é copiado antes (o `tee` compartilha o mesmo buffer com as outras saídas).
+    fn attach_scrambler(
+        &self,
+        ghost_pad: &gst::Pad,
+        id: &str,
+        b: &morfeu_proto::io::BissSettings,
+    ) -> Result<(), BuildError> {
+        let key = self.cfg.secrets.get(&format!("output:{id}.biss.key"));
+        let bid = self.cfg.secrets.get(&format!("output:{id}.biss.id"));
+        let mode_e = b.mode == morfeu_proto::io::BissMode::BissE;
+        let cw = key
+            .ok_or_else(|| "chave BISS não chegou ao worker".to_string())
+            .and_then(|k| morfeu_core::biss::control_word(mode_e, k, bid.map(String::as_str)))
+            .map_err(BuildError::Unsupported)?;
+        let pids: Vec<u16> = if b.pids.is_empty() {
+            let c = &self.cfg.spec.config;
+            std::iter::once(c.ts.video_pid)
+                .chain(c.audio.iter().map(|a| a.pid))
+                .collect()
+        } else {
+            b.pids.clone()
+        };
+        let key = Arc::new(
+            crate::csa::CsaKey::new(&cw)
+                .ok_or_else(|| BuildError::Gst("libdvbcsa sem memória".into()))?,
+        );
+        let target = ghost_pad
+            .downcast_ref::<gst::GhostPad>()
+            .and_then(gst::prelude::GhostPadExt::target)
+            .ok_or_else(|| BuildError::Gst("bloco sem entrada".into()))?;
+        let q = target
+            .parent_element()
+            .and_then(|e| e.static_pad("src"))
+            .ok_or_else(|| BuildError::Gst("fila sem saída".into()))?;
+        q.add_probe(
+            gst::PadProbeType::BUFFER | gst::PadProbeType::BUFFER_LIST,
+            move |_, info| {
+                let run = |buf: &mut gst::Buffer| {
+                    let b = buf.make_mut();
+                    if let Ok(mut m) = b.map_writable() {
+                        morfeu_core::biss::scramble(&mut m, &pids, &mut |d| key.encrypt(d));
+                    }
+                };
+                match &mut info.data {
+                    Some(gst::PadProbeData::Buffer(buf)) => run(buf),
+                    Some(gst::PadProbeData::BufferList(list)) => {
+                        list.make_mut().foreach_mut(|mut b, _| {
+                            run(&mut b);
+                            std::ops::ControlFlow::Continue(Some(b))
+                        });
+                    }
+                    _ => {}
+                }
+                gst::PadProbeReturn::Ok
+            },
+        );
+        Ok(())
     }
 
     fn ts_tap(&self) -> Result<gst::Element, BuildError> {

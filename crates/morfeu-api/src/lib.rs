@@ -164,6 +164,10 @@ pub fn router(st: AppState) -> Router {
         .route("/channels/{id}/events", get(ch::events))
         .route("/channels/{id}/splices", post(routes::splices::create))
         .route(
+            "/channels/{id}/secrets/{field}/actions/reveal",
+            post(routes::secrets::reveal),
+        )
+        .route(
             "/channels/{id}/splices/current",
             get(routes::splices::current),
         )

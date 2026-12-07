@@ -9,6 +9,7 @@ pub mod auth;
 pub mod channels;
 pub mod ops;
 pub mod outputs;
+pub mod secrets;
 pub mod setup;
 pub mod slates;
 pub mod splices;

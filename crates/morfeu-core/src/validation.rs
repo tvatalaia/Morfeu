@@ -1079,11 +1079,12 @@ fn biss_settings(r: &mut Report, base: &str, b: &BissSettings, es_pids: Option<&
         (BissMode::BissE, Some(id)) => {
             if let Some(v) = id.value() {
                 let v = v.expose();
-                if v.is_empty() || v.len() > 16 || !v.chars().all(|c| c.is_ascii_hexdigit()) {
+                // EBU Tech 3292: Injected ID de 56 bits = 14 dígitos hexadecimais
+                if !is_hex(v, 14) {
                     r.error(
                         format!("{base}.id"),
                         "INVALID_VALUE",
-                        "ID BISS-E em hexadecimal, até 16 dígitos",
+                        "ID BISS-E (Injected ID) tem 14 dígitos hexadecimais",
                     );
                 }
             }

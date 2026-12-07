@@ -1348,3 +1348,98 @@ async fn canal_sem_scte_recusa_break() {
     .await
     .expect(200);
 }
+
+#[tokio::test]
+async fn segredos_nunca_aparecem_e_revelacao_e_auditada() {
+    let _g = serial().await;
+    let app = TestApp::new().await;
+    let admin = app.admin().await;
+    let pass = "senha-super-secreta-XYZ";
+    let key = "ABCDEF123456";
+    let mut body = channel("Embratel", 0, port());
+    body["outputs"].as_array_mut().unwrap().push(json!({
+        "name": "Embratel", "kind": "srt",
+        "srt": {"mode": "caller", "address": "10.0.0.9", "port": 9000, "passphrase": {"value": pass}},
+        "biss": {"mode": "1", "key": {"value": key}}}));
+    let id = create(&app, &admin, body).await;
+    action(&app, &admin, &id, "start", None).await.expect(200);
+    wait_state(&app, &admin, &id, "on_air", 15).await;
+    tokio::time::sleep(Duration::from_secs(2)).await;
+
+    // em nenhuma resposta, exportação, log de eventos ou estado ao vivo (T11.7)
+    let mut seen = String::new();
+    for path in [
+        "/api/v1/channels".to_string(),
+        format!("/api/v1/channels/{id}"),
+        format!("/api/v1/channels/{id}/outputs"),
+        format!("/api/v1/channels/{id}/status"),
+        format!("/api/v1/channels/{id}/events?limit=500"),
+        "/api/v1/audit?limit=500".to_string(),
+        "/api/v1/audit/export.csv".to_string(),
+    ] {
+        let r = app.get(&path, &admin).await;
+        assert!(r.status.is_success(), "{path}: {}", r.text);
+        seen.push_str(&r.text);
+    }
+    assert!(
+        !seen.contains(pass) && !seen.contains(key),
+        "segredo vazou numa resposta"
+    );
+    let ch = app.get(&format!("/api/v1/channels/{id}"), &admin).await;
+    let out = &ch.json["outputs"][1];
+    assert_eq!(
+        out["srt"]["passphrase"],
+        json!({"set": true, "last4": "-XYZ"})
+    );
+    assert_eq!(out["biss"]["key"], json!({"set": true, "last4": "3456"}));
+    let oid = out["id"].as_str().unwrap().to_string();
+
+    // nem no banco fora da tabela de segredos (cifrada)
+    let dump: Vec<String> = sqlx::query_scalar(
+        "SELECT COALESCE(config, '') || COALESCE(applied, '') || COALESCE(input, '') FROM channel
+         UNION ALL SELECT body FROM channel_output
+         UNION ALL SELECT COALESCE(after, '') || COALESCE(before, '') FROM audit_log
+         UNION ALL SELECT data FROM channel_event",
+    )
+    .fetch_all(&app.st.db)
+    .await
+    .unwrap();
+    assert!(
+        dump.iter().all(|s| !s.contains(pass) && !s.contains(key)),
+        "segredo gravado em claro"
+    );
+
+    // revelação: Admin e Engenharia sim, operador não; fica na auditoria sem o valor
+    let field = format!("output:{oid}.biss.key");
+    let path = format!("/api/v1/channels/{id}/secrets/{field}/actions/reveal");
+    let op = app.user(&admin, "oper", "operator").await;
+    app.post(&path, json!({}), &op).await.expect(403);
+    let eng = app.user(&admin, "engenheira", "engineering").await;
+    let r = app.post(&path, json!({}), &eng).await;
+    r.expect(200);
+    assert_eq!(r.json["value"], key);
+    assert_eq!(r.headers["cache-control"], "no-store");
+    let r = app
+        .post(
+            &format!("/api/v1/channels/{id}/secrets/nao.existe/actions/reveal"),
+            json!({}),
+            &admin,
+        )
+        .await;
+    r.expect(404);
+    let acts = app.audit_actions().await;
+    assert!(acts.iter().any(|a| a == "secret.reveal"));
+    let audit = app.get("/api/v1/audit?limit=500", &admin).await;
+    assert!(!audit.text.contains(key));
+    assert!(audit.text.contains(&field), "campo revelado registrado");
+
+    action(
+        &app,
+        &admin,
+        &id,
+        "stop",
+        Some(json!({"confirm_name": "Embratel"})),
+    )
+    .await
+    .expect(200);
+}

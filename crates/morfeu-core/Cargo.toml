@@ -9,6 +9,7 @@ publish.workspace = true
 
 [dependencies]
 morfeu-proto.workspace = true
+des.workspace = true
 serde.workspace = true
 thiserror.workspace = true
 

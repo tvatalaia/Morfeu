@@ -89,16 +89,7 @@ fn output_format(cfg: &WorkerConfig) -> Result<SdiFormat, BuildError> {
 /// # Errors
 /// [`BuildError`] quando falta elemento ou a configuração não é suportada.
 pub fn build(cfg: &WorkerConfig, sh: &Arc<Shared>) -> Result<Built, BuildError> {
-    if matches!(
-        cfg.spec.input,
-        Input::Srt { biss: Some(_), .. }
-            | Input::Udp { biss: Some(_), .. }
-            | Input::Rtp { biss: Some(_), .. }
-    ) {
-        return Err(BuildError::Unsupported(
-            "decifração BISS na entrada entra no marco M11".into(),
-        ));
-    }
+    let csa = input_key(cfg)?;
     let fmt = output_format(cfg)?;
     let caps = raw_caps(&fmt);
     let pipeline = gst::Pipeline::with_name(&format!("canal-{}", cfg.channel_id));
@@ -131,7 +122,7 @@ pub fn build(cfg: &WorkerConfig, sh: &Arc<Shared>) -> Result<Built, BuildError> 
     *lock(&sh.outputs) = Some(outs);
 
     // ---------------------------------------------------------------- recepção
-    let receiver = Receiver::new(cfg, live_in, audio_in, sh);
+    let receiver = Receiver::new(cfg, live_in, audio_in, sh, csa);
     lock(&sh.side_threads).push(receiver.spawn());
 
     Ok(Built {
@@ -268,6 +259,55 @@ struct Receiver {
     audio: gst_app::AppSrc,
     sh: Arc<Shared>,
     srt: Option<Arc<Link>>,
+    csa: Option<Arc<crate::csa::CsaKey>>,
+}
+
+/// Chave BISS da entrada (T11.4), se configurada.
+fn input_key(cfg: &WorkerConfig) -> Result<Option<Arc<crate::csa::CsaKey>>, BuildError> {
+    let biss = match &cfg.spec.input {
+        Input::Srt { biss, .. } | Input::Udp { biss, .. } | Input::Rtp { biss, .. } => biss,
+        Input::Sdi { .. } => &None,
+    };
+    let Some(b) = biss else { return Ok(None) };
+    let key = cfg.secrets.get("input.biss.key").ok_or_else(|| {
+        BuildError::Unsupported("chave BISS da entrada não chegou ao worker".into())
+    })?;
+    let cw = morfeu_core::biss::control_word(
+        b.mode == morfeu_proto::io::BissMode::BissE,
+        key,
+        cfg.secrets.get("input.biss.id").map(String::as_str),
+    )
+    .map_err(BuildError::Unsupported)?;
+    let key = crate::csa::CsaKey::new(&cw)
+        .ok_or_else(|| BuildError::Gst("libdvbcsa sem memória".into()))?;
+    Ok(Some(Arc::new(key)))
+}
+
+/// Avalia a chave BISS pelos inícios de PES decifrados (a cada ~2 s de TS).
+#[derive(Debug, Default)]
+struct KeyCheck {
+    ok: u64,
+    bad: u64,
+    invalid: bool,
+}
+
+impl KeyCheck {
+    /// Soma um trecho; devolve `Some(true)` quando a chave passa a ser inválida e
+    /// `Some(false)` quando volta a valer.
+    fn add(&mut self, st: morfeu_core::biss::DescrambleStats) -> Option<bool> {
+        self.ok += st.pes_ok;
+        self.bad += st.pes_bad;
+        if self.ok + self.bad < 8 {
+            return None;
+        }
+        let invalid = self.ok == 0;
+        self.ok = 0;
+        self.bad = 0;
+        (invalid != self.invalid).then(|| {
+            self.invalid = invalid;
+            invalid
+        })
+    }
 }
 
 impl Receiver {
@@ -276,6 +316,7 @@ impl Receiver {
         video: gst_app::AppSrc,
         audio: gst_app::AppSrc,
         sh: &Arc<Shared>,
+        csa: Option<Arc<crate::csa::CsaKey>>,
     ) -> Self {
         let srt = match &cfg.spec.input {
             Input::Srt { srt, .. } => {
@@ -291,6 +332,7 @@ impl Receiver {
             audio,
             sh: Arc::clone(sh),
             srt,
+            csa,
         }
     }
 
@@ -338,18 +380,44 @@ impl Receiver {
         let p = gst::Pipeline::with_name("recepcao");
         let (src_tail, service_id) = self.source(&p)?;
         // bytes e continuidade do TS, antes do demux (T7.8)
-        let (sh, cc) = (Arc::clone(&self.sh), Arc::clone(cc));
+        let (sh, cc, csa) = (Arc::clone(&self.sh), Arc::clone(cc), self.csa.clone());
+        let check = Mutex::new(KeyCheck::default());
         if let Some(pad) = src_tail.static_pad("src") {
             pad.add_probe(gst::PadProbeType::BUFFER, move |_, info| {
-                if let Some(map) = info.buffer().and_then(|b| b.map_readable().ok()) {
-                    if sh.emulation && !sh.emulated_input.load(Ordering::SeqCst) {
-                        return gst::PadProbeReturn::Drop;
-                    }
+                if sh.emulation && !sh.emulated_input.load(Ordering::SeqCst) {
+                    return gst::PadProbeReturn::Drop;
+                }
+                let Some(buf) = info.buffer_mut() else {
+                    return gst::PadProbeReturn::Ok;
+                };
+                if let Ok(map) = buf.map_readable() {
                     sh.input_bytes
                         .fetch_add(map.size() as u64, Ordering::Relaxed);
                     let mut c = lock(&cc);
                     c.feed(map.as_slice());
                     sh.cc_errors.store(c.errors, Ordering::Relaxed);
+                }
+                // BISS (T11.4): decifra antes do demux; chave errada → sem entrada + alarme
+                if let Some(key) = &csa {
+                    let b = buf.make_mut();
+                    let st = match b.map_writable() {
+                        Ok(mut m) => morfeu_core::biss::descramble(&mut m, &mut |d| key.decrypt(d)),
+                        Err(_) => return gst::PadProbeReturn::Ok,
+                    };
+                    let mut k = lock(&check);
+                    match k.add(st) {
+                        Some(true) => sh.alarm(
+                            "BISS_CHAVE_INVALIDA",
+                            None,
+                            AlarmChange::Raised(0.0),
+                            "A chave BISS da entrada não decifra o sinal; confira a chave (e o ID, no BISS-E)",
+                        ),
+                        Some(false) => sh.alarm("BISS_CHAVE_INVALIDA", None, AlarmChange::Cleared, ""),
+                        None => {}
+                    }
+                    if k.invalid {
+                        return gst::PadProbeReturn::Drop;
+                    }
                 }
                 gst::PadProbeReturn::Ok
             });
