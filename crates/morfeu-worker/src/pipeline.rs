@@ -72,23 +72,23 @@ pub struct Built {
     pub frame_duration: std::time::Duration,
 }
 
-fn make(factory: &str, name: &str) -> Result<gst::Element, BuildError> {
+pub(crate) fn make(factory: &str, name: &str) -> Result<gst::Element, BuildError> {
     gst::ElementFactory::make(factory)
         .name(name)
         .build()
         .map_err(|_| BuildError::Missing(factory.to_string()))
 }
 
-fn i32_of(v: u32) -> i32 {
+pub(crate) fn i32_of(v: u32) -> i32 {
     i32::try_from(v).unwrap_or(i32::MAX)
 }
 
-fn link(a: &gst::Element, b: &gst::Element) -> Result<(), BuildError> {
+pub(crate) fn link(a: &gst::Element, b: &gst::Element) -> Result<(), BuildError> {
     a.link(b)
         .map_err(|_| BuildError::Gst(format!("falha ao ligar {} → {}", a.name(), b.name())))
 }
 
-fn chain(pipeline: &gst::Pipeline, els: &[&gst::Element]) -> Result<(), BuildError> {
+pub(crate) fn chain(pipeline: &gst::Pipeline, els: &[&gst::Element]) -> Result<(), BuildError> {
     pipeline.add_many(els.iter().copied())?;
     for w in els.windows(2) {
         link(w[0], w[1])?;
@@ -96,7 +96,7 @@ fn chain(pipeline: &gst::Pipeline, els: &[&gst::Element]) -> Result<(), BuildErr
     Ok(())
 }
 
-fn leaky_queue(name: &str, max_buffers: u32) -> Result<gst::Element, BuildError> {
+pub(crate) fn leaky_queue(name: &str, max_buffers: u32) -> Result<gst::Element, BuildError> {
     let q = make("queue", name)?;
     q.set_property_from_str("leaky", "downstream");
     q.set_property("max-size-buffers", max_buffers);
@@ -124,7 +124,7 @@ fn video_caps(v: &VideoConfig) -> gst::Caps {
     b.build()
 }
 
-fn audio_caps(channels: i32) -> gst::Caps {
+pub(crate) fn audio_caps(channels: i32) -> gst::Caps {
     gst::Caps::builder("audio/x-raw")
         .field("format", "S16LE")
         .field("layout", "interleaved")
@@ -151,10 +151,14 @@ fn hardware(emulation: bool) -> Hardware {
 /// # Errors
 /// [`BuildError`] quando falta elemento ou a configuração não é suportada.
 pub fn build(cfg: &WorkerConfig, sh: &Arc<Shared>) -> Result<Built, BuildError> {
-    if cfg.spec.channel_type != ChannelType::Encoder {
-        return Err(BuildError::Unsupported(
-            "canais decoder e transcoder entram nos marcos M7 e M14".into(),
-        ));
+    match cfg.spec.channel_type {
+        ChannelType::Encoder => {}
+        ChannelType::Decoder => return crate::decoder::build(cfg, sh),
+        ChannelType::Transcoder => {
+            return Err(BuildError::Unsupported(
+                "canal transcoder entra no marco M14".into(),
+            ))
+        }
     }
     let c = &cfg.spec.config;
     if c.ts.pcr_pid != c.ts.video_pid {
@@ -166,7 +170,8 @@ pub fn build(cfg: &WorkerConfig, sh: &Arc<Shared>) -> Result<Built, BuildError> 
     let caps = video_caps(&c.video);
     let frame_duration = std::time::Duration::from_secs_f64(1.0 / c.video.fps.as_f64());
 
-    let (vswitch, freeze_src) = video_sources(cfg, &pipeline, &caps, sh)?;
+    let live_out = live_video_source(cfg, &pipeline, &caps)?;
+    let (vswitch, freeze_src) = video_sources(cfg, &pipeline, &live_out, &caps, sh)?;
 
     // ---------------------------------------------------------------- vídeo: tee → codificador + miniatura
     let vtee = make("tee", "vtee")?;
@@ -237,9 +242,10 @@ pub fn build(cfg: &WorkerConfig, sh: &Arc<Shared>) -> Result<Built, BuildError> 
 }
 
 /// Três fontes de vídeo no `fallbackswitch`: ao vivo (0), congelado (1), slate (2).
-fn video_sources(
+pub(crate) fn video_sources(
     cfg: &WorkerConfig,
     pipeline: &gst::Pipeline,
+    live_out: &gst::Element,
     caps: &gst::Caps,
     sh: &Arc<Shared>,
 ) -> Result<(gst::Element, gst_app::AppSrc), BuildError> {
@@ -248,9 +254,8 @@ fn video_sources(
     vswitch.set_property("immediate-fallback", true);
     pipeline.add(&vswitch)?;
 
-    let live_out = live_video_source(cfg, pipeline, caps)?;
-    install_live_probe(&live_out, sh);
-    connect_switch(pipeline, &live_out, &vswitch, 0, "vq_live")?;
+    install_live_probe(live_out, sh);
+    connect_switch(pipeline, live_out, &vswitch, 0, "vq_live")?;
 
     let freeze_src = gst_app::AppSrc::builder()
         .name("freeze")
@@ -336,7 +341,7 @@ fn program_map(c: &morfeu_proto::config::ChannelConfig) -> gst::Structure {
     prog.build()
 }
 
-fn connect_switch(
+pub(crate) fn connect_switch(
     pipeline: &gst::Pipeline,
     from: &gst::Element,
     switch: &gst::Element,
@@ -386,7 +391,7 @@ fn live_video_source(
     Ok(filter)
 }
 
-fn parse_sdi_port(id: &str) -> Result<(i32, i32), BuildError> {
+pub(crate) fn parse_sdi_port(id: &str) -> Result<(i32, i32), BuildError> {
     id.strip_prefix("decklink:")
         .and_then(|r| r.split_once(':'))
         .and_then(|(a, b)| Some((a.parse().ok()?, b.parse().ok()?)))
@@ -395,7 +400,7 @@ fn parse_sdi_port(id: &str) -> Result<(i32, i32), BuildError> {
 
 /// Guarda o último quadro, marca a hora do último sinal e, na emulação, descarta
 /// os quadros enquanto a "entrada" estiver desligada.
-fn install_live_probe(el: &gst::Element, sh: &Arc<Shared>) {
+pub(crate) fn install_live_probe(el: &gst::Element, sh: &Arc<Shared>) {
     let sh = Arc::clone(sh);
     if let Some(pad) = el.static_pad("src") {
         pad.add_probe(gst::PadProbeType::BUFFER, move |_, info| {
@@ -412,7 +417,7 @@ fn install_live_probe(el: &gst::Element, sh: &Arc<Shared>) {
 }
 
 /// Slate: imagem do usuário ou barras de cor (ou preto).
-fn slate_source(
+pub(crate) fn slate_source(
     cfg: &WorkerConfig,
     pipeline: &gst::Pipeline,
     caps: &gst::Caps,
@@ -643,7 +648,7 @@ fn audio_track(
 }
 
 /// Miniatura JPEG 1 vez por segundo, em baixa prioridade (fila com vazamento de 1 quadro).
-fn thumbnail_branch(
+pub(crate) fn thumbnail_branch(
     cfg: &WorkerConfig,
     pipeline: &gst::Pipeline,
     vtee: &gst::Element,

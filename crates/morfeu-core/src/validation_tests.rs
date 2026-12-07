@@ -834,3 +834,29 @@ fn relatorio_serializa_no_formato_da_api() {
     assert_eq!(json["min"], 1000.0);
     assert!(json.get("severity").is_none());
 }
+
+#[test]
+fn saidas_sdi_do_decoder_no_mesmo_formato() {
+    let mut d = decoder();
+    d.outputs.push(Output {
+        id: None,
+        name: "Monitor".into(),
+        enabled: true,
+        kind: OutputKind::Sdi {
+            sdi: SdiOutputSettings {
+                sdi_port_id: "decklink:0:2".into(),
+                format: "720p59.94".into(),
+                genlock: false,
+            },
+        },
+    });
+    assert_has(
+        &validate_channel(&d),
+        "outputs[1].sdi.format",
+        "INCOMPATIBLE",
+    );
+    if let OutputKind::Sdi { sdi } = &mut d.outputs[1].kind {
+        sdi.format = "1080i59.94".into();
+    }
+    assert_ok(&validate_channel(&d));
+}

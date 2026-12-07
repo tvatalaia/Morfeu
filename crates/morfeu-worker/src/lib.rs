@@ -1,12 +1,14 @@
 //! Plano de mídia do Morfeu: um processo por canal (ARCHITECTURE §3, ADR-004).
 //!
 //! - [`pipeline`]: montagem do pipeline GStreamer pela API (nunca por texto).
+//! - [`decoder`]: canal decoder/IRD (TS por rede → SDI).
 //! - [`runtime`]: ciclo de vida, métricas, congelamento e encerramento limpo.
 //! - [`ipc`]: socket Unix de controle.
 //! - [`srt`]: conexões SRT, estatísticas, reconexão e alarmes.
 //!
 //! O worker escreve diagnósticos no stderr, que o systemd leva ao journald.
 
+pub mod decoder;
 pub mod ipc;
 pub mod pipeline;
 pub mod runtime;
@@ -28,6 +30,15 @@ pub const REQUIRED_EMULATION: &[&str] = &[
     "udpsink",
     "srtsink",
     "srtsrc",
+    "udpsrc",
+    "rtpmp2tdepay",
+    "avdec_h264",
+    "avdec_h265",
+    "avdec_mpeg2video",
+    "avdec_aac",
+    "avdec_ac3",
+    "deinterlace",
+    "interlace",
     "fallbackswitch",
     "jpegenc",
     "level",

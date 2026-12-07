@@ -754,6 +754,7 @@ fn validate_outputs(r: &mut Report, spec: &ChannelSpec) {
         .chain(spec.config.audio.iter().map(|a| a.pid))
         .collect();
     let mut has_sdi = false;
+    let mut sdi_format: Option<&str> = None;
 
     for (i, o) in outs.iter().enumerate() {
         let base = format!("outputs[{i}]");
@@ -787,6 +788,16 @@ fn validate_outputs(r: &mut Report, spec: &ChannelSpec) {
             OutputKind::Hls { hls } => hls_settings(r, &format!("{base}.hls"), hls, &spec.config),
             OutputKind::Sdi { sdi } => {
                 has_sdi = true;
+                // o decoder converte uma vez para o formato da saída (M7)
+                match sdi_format {
+                    None => sdi_format = Some(sdi.format.as_str()),
+                    Some(f) if f != sdi.format => r.error(
+                        format!("{base}.sdi.format"),
+                        "INCOMPATIBLE",
+                        format!("Todas as saídas SDI do canal usam o mesmo formato ({f})"),
+                    ),
+                    Some(_) => {}
+                }
                 if spec.channel_type != ChannelType::Decoder {
                     r.error(
                         format!("{base}.kind"),

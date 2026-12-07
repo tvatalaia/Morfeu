@@ -50,6 +50,12 @@ pub struct Shared {
     pub clients: Mutex<Vec<UnixStream>>,
     /// Pontas SRT (entrada e saídas).
     pub srt_links: Mutex<Vec<std::sync::Arc<crate::srt::Link>>>,
+    /// Bytes de TS recebidos (canais com entrada IP).
+    pub input_bytes: AtomicU64,
+    /// Formato de vídeo detectado na entrada (ex.: `1080i59.94`).
+    pub input_format: Mutex<Option<String>>,
+    /// Erros de continuidade do TS de entrada (acumulado).
+    pub cc_errors: AtomicU64,
     /// Threads auxiliares (saídas SRT), aguardadas no encerramento.
     pub side_threads: Mutex<Vec<std::thread::JoinHandle<()>>>,
     /// Alarmes abertos pelo worker (código, saída).
@@ -76,6 +82,9 @@ impl Shared {
             fatal: Mutex::new(None),
             clients: Mutex::default(),
             srt_links: Mutex::default(),
+            input_bytes: AtomicU64::new(0),
+            input_format: Mutex::new(None),
+            cc_errors: AtomicU64::new(0),
             side_threads: Mutex::default(),
             alarms: Mutex::default(),
         }

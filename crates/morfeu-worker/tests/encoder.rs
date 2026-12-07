@@ -211,8 +211,8 @@ fn configuracoes_ainda_nao_suportadas_dao_erro_claro() {
     assert!(matches!(err, StartError::Build(_)));
     assert!(err.to_string().contains("fdkaacenc"), "{err}");
 
-    let (dec, _) = config("decoder", |v| v["spec"]["type"] = json!("decoder"));
-    assert!(runtime::start(&dec).unwrap_err().to_string().contains("M7"));
+    let (tc, _) = config("transcoder", |v| v["spec"]["type"] = json!("transcoder"));
+    assert!(runtime::start(&tc).unwrap_err().to_string().contains("M14"));
 }
 
 #[test]

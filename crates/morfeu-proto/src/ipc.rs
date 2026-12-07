@@ -177,6 +177,12 @@ pub struct Metrics {
     /// SRT da entrada.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub input_srt: Option<SrtStats>,
+    /// IP de quem está mandando o sinal (entrada SRT).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub input_peer: Option<String>,
+    /// Erros de continuidade do TS de entrada (acumulado, TR 101 290 1.4).
+    #[serde(default)]
+    pub cc_errors: u64,
     /// Quadros por segundo processados.
     pub fps: f64,
     /// Quadros perdidos (acumulado).
@@ -355,6 +361,8 @@ mod tests {
             input_format: Some("1080i59.94".into()),
             input_bitrate_kbps: None,
             input_srt: None,
+            input_peer: None,
+            cc_errors: 0,
             fps: 29.97,
             dropped_frames: 0,
             captions_present: true,

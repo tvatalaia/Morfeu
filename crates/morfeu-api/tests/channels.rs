@@ -936,3 +936,78 @@ async fn saida_srt_listener_registra_recusa_conexao_ip_e_alarme_no_status() {
     .await
     .expect(200);
 }
+
+#[tokio::test]
+async fn decoder_srt_recebe_a_externa_e_mostra_formato_e_origem() {
+    let _g = serial().await;
+    let app = TestApp::new().await;
+    let admin = app.admin().await;
+    let srt_port = port() + 3000;
+    let body = json!({
+        "name": "Externa", "type": "decoder",
+        "input": {"kind": "srt", "srt": {"mode": "listener", "port": srt_port, "latency_ms": 80,
+                  "stream_id": "externa1", "passphrase": {"value": "senha-de-teste-1234"}}},
+        "config": channel("x", 0, 1)["config"].clone(),
+        "outputs": [{"name": "Switcher", "kind": "sdi",
+                     "sdi": {"sdi_port_id": "decklink:0:3", "format": "720p50"}}]
+    });
+    let id = create(&app, &admin, body).await;
+    action(&app, &admin, &id, "start", None).await.expect(200);
+    wait_state(&app, &admin, &id, "no_input", 15).await;
+
+    let _kit = KitSender::spawn(srt_port, "externa1", "senha-de-teste-1234");
+    let s = wait_state(&app, &admin, &id, "on_air", 15).await;
+    let _ = s;
+    let end = Instant::now() + Duration::from_secs(6);
+    loop {
+        let s = status(&app, &admin, &id).await;
+        let m = &s["metrics"];
+        if m["input_format"].is_string() && m["input_peer"].is_string() {
+            assert_eq!(m["input_format"], "320x180p29.97");
+            assert_eq!(m["input_peer"], "127.0.0.1");
+            assert!(m["input_bitrate_kbps"].as_f64().unwrap() > 100.0, "{m}");
+            break;
+        }
+        assert!(Instant::now() < end, "sem formato: {s}");
+        tokio::time::sleep(Duration::from_millis(200)).await;
+    }
+    let ev = events(&app, &admin, &id, "input_format_changed").await;
+    assert_eq!(ev[0]["data"]["format"], "320x180p29.97");
+    action(
+        &app,
+        &admin,
+        &id,
+        "stop",
+        Some(json!({"confirm_name": "Externa"})),
+    )
+    .await
+    .expect(200);
+}
+
+/// Kit de externa de teste: TS H.264 por SRT caller (`gst-launch-1.0`, só nos testes).
+struct KitSender(std::process::Child);
+
+impl KitSender {
+    fn spawn(port: u16, stream_id: &str, passphrase: &str) -> Self {
+        let args = format!(
+            "-q videotestsrc is-live=true ! video/x-raw,width=320,height=180,framerate=30000/1001 \
+             ! x264enc tune=zerolatency speed-preset=ultrafast bitrate=500 key-int-max=30 ! h264parse \
+             ! mpegtsmux alignment=7 ! srtsink uri=srt://127.0.0.1:{port}?mode=caller \
+             streamid={stream_id} passphrase={passphrase} pbkeylen=32 wait-for-connection=false"
+        );
+        let child = std::process::Command::new("gst-launch-1.0")
+            .args(args.split_whitespace().filter(|a| *a != "\\"))
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+            .expect("gst-launch-1.0");
+        Self(child)
+    }
+}
+
+impl Drop for KitSender {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}

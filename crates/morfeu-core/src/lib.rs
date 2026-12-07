@@ -6,6 +6,7 @@
 
 pub mod capacity;
 pub mod conflicts;
+pub mod decoder;
 pub mod srt;
 pub mod state;
 pub mod validation;

@@ -232,8 +232,11 @@ fn metrics_thread(cfg: &WorkerConfig, sh: &Arc<Shared>) -> JoinHandle<()> {
         .map(|(i, o)| o.id.clone().unwrap_or_else(|| format!("o{i}")))
         .collect();
     let disabled: Vec<bool> = cfg.spec.outputs.iter().map(|o| !o.enabled).collect();
+    let ip_input = !matches!(cfg.spec.input, morfeu_proto::io::Input::Sdi { .. });
     std::thread::spawn(move || {
         let mut last_frames = 0u64;
+        let mut last_in = 0u64;
+        let mut cc = CcAlarm::default();
         let mut last_bytes: BTreeMap<String, u64> = BTreeMap::new();
         let mut last_t = Instant::now();
         while !sh.shutdown.load(Ordering::SeqCst) {
@@ -251,10 +254,24 @@ fn metrics_thread(cfg: &WorkerConfig, sh: &Arc<Shared>) -> JoinHandle<()> {
 
             let links = lock(&sh.srt_links).clone();
             let now = Instant::now();
-            let srt: BTreeMap<String, _> = links
-                .iter()
-                .filter_map(|l| Some((l.output_id.clone()?, l.poll(&sh, now))))
-                .collect();
+            let mut input_srt = None;
+            let mut srt = BTreeMap::new();
+            for l in &links {
+                let r = l.poll(&sh, now);
+                match &l.output_id {
+                    Some(id) => {
+                        srt.insert(id.clone(), r);
+                    }
+                    None => input_srt = Some(r),
+                }
+            }
+            let in_bytes = sh.input_bytes.load(Ordering::Relaxed);
+            #[allow(clippy::cast_precision_loss)]
+            let input_bitrate_kbps =
+                ip_input.then(|| (in_bytes - last_in) as f64 * 8.0 / 1000.0 / secs);
+            last_in = in_bytes;
+            let cc_errors = sh.cc_errors.load(Ordering::Relaxed);
+            cc.update(&sh, cc_errors, now);
             let bytes = lock(&sh.output_bytes).clone();
             let errors = lock(&sh.output_errors).clone();
             let mut outputs = BTreeMap::new();
@@ -287,9 +304,11 @@ fn metrics_thread(cfg: &WorkerConfig, sh: &Arc<Shared>) -> JoinHandle<()> {
 
             let m = Metrics {
                 input_present: sh.input_present.load(Ordering::SeqCst),
-                input_format: None,
-                input_bitrate_kbps: None,
-                input_srt: None,
+                input_format: lock(&sh.input_format).clone(),
+                input_bitrate_kbps,
+                input_srt: input_srt.as_ref().map(|(_, s, _)| *s),
+                input_peer: input_srt.and_then(|(_, _, p)| p),
+                cc_errors,
                 fps,
                 dropped_frames: 0,
                 captions_present: false,
@@ -299,6 +318,40 @@ fn metrics_thread(cfg: &WorkerConfig, sh: &Arc<Shared>) -> JoinHandle<()> {
             sh.broadcast(None, &WorkerMessage::Event(Event::Metrics(m)));
         }
     })
+}
+
+/// `TS_ERROS_CC`: abre quando aparecem erros de continuidade e fecha depois de
+/// 10 s sem nenhum novo (T7.8).
+#[derive(Debug, Default)]
+struct CcAlarm {
+    last: u64,
+    last_increase: Option<Instant>,
+}
+
+impl CcAlarm {
+    const QUIET: Duration = Duration::from_secs(10);
+
+    fn update(&mut self, sh: &Shared, errors: u64, now: Instant) {
+        use morfeu_core::srt::AlarmChange;
+        if errors > self.last {
+            #[allow(clippy::cast_precision_loss)]
+            let n = (errors - self.last) as f64;
+            sh.alarm(
+                "TS_ERROS_CC",
+                None,
+                AlarmChange::Raised(n),
+                "Erros de continuidade no TS de entrada (pacotes perdidos na rede)",
+            );
+            self.last_increase = Some(now);
+        } else if self
+            .last_increase
+            .is_some_and(|t| now.duration_since(t) >= Self::QUIET)
+        {
+            sh.alarm("TS_ERROS_CC", None, AlarmChange::Cleared, "");
+            self.last_increase = None;
+        }
+        self.last = errors;
+    }
 }
 
 /// Repete o último quadro ao vivo enquanto a queda durar menos que `freeze_ms`.
