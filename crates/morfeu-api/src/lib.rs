@@ -3,6 +3,7 @@
 //! Rotas em `/api/v1` (ver `docs/02-arquitetura/API_SPEC.md`) e rotas operacionais
 //! `/healthz` e `/readyz`.
 
+pub mod alarms;
 pub mod audit;
 pub mod channels;
 pub mod clock;
@@ -10,12 +11,15 @@ pub mod config;
 pub mod db;
 pub mod error;
 pub mod extract;
+pub mod health;
 pub mod manager;
+pub mod notify;
 pub mod password;
 pub mod principal;
 pub mod ratelimit;
 pub mod rbac;
 pub mod request_id;
+pub mod retention;
 pub mod routes;
 pub mod state;
 pub mod util;
@@ -63,13 +67,40 @@ pub async fn build_state(cfg: Config, clock: Arc<dyn Clock>) -> anyhow::Result<A
     ));
     std::fs::create_dir_all(cfg.data_dir.join("slates"))?;
     tokio::spawn(persist_events(db.clone(), manager.subscribe()));
+    let alarms =
+        alarms::Alarms::start(db.clone(), Arc::clone(&clock), Arc::clone(&manager)).await?;
+    let notifier = notify::Notifier::start(
+        db.clone(),
+        vault.clone(),
+        Arc::clone(&clock),
+        Arc::clone(&alarms),
+        cfg.run_dir.clone(),
+        cfg.webhook_allow_loopback,
+    );
+    let health = health::Health::start(
+        db.clone(),
+        Arc::clone(&clock),
+        Arc::clone(&manager),
+        Arc::clone(&alarms),
+        cfg.data_dir.clone(),
+    );
+    let write_lock: Arc<tokio::sync::Mutex<()>> = Arc::default();
+    retention::spawn(
+        db.clone(),
+        Arc::clone(&clock),
+        Arc::clone(&write_lock),
+        cfg.data_dir.clone(),
+    );
     Ok(AppState {
+        alarms,
+        notifier,
+        health,
         idempotency: Arc::default(),
         db,
         cfg: Arc::new(cfg),
         clock,
         limiter: Arc::new(RateLimiter::default()),
-        write_lock: Arc::default(),
+        write_lock,
         setup_done: Arc::new(AtomicBool::new(false)),
         vault,
         manager,
@@ -90,6 +121,10 @@ async fn persist_events(
                 kind,
                 data,
             }) => {
+                // alarmes repassados a uma conexão nova já estão no log
+                if data["replay"] == true {
+                    continue;
+                }
                 let r = sqlx::query(
                     "INSERT INTO channel_event (channel_id, at, type, data) VALUES (?, ?, ?, ?)",
                 )
@@ -129,6 +164,35 @@ async fn setup_gate(State(st): State<AppState>, req: Request, next: Next) -> Res
 
 async fn not_found() -> ApiError {
     ApiError::not_found()
+}
+
+/// Rotas do M12: alarmes, notificações e saúde do servidor.
+fn m12_routes() -> Router<AppState> {
+    Router::new()
+        .route("/system/health", get(system::health))
+        .route("/system/health/history", get(system::health_history))
+        .route("/alarms/active", get(routes::alarms::active))
+        .route("/alarms/history", get(routes::alarms::history))
+        .route("/alarms/{id}/actions/ack", post(routes::alarms::ack))
+        .route("/alarm-definitions", get(routes::alarms::definitions))
+        .route(
+            "/alarm-definitions/{code}",
+            axum::routing::patch(routes::alarms::patch_definition),
+        )
+        .route(
+            "/notification-targets",
+            get(routes::notifications::list).post(routes::notifications::create),
+        )
+        .route(
+            "/notification-targets/{id}",
+            axum::routing::patch(routes::notifications::patch)
+                .delete(routes::notifications::delete),
+        )
+        .route(
+            "/notification-targets/{id}/actions/test",
+            post(routes::notifications::test),
+        )
+        .route("/system/capacity", get(system::capacity))
 }
 
 /// Monta o roteador.
@@ -190,7 +254,6 @@ pub fn router(st: AppState) -> Router {
         .route("/channels/{id}/actions/restart", post(ch::restart))
         .route("/channels/{id}/actions/apply", post(ch::apply))
         .route("/system/hardware", get(system::hardware))
-        .route("/system/capacity", get(system::capacity))
         .route(
             "/slates",
             get(slates::list)
@@ -201,12 +264,14 @@ pub fn router(st: AppState) -> Router {
         )
         .route("/slates/{id}", delete(slates::delete))
         .route("/ws", get(ws::upgrade))
+        .merge(m12_routes())
         .fallback(not_found)
         .layer(from_fn_with_state(st.clone(), setup_gate));
 
     Router::new()
         .route("/healthz", get(ops::healthz))
         .route("/readyz", get(ops::readyz))
+        .route("/metrics", get(routes::metrics::metrics))
         .nest("/api/v1", v1)
         .fallback(not_found)
         .layer(from_fn(request_id::layer))

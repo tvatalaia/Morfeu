@@ -4,12 +4,15 @@
 //! Nada aqui acessa disco, rede ou relógio do sistema, para que todas as regras
 //! sejam testáveis com testes unitários rápidos.
 
+pub mod alarm;
 pub mod biss;
 pub mod capacity;
 pub mod cea608;
 pub mod conflicts;
 pub mod decoder;
+pub mod health;
 pub mod hls;
+pub mod prometheus;
 pub mod scte104;
 pub mod scte35;
 pub mod srt;

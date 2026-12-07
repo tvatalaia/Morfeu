@@ -4,9 +4,12 @@
 //! não repetidos aqui em cada função.
 #![allow(clippy::missing_errors_doc)]
 
+pub mod alarms;
 pub mod audit;
 pub mod auth;
 pub mod channels;
+pub mod metrics;
+pub mod notifications;
 pub mod ops;
 pub mod outputs;
 pub mod secrets;

@@ -20,6 +20,14 @@ pub fn random_token(bytes: usize) -> String {
     base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(buf)
 }
 
+/// Bytes aleatórios seguros.
+#[must_use]
+pub fn random_bytes(n: usize) -> Vec<u8> {
+    let mut buf = vec![0u8; n];
+    rand::rngs::OsRng.fill_bytes(&mut buf);
+    buf
+}
+
 /// Cabeçalho `ETag` para uma versão.
 #[must_use]
 pub fn etag(version: i64) -> (header::HeaderName, HeaderValue) {

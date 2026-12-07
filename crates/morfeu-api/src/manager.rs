@@ -55,7 +55,8 @@ pub struct Live {
     pub current_break: Option<serde_json::Value>,
 }
 
-/// Alarme aberto (até o M12, mantido só em memória; o histórico fica no log de eventos).
+/// Condição de alarme reportada pelo worker em execução (o alarme gerenciado, com
+/// persistência, histerese e reconhecimento, fica em `alarm_event`; ver `alarms.rs`).
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct ActiveAlarm {
     /// Código (ex.: `SRT_DESCONECTADO`).
@@ -93,6 +94,18 @@ pub enum LiveEvent {
         kind: String,
         /// Dados.
         data: serde_json::Value,
+    },
+    /// Alarme aberto (M12).
+    #[serde(rename = "alarm.opened")]
+    AlarmOpened {
+        /// Alarme.
+        alarm: serde_json::Value,
+    },
+    /// Alarme fechado (M12).
+    #[serde(rename = "alarm.cleared")]
+    AlarmCleared {
+        /// Alarme.
+        alarm: serde_json::Value,
     },
     /// Configuração alterada.
     #[serde(rename = "config.changed")]

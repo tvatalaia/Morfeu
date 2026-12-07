@@ -80,6 +80,10 @@ pub struct Config {
     pub hls_public_base: String,
     /// Nome ou IP público do servidor, para as URLs `srt://` das saídas listener.
     pub public_host: Option<String>,
+    /// Aceita webhooks em loopback (desenvolvimento e emulação; produção bloqueia, A10).
+    pub webhook_allow_loopback: bool,
+    /// IPs que leem o `/metrics` sem token (ex.: o Prometheus da TI).
+    pub metrics_allow_ips: Vec<std::net::IpAddr>,
 }
 
 fn cores() -> f64 {
@@ -116,6 +120,8 @@ impl Config {
             hang_timeout: Duration::from_secs(6),
             hls_public_base: "/hls".into(),
             public_host: None,
+            webhook_allow_loopback: false,
+            metrics_allow_ips: Vec::new(),
         }
     }
 
@@ -153,6 +159,11 @@ impl Config {
         if let Ok(v) = std::env::var("MORFEU_PUBLIC_HOST") {
             c.public_host = Some(v).filter(|s| !s.is_empty());
         }
+        c.webhook_allow_loopback =
+            c.emulation || std::env::var("MORFEU_WEBHOOK_ALLOW_LOOPBACK").is_ok_and(|v| v == "1");
+        if let Ok(v) = std::env::var("MORFEU_METRICS_ALLOW") {
+            c.metrics_allow_ips = v.split(',').filter_map(|s| s.trim().parse().ok()).collect();
+        }
         c
     }
 
@@ -168,6 +179,7 @@ impl Config {
             cpu_cores: 16.0,
             restart_delay: Duration::from_millis(200),
             boot_spacing: Duration::ZERO,
+            webhook_allow_loopback: true,
             ..Self::production_defaults()
         }
     }

@@ -33,3 +33,25 @@ fn cache_da_playlist_e_dos_segmentos() {
     assert!(c.contains("frame-ancestors 'none'"));
     assert!(c.contains("client_max_body_size 11m;"));
 }
+
+#[test]
+fn mib_do_morfeu_em_ascii_e_na_raiz_padrao() {
+    let mib = std::fs::read_to_string(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../packaging/snmp/MORFEU-MIB.txt"),
+    )
+    .unwrap();
+    assert!(mib.is_ascii(), "MIB precisa ser ASCII puro");
+    assert!(mib.contains("::= { netSnmpPlaypen 2026 }"));
+    // netSnmpPlaypen = 1.3.6.1.4.1.8072.9999.9999 (NET-SNMP-MIB)
+    assert_eq!(
+        morfeu_api::notify::DEFAULT_ENTERPRISE_OID,
+        "1.3.6.1.4.1.8072.9999.9999.2026"
+    );
+    for n in 1..=10 {
+        assert!(
+            mib.contains(&format!("::= {{ morfeuObjects {n} }}")),
+            "objeto {n}"
+        );
+    }
+}

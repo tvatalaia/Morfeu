@@ -1,7 +1,8 @@
 //! WebSocket do painel (`API_SPEC.md` §6).
 //!
 //! O cliente manda `{"type": "subscribe", "topics": [...]}`. Tópicos:
-//! `channels.status` (todos os canais), `channel:<id>` (um canal) e `config`.
+//! `channels.status` (todos os canais), `channels.events`, `channel:<id>` (um canal),
+//! `alarms` (`alarm.opened` e `alarm.cleared`) e `config`.
 
 use std::collections::HashSet;
 use std::time::Duration;
@@ -45,6 +46,12 @@ fn wanted(topics: &HashSet<String>, ev: &LiveEvent) -> bool {
             topics.contains("channels.events") || topics.contains(&format!("channel:{channel_id}"))
         }
         LiveEvent::ConfigChanged { .. } => topics.contains("config"),
+        LiveEvent::AlarmOpened { alarm } | LiveEvent::AlarmCleared { alarm } => {
+            topics.contains("alarms")
+                || alarm["channel_id"]
+                    .as_str()
+                    .is_some_and(|c| topics.contains(&format!("channel:{c}")))
+        }
     }
 }
 

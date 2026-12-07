@@ -30,6 +30,9 @@ morfeu-proto.workspace = true
 aes-gcm.workspace = true
 image.workspace = true
 futures-util.workspace = true
+reqwest.workspace = true
+hmac.workspace = true
+nix = { workspace = true, features = ["fs"] }
 
 [dev-dependencies]
 tokio-tungstenite.workspace = true

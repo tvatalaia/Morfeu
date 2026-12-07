@@ -1,12 +1,12 @@
 //! Sistema: hardware e capacidade (US-1.1, US-9.3; `API_SPEC.md` §5.3).
 
-use axum::extract::State;
+use axum::extract::{Query, State};
 use axum::Json;
 use morfeu_core::capacity::{estimate, CostModel, Hardware, Load, MAX_CPU_FRACTION};
 use serde_json::{json, Value};
 
 use crate::channels;
-use crate::error::ApiResult;
+use crate::error::{ApiError, ApiResult};
 use crate::principal::Principal;
 use crate::rbac::Permission;
 use crate::state::AppState;
@@ -69,5 +69,69 @@ pub async fn capacity(State(st): State<AppState>, p: Principal) -> ApiResult<Jso
         "nvenc_sessions": {"used": used.nvenc_sessions, "limit": null},
         "running_channels": running.len(),
         "model": "provisório (recalibrar no T1.10)",
+    })))
+}
+
+/// `GET /system/health`: leitura instantânea do servidor.
+pub async fn health(State(st): State<AppState>, p: Principal) -> ApiResult<Json<Value>> {
+    p.require(Permission::ChannelRead)?;
+    Ok(Json(
+        serde_json::to_value(st.health.latest()).unwrap_or_default(),
+    ))
+}
+
+/// Filtros do histórico.
+#[derive(Debug, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct HistoryQuery {
+    metric: String,
+    #[serde(default)]
+    scope: Option<String>,
+    #[serde(default)]
+    from: Option<String>,
+    #[serde(default)]
+    to: Option<String>,
+}
+
+/// `GET /system/health/history?metric=&scope=&from=&to=`: série de 1 minuto (padrão:
+/// últimas 24 h do sistema; `scope` = id de um canal para as métricas dele).
+pub async fn health_history(
+    State(st): State<AppState>,
+    p: Principal,
+    Query(q): Query<HistoryQuery>,
+) -> ApiResult<Json<Value>> {
+    p.require(Permission::ChannelRead)?;
+    if q.metric.is_empty() || q.metric.len() > 64 {
+        return Err(ApiError::bad_request("metric inválida"));
+    }
+    let now = st.clock.now();
+    let from = q
+        .from
+        .unwrap_or_else(|| crate::clock::iso(now - time::Duration::hours(24)));
+    let to = q.to.unwrap_or_else(|| crate::clock::iso(now));
+    let scope = q.scope.unwrap_or_else(|| "system".into());
+    let rows: Vec<(String, f64, f64, f64)> = sqlx::query_as(
+        "SELECT minute, avg, min, max FROM metric_minute
+         WHERE scope = ? AND metric = ? AND minute >= ? AND minute <= ? ORDER BY minute LIMIT 10080",
+    )
+    .bind(&scope)
+    .bind(&q.metric)
+    .bind(&from)
+    .bind(&to)
+    .fetch_all(&st.db)
+    .await?;
+    let metrics: Vec<String> = sqlx::query_scalar(
+        "SELECT DISTINCT metric FROM metric_minute WHERE scope = ? ORDER BY metric",
+    )
+    .bind(&scope)
+    .fetch_all(&st.db)
+    .await?;
+    Ok(Json(json!({
+        "scope": scope,
+        "metric": q.metric,
+        "from": from,
+        "to": to,
+        "points": rows.iter().map(|(m, a, lo, hi)| json!({"minute": m, "avg": a, "min": lo, "max": hi})).collect::<Vec<_>>(),
+        "available": metrics,
     })))
 }

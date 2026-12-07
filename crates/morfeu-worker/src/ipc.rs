@@ -48,7 +48,22 @@ fn attach(stream: UnixStream, sh: &Arc<Shared>) -> std::io::Result<()> {
     stream.set_nonblocking(false)?;
     stream.set_write_timeout(Some(Duration::from_secs(1)))?;
     stream.set_read_timeout(Some(Duration::from_millis(200)))?;
-    let writer = stream.try_clone()?;
+    let mut writer = stream.try_clone()?;
+    // alarmes já abertos, só para quem chegou (a API reiniciou e reconectou): sem isso
+    // ela não saberia de condições que começaram antes
+    for ((code, output_id), message) in lock(&sh.alarms).iter() {
+        let ev = WorkerMessage::Event(morfeu_proto::ipc::Event::Channel {
+            kind: "alarm_raised".into(),
+            data: serde_json::json!({"code": code, "output_id": output_id, "value": null,
+                                     "message": message, "replay": true}),
+        });
+        if let Ok(line) =
+            morfeu_proto::ipc::encode_line(&morfeu_proto::ipc::Envelope::new(None, ev))
+        {
+            use std::io::Write as _;
+            writer.write_all(&line)?;
+        }
+    }
     lock(&sh.clients).push(writer);
     // estado atual para quem acabou de chegar
     sh.broadcast(

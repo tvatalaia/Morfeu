@@ -31,6 +31,12 @@ pub struct AppState {
     pub vault: Vault,
     /// Supervisor dos canais.
     pub manager: Arc<Manager>,
+    /// Alarmes (M12).
+    pub alarms: Arc<crate::alarms::Alarms>,
+    /// Entrega de notificações (M12).
+    pub notifier: Arc<crate::notify::Notifier>,
+    /// Saúde do servidor e métricas por minuto (M12).
+    pub health: Arc<crate::health::Health>,
     /// Respostas por `Idempotency-Key` (breaks SCTE-35).
     pub idempotency: Arc<crate::routes::splices::IdempotencyStore>,
 }

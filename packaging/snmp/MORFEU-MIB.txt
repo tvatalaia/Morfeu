@@ -1,0 +1,152 @@
+MORFEU-MIB DEFINITIONS ::= BEGIN
+
+--
+-- MIB das notificacoes de alarme do Morfeu (encoder/decoder da Televisao Atalaia).
+--
+-- A raiz fica provisoriamente em netSnmpPlaypen (1.3.6.1.4.1.8072.9999.9999), arco do
+-- net-snmp reservado a uso local. Quando a emissora registrar seu numero de empresa
+-- (PEN) na IANA, troque a raiz aqui e na configuracao "snmp.enterprise_oid".
+--
+
+IMPORTS
+    MODULE-IDENTITY, OBJECT-TYPE, NOTIFICATION-TYPE
+        FROM SNMPv2-SMI
+    DisplayString
+        FROM SNMPv2-TC
+    MODULE-COMPLIANCE, OBJECT-GROUP, NOTIFICATION-GROUP
+        FROM SNMPv2-CONF
+    netSnmpPlaypen
+        FROM NET-SNMP-MIB;
+
+morfeu MODULE-IDENTITY
+    LAST-UPDATED "202612070000Z"
+    ORGANIZATION "Televisao Atalaia - Tecnologia e Inovacao"
+    CONTACT-INFO "Engenharia de Transmissao da Televisao Atalaia"
+    DESCRIPTION  "Notificacoes de alarme do Morfeu."
+    REVISION     "202612070000Z"
+    DESCRIPTION  "Primeira versao (marco M12)."
+    ::= { netSnmpPlaypen 2026 }
+
+morfeuNotifications OBJECT IDENTIFIER ::= { morfeu 0 }
+morfeuObjects       OBJECT IDENTIFIER ::= { morfeu 1 }
+morfeuConformance   OBJECT IDENTIFIER ::= { morfeu 2 }
+
+morfeuAlarmId OBJECT-TYPE
+    SYNTAX      DisplayString
+    MAX-ACCESS  accessible-for-notify
+    STATUS      current
+    DESCRIPTION "Identificador do alarme (o mesmo da API e do painel)."
+    ::= { morfeuObjects 1 }
+
+morfeuAlarmCode OBJECT-TYPE
+    SYNTAX      DisplayString
+    MAX-ACCESS  accessible-for-notify
+    STATUS      current
+    DESCRIPTION "Codigo do alarme, por exemplo ENTRADA_PERDIDA ou SRT_DESCONECTADO."
+    ::= { morfeuObjects 2 }
+
+morfeuAlarmSeverity OBJECT-TYPE
+    SYNTAX      INTEGER { critical(1), major(2), minor(3), warning(4), info(5) }
+    MAX-ACCESS  accessible-for-notify
+    STATUS      current
+    DESCRIPTION "Severidade no momento da abertura."
+    ::= { morfeuObjects 3 }
+
+morfeuChannelId OBJECT-TYPE
+    SYNTAX      DisplayString
+    MAX-ACCESS  accessible-for-notify
+    STATUS      current
+    DESCRIPTION "Identificador do canal; vazio em alarmes do servidor."
+    ::= { morfeuObjects 4 }
+
+morfeuChannelName OBJECT-TYPE
+    SYNTAX      DisplayString
+    MAX-ACCESS  accessible-for-notify
+    STATUS      current
+    DESCRIPTION "Nome do canal; vazio em alarmes do servidor."
+    ::= { morfeuObjects 5 }
+
+morfeuOutputId OBJECT-TYPE
+    SYNTAX      DisplayString
+    MAX-ACCESS  accessible-for-notify
+    STATUS      current
+    DESCRIPTION "Saida afetada (ou o destino, no NOTIFICACAO_FALHOU); pode ser vazio."
+    ::= { morfeuObjects 6 }
+
+morfeuAlarmValue OBJECT-TYPE
+    SYNTAX      DisplayString
+    MAX-ACCESS  accessible-for-notify
+    STATUS      current
+    DESCRIPTION "Valor que disparou o alarme, em texto (ex.: 93.5); pode ser vazio."
+    ::= { morfeuObjects 7 }
+
+morfeuAlarmMessage OBJECT-TYPE
+    SYNTAX      DisplayString
+    MAX-ACCESS  accessible-for-notify
+    STATUS      current
+    DESCRIPTION "Mensagem legivel, em portugues."
+    ::= { morfeuObjects 8 }
+
+morfeuAlarmTime OBJECT-TYPE
+    SYNTAX      DisplayString
+    MAX-ACCESS  accessible-for-notify
+    STATUS      current
+    DESCRIPTION "Instante da abertura ou do fechamento, ISO-8601 em UTC."
+    ::= { morfeuObjects 9 }
+
+morfeuServer OBJECT-TYPE
+    SYNTAX      DisplayString
+    MAX-ACCESS  accessible-for-notify
+    STATUS      current
+    DESCRIPTION "Nome do servidor que gerou a notificacao."
+    ::= { morfeuObjects 10 }
+
+morfeuAlarmOpened NOTIFICATION-TYPE
+    OBJECTS { morfeuAlarmId, morfeuAlarmCode, morfeuAlarmSeverity, morfeuChannelId,
+              morfeuChannelName, morfeuOutputId, morfeuAlarmValue, morfeuAlarmMessage,
+              morfeuAlarmTime, morfeuServer }
+    STATUS  current
+    DESCRIPTION "Um alarme abriu (passou do tempo de persistencia)."
+    ::= { morfeuNotifications 1 }
+
+morfeuAlarmCleared NOTIFICATION-TYPE
+    OBJECTS { morfeuAlarmId, morfeuAlarmCode, morfeuAlarmSeverity, morfeuChannelId,
+              morfeuChannelName, morfeuOutputId, morfeuAlarmValue, morfeuAlarmMessage,
+              morfeuAlarmTime, morfeuServer }
+    STATUS  current
+    DESCRIPTION "Um alarme fechou (a condicao normalizou alem da histerese)."
+    ::= { morfeuNotifications 2 }
+
+morfeuTestNotification NOTIFICATION-TYPE
+    OBJECTS { morfeuAlarmId, morfeuAlarmCode, morfeuAlarmSeverity, morfeuChannelId,
+              morfeuChannelName, morfeuOutputId, morfeuAlarmValue, morfeuAlarmMessage,
+              morfeuAlarmTime, morfeuServer }
+    STATUS  current
+    DESCRIPTION "Notificacao de teste, enviada pelo botao Testar do painel."
+    ::= { morfeuNotifications 3 }
+
+morfeuGroups      OBJECT IDENTIFIER ::= { morfeuConformance 1 }
+morfeuCompliances OBJECT IDENTIFIER ::= { morfeuConformance 2 }
+
+morfeuObjectGroup OBJECT-GROUP
+    OBJECTS { morfeuAlarmId, morfeuAlarmCode, morfeuAlarmSeverity, morfeuChannelId,
+              morfeuChannelName, morfeuOutputId, morfeuAlarmValue, morfeuAlarmMessage,
+              morfeuAlarmTime, morfeuServer }
+    STATUS  current
+    DESCRIPTION "Objetos enviados nas notificacoes."
+    ::= { morfeuGroups 1 }
+
+morfeuNotificationGroup NOTIFICATION-GROUP
+    NOTIFICATIONS { morfeuAlarmOpened, morfeuAlarmCleared, morfeuTestNotification }
+    STATUS  current
+    DESCRIPTION "Notificacoes do Morfeu."
+    ::= { morfeuGroups 2 }
+
+morfeuCompliance MODULE-COMPLIANCE
+    STATUS  current
+    DESCRIPTION "Receptores de trap do Morfeu."
+    MODULE
+        MANDATORY-GROUPS { morfeuObjectGroup, morfeuNotificationGroup }
+    ::= { morfeuCompliances 1 }
+
+END

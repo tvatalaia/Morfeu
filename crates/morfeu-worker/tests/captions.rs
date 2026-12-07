@@ -101,6 +101,17 @@ fn presenca_e_alarme_cc_ausente() {
         "CC_AUSENTE não abriu"
     );
     assert!(metrics(&mut c, 3.0, |m| !m.captions_present).is_some());
+    // quem conecta depois (a API reiniciou) recebe os alarmes já abertos
+    let mut late = Ipc::connect(&h.socket);
+    assert!(
+        late.until(
+            3.0,
+            |m| matches!(&m.body, WorkerMessage::Event(Event::Channel { kind, data })
+            if kind == "alarm_raised" && data["code"] == "CC_AUSENTE" && data["replay"] == true)
+        )
+        .is_some(),
+        "alarme aberto não repassado ao cliente novo"
+    );
     c.send("cc1", Command::EmulateCaptions { present: true });
     assert!(
         channel_event(&mut c, 5.0, "alarm_cleared", "CC_AUSENTE"),
