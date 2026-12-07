@@ -1,23 +1,255 @@
+/*
+ * Morfeu — painel de controle mestre.
+ *
+ * Paleta tirada do rack de uma sala de controle: chassi azul-ardósia, tally vermelho
+ * para o que está no ar (a mesma convenção da câmera e do switcher), âmbar para atenção
+ * e um ciano de monitor de forma de onda para dados. Estado nunca é só cor: sempre vem
+ * com texto (operador daltônico, monitor de parede; STYLE_GUIDE §5).
+ *
+ * Tipos: IBM Plex Sans Condensed nos números e nomes de canal (cabe mais no mosaico,
+ * lembra a gravação de painel de equipamento); Atkinson Hyperlegible no texto corrido,
+ * feita para leitura a distância e baixa visão.
+ */
+@import "@fontsource/atkinson-hyperlegible/400.css";
+@import "@fontsource/atkinson-hyperlegible/700.css";
+@import "@fontsource/ibm-plex-sans-condensed/500.css";
+@import "@fontsource/ibm-plex-sans-condensed/600.css";
+
 :root {
-  font-family:
-    system-ui,
-    -apple-system,
-    "Segoe UI",
-    Roboto,
-    sans-serif;
-  color-scheme: light dark;
+  --chassis: #1b2129;
+  --panel: #232b35;
+  --panel-raised: #2a3440;
+  --seam: #34404d;
+  --ink: #e6ebf0;
+  --ink-dim: #93a1b0;
+  --tally: #e5484d;
+  --tally-dim: #5a2427;
+  --amber: #f5a524;
+  --amber-dim: #4d3a17;
+  --scope: #4cc3e0;
+  --ok: #46c08a;
+
+  --font-body: "Atkinson Hyperlegible", system-ui, sans-serif;
+  --font-plate: "IBM Plex Sans Condensed", "Arial Narrow", sans-serif;
+
+  /* escala modular 1.2 a partir de 15 px */
+  --t-xs: 0.75rem;
+  --t-sm: 0.875rem;
+  --t-md: 0.9375rem;
+  --t-lg: 1.125rem;
+  --t-xl: 1.35rem;
+  --t-xxl: 1.62rem;
+
+  --r-plate: 3px;
+  --gap: 12px;
+
+  color-scheme: dark;
+  font-family: var(--font-body);
+  font-size: 15px;
+  line-height: 1.5;
+  color: var(--ink);
+  background: var(--chassis);
+}
+
+* {
+  box-sizing: border-box;
 }
 
 body {
   margin: 0;
+  min-height: 100vh;
 }
 
-.placeholder {
-  max-width: 40rem;
-  margin: 4rem auto;
-  padding: 0 1rem;
+h1,
+h2,
+h3 {
+  font-family: var(--font-plate);
+  font-weight: 600;
+  line-height: 1.2;
+  margin: 0;
+}
+h1 {
+  font-size: var(--t-xxl);
+}
+h2 {
+  font-size: var(--t-xl);
+}
+h3 {
+  font-size: var(--t-lg);
+}
+
+a {
+  color: var(--scope);
+}
+
+:focus-visible {
+  outline: 2px solid var(--scope);
+  outline-offset: 2px;
+}
+
+button,
+input,
+select,
+textarea {
+  font: inherit;
+  color: inherit;
+}
+
+.num {
+  font-family: var(--font-plate);
+  font-variant-numeric: tabular-nums;
 }
 
 .muted {
-  opacity: 0.7;
+  color: var(--ink-dim);
+}
+
+/* ------------------------------------------------------------ botões */
+.btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 36px;
+  padding: 0 14px;
+  border: 1px solid var(--seam);
+  border-radius: var(--r-plate);
+  background: var(--panel-raised);
+  cursor: pointer;
+  font-weight: 700;
+}
+.btn:hover:not(:disabled) {
+  border-color: var(--ink-dim);
+}
+.btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+.btn.primary {
+  background: var(--scope);
+  border-color: var(--scope);
+  color: #10212a;
+}
+.btn.danger {
+  background: var(--tally-dim);
+  border-color: var(--tally);
+}
+.btn.ghost {
+  background: transparent;
+}
+
+/* ------------------------------------------------------------ formulários */
+.field {
+  display: grid;
+  gap: 4px;
+  margin-bottom: 14px;
+}
+.field label {
+  font-weight: 700;
+  font-size: var(--t-sm);
+}
+.field input,
+.field select,
+.field textarea {
+  min-height: 36px;
+  padding: 6px 10px;
+  background: var(--chassis);
+  border: 1px solid var(--seam);
+  border-radius: var(--r-plate);
+}
+.field input[aria-invalid="true"],
+.field select[aria-invalid="true"] {
+  border-color: var(--tally);
+}
+.field .hint {
+  font-size: var(--t-xs);
+  color: var(--ink-dim);
+}
+.field .error {
+  font-size: var(--t-sm);
+  color: #ff9a9d;
+}
+.form-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  column-gap: 18px;
+  align-items: start;
+}
+.check {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  margin-bottom: 14px;
+}
+
+.notice {
+  padding: 10px 14px;
+  border-left: 4px solid var(--amber);
+  background: var(--amber-dim);
+  margin-bottom: 14px;
+}
+.notice.error {
+  border-color: var(--tally);
+  background: var(--tally-dim);
+}
+.notice.info {
+  border-color: var(--scope);
+  background: #1d3a44;
+}
+
+/* ------------------------------------------------------------ tabelas */
+table.grid {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: var(--t-sm);
+}
+table.grid th {
+  text-align: left;
+  font-family: var(--font-plate);
+  font-weight: 600;
+  color: var(--ink-dim);
+  border-bottom: 1px solid var(--seam);
+  padding: 6px 8px;
+}
+table.grid td {
+  border-bottom: 1px solid var(--seam);
+  padding: 8px;
+  vertical-align: top;
+}
+
+/* ------------------------------------------------------------ diálogo */
+.dialog-overlay {
+  position: fixed;
+  inset: 0;
+  background: rgb(8 12 16 / 70%);
+}
+.dialog {
+  position: fixed;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  width: min(480px, 92vw);
+  background: var(--panel);
+  border: 1px solid var(--seam);
+  border-top: 4px solid var(--tally);
+  border-radius: var(--r-plate);
+  padding: 20px;
+}
+.dialog h2 {
+  margin-bottom: 8px;
+}
+.dialog .actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 16px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  * {
+    animation: none !important;
+    transition: none !important;
+  }
+}
+.boot {
+  padding: 32px;
 }

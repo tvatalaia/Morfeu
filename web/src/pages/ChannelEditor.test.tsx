@@ -1,0 +1,75 @@
+import { fireEvent, screen, waitFor } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import ChannelEditor from "./ChannelEditor";
+import { mockApi, renderAt } from "../test/harness";
+
+afterEach(() => vi.unstubAllGlobals());
+
+const base = (_m: string, p: string) => {
+  if (p === "system/hardware")
+    return { json: { sdi_ports: [{ id: "decklink:0:0", present: true, used_by: null }] } };
+  if (p === "presets") return { json: { items: [] } };
+  return undefined;
+};
+
+describe("editor de canal", () => {
+  it("mostra o erro da API no campo certo e diz em que aba está", async () => {
+    mockApi((m, p) =>
+      m === "POST" && p === "channels"
+        ? {
+            status: 422,
+            json: {
+              code: "VALIDATION_FAILED",
+              errors: [
+                {
+                  field: "video.bitrate_kbps",
+                  code: "OUT_OF_RANGE",
+                  message: "Use até 80000 kbit/s",
+                },
+              ],
+            },
+          }
+        : base(m, p),
+    );
+    renderAt(<ChannelEditor />, {
+      path: "/canais/novo",
+      route: "/canais/novo",
+      perms: ["channel.write"],
+    });
+    fireEvent.change(await screen.findByLabelText("Nome do canal"), {
+      target: { value: "Atalaia HD" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Criar canal" }));
+    expect(
+      await screen.findByText(/Corrija os campos marcados: 1 problema \(Vídeo\)/),
+    ).toBeInTheDocument();
+    fireEvent.mouseDown(screen.getByRole("tab", { name: /^Vídeo.*1 erro/ }));
+    const field = await screen.findByLabelText("Taxa (kbit/s)");
+    expect(field).toHaveAttribute("aria-invalid", "true");
+    expect(screen.getByText("Use até 80000 kbit/s")).toBeInTheDocument();
+  });
+
+  it("cria o canal com o nome digitado e vai para o detalhe", async () => {
+    const calls = mockApi((m, p) =>
+      m === "POST" && p === "channels" ? { status: 201, json: { id: "c9" } } : base(m, p),
+    );
+    renderAt(<ChannelEditor />, {
+      path: "/canais/novo",
+      route: "/canais/novo",
+      perms: ["channel.write"],
+    });
+    fireEvent.change(await screen.findByLabelText("Nome do canal"), {
+      target: { value: "Atalaia HD" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Criar canal" }));
+    await waitFor(() => expect(screen.getByText("outra página")).toBeInTheDocument());
+    const sent = calls.find((c) => c.method === "POST")!.body as {
+      name: string;
+      type: string;
+      input: { sdi_port_id: string };
+    };
+    expect(sent.name).toBe("Atalaia HD");
+    expect(sent.type).toBe("encoder");
+    expect(sent.input.sdi_port_id).toBe("decklink:0:0");
+  });
+});

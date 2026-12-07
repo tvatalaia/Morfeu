@@ -8,7 +8,7 @@ export default defineConfig({
   plugins: [react()],
   server: {
     proxy: {
-      "/api": apiTarget,
+      "/api": { target: apiTarget, ws: true },
       "/healthz": apiTarget,
     },
   },

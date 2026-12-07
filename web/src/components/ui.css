@@ -1,0 +1,116 @@
+/* tally: lâmpada + texto */
+.tally {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-family: var(--font-plate);
+  font-weight: 600;
+  font-size: var(--t-sm);
+}
+.tally .lamp {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: var(--seam);
+  box-shadow: inset 0 0 0 1px rgb(0 0 0 / 40%);
+}
+.tally-on_air .lamp {
+  background: var(--tally);
+  box-shadow: 0 0 8px var(--tally);
+}
+.tally-no_input .lamp,
+.tally-degraded .lamp,
+.tally-restarting .lamp {
+  background: var(--amber);
+}
+.tally-failed .lamp {
+  background: transparent;
+  box-shadow: inset 0 0 0 2px var(--tally);
+}
+.tally-starting .lamp,
+.tally-stopping .lamp {
+  background: var(--scope);
+}
+
+/* severidade: forma + texto (não só cor) */
+.sev {
+  display: inline-block;
+  padding: 0 6px;
+  border-radius: var(--r-plate);
+  font-family: var(--font-plate);
+  font-weight: 600;
+  font-size: var(--t-xs);
+  border: 1px solid currentColor;
+}
+.sev-critical {
+  color: #ff9a9d;
+  background: var(--tally-dim);
+}
+.sev-major {
+  color: var(--amber);
+}
+.sev-minor {
+  color: #e9d27a;
+}
+.sev-warning {
+  color: var(--scope);
+}
+.sev-info {
+  color: var(--ink-dim);
+}
+
+/* medidor de áudio */
+.meter {
+  position: relative;
+  width: 14px;
+  height: 100%;
+  min-height: 60px;
+  background: var(--chassis);
+  border: 1px solid var(--seam);
+}
+.meter-fill {
+  position: absolute;
+  bottom: 0;
+  left: 0;
+  right: 0;
+  background: linear-gradient(to top, var(--ok) 0 70%, var(--amber) 70% 90%, var(--tally) 90%);
+  background-size: 100% var(--meter-h, 60px);
+  background-position: bottom;
+}
+.meter-ref {
+  position: absolute;
+  left: -3px;
+  right: -3px;
+  bottom: 70%;
+  border-top: 1px dashed var(--ink-dim);
+}
+.meter-label {
+  position: absolute;
+  bottom: -18px;
+  left: 50%;
+  transform: translateX(-50%);
+  font-size: var(--t-xs);
+  color: var(--ink-dim);
+}
+
+.spark {
+  margin: 0;
+}
+.spark figcaption {
+  font-size: var(--t-sm);
+  margin-bottom: 4px;
+}
+.spark svg {
+  width: 100%;
+  height: auto;
+  background: var(--chassis);
+  border: 1px solid var(--seam);
+}
+.spark-band {
+  fill: rgb(76 195 224 / 18%);
+}
+.spark-line {
+  fill: none;
+  stroke: var(--scope);
+  stroke-width: 1.5;
+}

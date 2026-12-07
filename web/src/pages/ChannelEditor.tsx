@@ -1,0 +1,1037 @@
+/**
+ * Editor de canal (US-2.1 a US-2.4, US-3.1, US-5.1, US-8.1): entrada, vídeo, áudio, TS,
+ * SCTE, legenda e saídas. Os erros que a API devolve aparecem no campo certo
+ * (`video.bitrate_kbps`, `outputs[1].srt.port`…). Canal novo pode partir de um preset.
+ */
+import { useMemo, useState, type ReactNode } from "react";
+import { useNavigate, useParams, useSearchParams } from "react-router";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import * as Tabs from "@radix-ui/react-tabs";
+import { ApiError, get, patch, post } from "../api/client";
+import type { Channel } from "../api/types";
+import { ErrorNotice, Field } from "../components/ui";
+import { DEFAULT_CHANNEL, getPath, setPath, type Json } from "./channelForm";
+import "./editor.css";
+
+const NEW_OUTPUT: Record<string, Json> = {
+  udp: { name: "UDP", kind: "udp", udp: { address: "239.1.1.1", port: 5000 } },
+  rtp: { name: "RTP", kind: "rtp", udp: { address: "239.1.1.2", port: 5004 } },
+  srt: {
+    name: "SRT",
+    kind: "srt",
+    srt: { mode: "caller", address: "", port: 9000, latency_ms: 500 },
+  },
+  hls: {
+    name: "HLS",
+    kind: "hls",
+    hls: {
+      segment_s: 4,
+      playlist_size: 6,
+      renditions: [{ width: 1280, height: 720, bitrate_kbps: 3500 }],
+    },
+  },
+  sdi: { name: "SDI", kind: "sdi", sdi: { sdi_port_id: "decklink:0:1", format: "1080i59.94" } },
+};
+
+/** Campo do editor ligado a um caminho do canal; o erro vem da API pelo mesmo caminho. */
+function Bound({
+  c,
+  set,
+  err,
+  path,
+  apiPath,
+  label,
+  hint,
+  type = "text",
+  options,
+}: {
+  c: Json;
+  set: (p: string, v: unknown) => void;
+  err: ApiError | null;
+  path: string;
+  apiPath?: string;
+  label: string;
+  hint?: string;
+  type?: "text" | "number" | "select" | "password";
+  options?: [string, string][];
+}) {
+  const v = getPath(c, path);
+  const msg = err?.fieldMessage(apiPath ?? path.replace(/^config\./, ""));
+  return (
+    <Field label={label} hint={hint} error={msg}>
+      {(id, invalid, describedBy) =>
+        type === "select" ? (
+          <select
+            id={id}
+            aria-invalid={invalid}
+            aria-describedby={describedBy}
+            value={String(v ?? "")}
+            onChange={(e) => set(path, e.target.value)}
+          >
+            {options!.map(([val, txt]) => (
+              <option key={val} value={val}>
+                {txt}
+              </option>
+            ))}
+          </select>
+        ) : (
+          <input
+            id={id}
+            type={type}
+            aria-invalid={invalid}
+            aria-describedby={describedBy}
+            value={v === undefined || v === null ? "" : String(v)}
+            onChange={(e) =>
+              set(
+                path,
+                type === "number"
+                  ? e.target.value === ""
+                    ? undefined
+                    : Number(e.target.value)
+                  : e.target.value,
+              )
+            }
+          />
+        )
+      }
+    </Field>
+  );
+}
+
+function Check({
+  c,
+  set,
+  path,
+  label,
+}: {
+  c: Json;
+  set: (p: string, v: unknown) => void;
+  path: string;
+  label: string;
+}) {
+  return (
+    <label className="check">
+      <input
+        type="checkbox"
+        checked={Boolean(getPath(c, path))}
+        onChange={(e) => set(path, e.target.checked)}
+      />
+      {label}
+    </label>
+  );
+}
+
+/** Segredo: mostra se está gravado; digitar substitui. */
+function SecretInput({
+  c,
+  set,
+  err,
+  path,
+  label,
+  hint,
+}: {
+  c: Json;
+  set: (p: string, v: unknown) => void;
+  err: ApiError | null;
+  path: string;
+  label: string;
+  hint?: string;
+}) {
+  const v = getPath(c, path) as { set?: boolean; last4?: string; value?: string } | undefined;
+  const stored = v?.set ? `gravada, termina em ${v.last4}` : "não definida";
+  return (
+    <Field
+      label={label}
+      hint={hint ?? `Atual: ${stored}. Digite para trocar.`}
+      error={err?.fieldMessage(path)}
+    >
+      {(id, invalid, describedBy) => (
+        <input
+          id={id}
+          type="password"
+          autoComplete="new-password"
+          aria-invalid={invalid}
+          aria-describedby={describedBy}
+          value={v?.value ?? ""}
+          onChange={(e) =>
+            set(
+              path,
+              e.target.value
+                ? { value: e.target.value }
+                : v?.set
+                  ? { set: true, last4: v.last4 }
+                  : undefined,
+            )
+          }
+        />
+      )}
+    </Field>
+  );
+}
+
+const FPS: [string, string][] = [
+  ["30000/1001", "29,97"],
+  ["60000/1001", "59,94"],
+  ["25", "25"],
+  ["50", "50"],
+  ["30", "30"],
+  ["60", "60"],
+];
+
+export default function ChannelEditor() {
+  const { id } = useParams();
+  const editing = Boolean(id);
+  const nav = useNavigate();
+  const qc = useQueryClient();
+  const existing = useQuery({
+    queryKey: ["channel", id],
+    queryFn: () => get<Channel>(`channels/${id}`),
+    enabled: editing,
+  });
+  const hw = useQuery({
+    queryKey: ["hardware"],
+    queryFn: () =>
+      get<{ sdi_ports: { id: string; used_by: string | null; present: boolean }[] }>(
+        "system/hardware",
+      ),
+  });
+  const presets = useQuery({
+    queryKey: ["presets"],
+    queryFn: () =>
+      get<{ items: { id: string; name: string; type: string; is_template: boolean }[] }>("presets"),
+    enabled: !editing,
+  });
+  const [search] = useSearchParams();
+  const [draft, setDraft] = useState<Json | null>(() => {
+    const t = search.get("tipo");
+    return !editing && t && t !== "encoder"
+      ? {
+          ...DEFAULT_CHANNEL,
+          type: t,
+          input: { kind: "srt", srt: { mode: "listener", port: 9000, latency_ms: 800 } },
+        }
+      : null;
+  });
+  const [presetId, setPresetId] = useState(search.get("preset") ?? "");
+  const [err, setErr] = useState<ApiError | null>(null);
+  const [other, setOther] = useState<unknown>(null);
+  const [saving, setSaving] = useState(false);
+
+  const base: Json | null = useMemo(() => {
+    if (!editing) return DEFAULT_CHANNEL;
+    if (!existing.data) return null;
+    const { name, type, protected: p, autostart, input, config, outputs } = existing.data;
+    return { name, type, protected: p, autostart, input, config, outputs };
+  }, [editing, existing.data]);
+  const c = draft ?? base;
+  if (!c) return <p className="muted">Carregando…</p>;
+  const set = (p: string, v: unknown) => setDraft(setPath(c, p, v));
+
+  const ports: [string, string][] = (hw.data?.sdi_ports ?? []).map((p) => [
+    p.id,
+    `${p.id}${p.used_by ? ` (usada por ${p.used_by})` : ""}${p.present ? "" : " — ausente"}`,
+  ]);
+  const ipInput = c.type !== "encoder";
+  const inputKind = String(getPath(c, "input.kind"));
+  const outputs = (c.outputs as Json[]) ?? [];
+
+  const save = async () => {
+    setSaving(true);
+    setErr(null);
+    setOther(null);
+    try {
+      if (editing && existing.data) {
+        const { name, protected: p, autostart, input, config, outputs: o } = c;
+        await patch(
+          `channels/${id}`,
+          { name, protected: p, autostart, input, config, outputs: o },
+          existing.data.version,
+        );
+        await qc.invalidateQueries({ queryKey: ["channel", id] });
+        nav(`/canais/${id}`);
+      } else {
+        const body = presetId
+          ? { preset_id: presetId, name: c.name, input: c.input, outputs: c.outputs }
+          : c;
+        const r = await post<{ id: string }>("channels", body);
+        await qc.invalidateQueries({ queryKey: ["channels"] });
+        nav(`/canais/${r.id}`);
+      }
+    } catch (e) {
+      if (e instanceof ApiError && e.errors.length > 0) setErr(e);
+      else setOther(e);
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const tab = (value: string, label: string, body: ReactNode) => ({ value, label, body });
+  const tabs = [
+    tab(
+      "geral",
+      "Geral e entrada",
+      <>
+        <div className="form-grid">
+          <Bound c={c} set={set} err={err} path="name" label="Nome do canal" />
+          <Field label="Tipo">
+            {(fid) => (
+              <select
+                id={fid}
+                value={String(c.type)}
+                disabled={editing}
+                onChange={(e) => {
+                  const t = e.target.value;
+                  setDraft(
+                    setPath(
+                      setPath(c, "type", t),
+                      "input",
+                      t === "encoder"
+                        ? { kind: "sdi", sdi_port_id: ports[0]?.[0] ?? "decklink:0:0" }
+                        : { kind: "srt", srt: { mode: "listener", port: 9000, latency_ms: 800 } },
+                    ),
+                  );
+                }}
+              >
+                <option value="encoder">Encoder (SDI → rede)</option>
+                <option value="decoder">Decoder (rede → SDI)</option>
+                <option value="transcoder">Transcoder (rede → rede)</option>
+              </select>
+            )}
+          </Field>
+          {!editing && (
+            <Field
+              label="A partir de um preset (opcional)"
+              hint="O preset traz codificação, áudio, TS e saídas."
+            >
+              {(fid) => (
+                <select id={fid} value={presetId} onChange={(e) => setPresetId(e.target.value)}>
+                  <option value="">Sem preset</option>
+                  {(presets.data?.items ?? [])
+                    .filter((p) => p.type === c.type)
+                    .map((p) => (
+                      <option key={p.id} value={p.id}>
+                        {p.name}
+                        {p.is_template ? " (modelo)" : ""}
+                      </option>
+                    ))}
+                </select>
+              )}
+            </Field>
+          )}
+        </div>
+        <Check
+          c={c}
+          set={set}
+          path="protected"
+          label="Canal protegido (parar exige permissão especial)"
+        />
+        <Check
+          c={c}
+          set={set}
+          path="autostart"
+          label="Volta ao ar sozinho quando o servidor reinicia"
+        />
+        <h3>Entrada</h3>
+        {!ipInput ? (
+          <div className="form-grid">
+            <Bound
+              c={c}
+              set={set}
+              err={err}
+              path="input.sdi_port_id"
+              label="Porta SDI"
+              type="select"
+              options={ports.length ? ports : [["decklink:0:0", "decklink:0:0"]]}
+            />
+          </div>
+        ) : (
+          <>
+            <div className="form-grid">
+              <Field label="Recepção">
+                {(fid) => (
+                  <select
+                    id={fid}
+                    value={inputKind}
+                    onChange={(e) => {
+                      const k = e.target.value;
+                      set(
+                        "input",
+                        k === "srt"
+                          ? { kind: "srt", srt: { mode: "listener", port: 9000, latency_ms: 800 } }
+                          : { kind: k, udp: { address: "239.1.1.1", port: 5000 } },
+                      );
+                    }}
+                  >
+                    <option value="srt">SRT</option>
+                    <option value="udp">UDP</option>
+                    <option value="rtp">RTP</option>
+                  </select>
+                )}
+              </Field>
+            </div>
+            {inputKind === "srt" ? (
+              <SrtFields c={c} set={set} err={err} base="input.srt" />
+            ) : (
+              <UdpFields c={c} set={set} err={err} base="input.udp" />
+            )}
+            <Bound
+              c={c}
+              set={set}
+              err={err}
+              path="input.service_id"
+              type="number"
+              label="Serviço (num MPTS)"
+              hint="Deixe vazio para o primeiro programa."
+            />
+          </>
+        )}
+      </>,
+    ),
+    tab(
+      "video",
+      "Vídeo",
+      presetId ? (
+        <p className="muted">A codificação vem do preset escolhido.</p>
+      ) : (
+        <div className="form-grid">
+          <Bound
+            c={c}
+            set={set}
+            err={err}
+            path="config.video.codec"
+            label="Codec"
+            type="select"
+            options={[
+              ["h264", "H.264"],
+              ["hevc", "H.265 (HEVC)"],
+            ]}
+          />
+          <Bound
+            c={c}
+            set={set}
+            err={err}
+            path="config.video.profile"
+            label="Perfil"
+            type="select"
+            options={[
+              ["high", "High"],
+              ["main", "Main"],
+              ["main10", "Main 10"],
+              ["high422", "High 4:2:2"],
+            ]}
+          />
+          <Bound
+            c={c}
+            set={set}
+            err={err}
+            path="config.video.width"
+            label="Largura"
+            type="number"
+          />
+          <Bound
+            c={c}
+            set={set}
+            err={err}
+            path="config.video.height"
+            label="Altura"
+            type="number"
+          />
+          <Bound
+            c={c}
+            set={set}
+            err={err}
+            path="config.video.scan"
+            label="Varredura"
+            type="select"
+            options={[
+              ["interlaced", "Entrelaçada"],
+              ["progressive", "Progressiva"],
+            ]}
+          />
+          <Bound
+            c={c}
+            set={set}
+            err={err}
+            path="config.video.fps"
+            label="Quadros por segundo"
+            type="select"
+            options={FPS}
+          />
+          <Bound
+            c={c}
+            set={set}
+            err={err}
+            path="config.video.bitrate_kbps"
+            label="Taxa (kbit/s)"
+            type="number"
+          />
+          <Bound
+            c={c}
+            set={set}
+            err={err}
+            path="config.video.gop_frames"
+            label="GOP (quadros)"
+            type="number"
+          />
+          {c.type === "transcoder" && (
+            <Bound
+              c={c}
+              set={set}
+              err={err}
+              path="config.video.deinterlace"
+              label="Desentrelaçamento da entrada"
+              type="select"
+              options={[
+                ["adaptive", "Adaptativo"],
+                ["none", "Nenhum"],
+              ]}
+            />
+          )}
+        </div>
+      ),
+    ),
+    tab(
+      "audio",
+      "Áudio",
+      presetId ? (
+        <p className="muted">O áudio vem do preset escolhido.</p>
+      ) : (
+        <>
+          {((getPath(c, "config.audio") as Json[]) ?? []).map((_, i) => (
+            <fieldset key={i} className="block">
+              <legend>Faixa {i + 1}</legend>
+              <div className="form-grid">
+                <Bound
+                  c={c}
+                  set={set}
+                  err={err}
+                  path={`config.audio[${i}].codec`}
+                  label="Codec"
+                  type="select"
+                  options={[
+                    ["aac_lc", "AAC-LC"],
+                    ["he_aac_v1", "HE-AAC v1"],
+                    ["he_aac_v2", "HE-AAC v2"],
+                    ["mp2", "MPEG-1 Layer II"],
+                    ["ac3", "AC-3"],
+                    ["passthrough", "Dolby (passagem)"],
+                  ]}
+                />
+                <Field
+                  label="Pares SDI"
+                  hint="Ex.: 1 ou 1,2 (cada par é estéreo)"
+                  error={err?.fieldMessage(`audio[${i}].pairs`)}
+                >
+                  {(fid) => (
+                    <input
+                      id={fid}
+                      value={((getPath(c, `config.audio[${i}].pairs`) as number[]) ?? []).join(",")}
+                      onChange={(e) =>
+                        set(
+                          `config.audio[${i}].pairs`,
+                          e.target.value
+                            .split(",")
+                            .map((x) => Number(x.trim()))
+                            .filter((n) => n > 0),
+                        )
+                      }
+                    />
+                  )}
+                </Field>
+                <Bound
+                  c={c}
+                  set={set}
+                  err={err}
+                  path={`config.audio[${i}].bitrate_kbps`}
+                  label="Taxa (kbit/s)"
+                  type="number"
+                />
+                <Bound
+                  c={c}
+                  set={set}
+                  err={err}
+                  path={`config.audio[${i}].lang`}
+                  label="Idioma (ISO 639)"
+                />
+                <Bound
+                  c={c}
+                  set={set}
+                  err={err}
+                  path={`config.audio[${i}].pid`}
+                  label="PID"
+                  type="number"
+                />
+              </div>
+              <button
+                className="btn ghost"
+                onClick={() =>
+                  set(
+                    "config.audio",
+                    ((getPath(c, "config.audio") as Json[]) ?? []).filter((__, j) => j !== i),
+                  )
+                }
+              >
+                Remover faixa
+              </button>
+            </fieldset>
+          ))}
+          <button
+            className="btn"
+            onClick={() => {
+              const a = (getPath(c, "config.audio") as Json[]) ?? [];
+              set("config.audio", [
+                ...a,
+                {
+                  pairs: [a.length + 1],
+                  codec: "aac_lc",
+                  bitrate_kbps: 128,
+                  lang: "por",
+                  pid: 258 + a.length,
+                },
+              ]);
+            }}
+          >
+            Adicionar faixa
+          </button>
+        </>
+      ),
+    ),
+    tab(
+      "ts",
+      "TS, SCTE e legenda",
+      presetId ? (
+        <p className="muted">TS, SCTE e legenda vêm do preset escolhido.</p>
+      ) : (
+        <>
+          <div className="form-grid">
+            <Bound
+              c={c}
+              set={set}
+              err={err}
+              path="config.ts.service_id"
+              label="Service ID"
+              type="number"
+            />
+            <Bound
+              c={c}
+              set={set}
+              err={err}
+              path="config.ts.service_name"
+              label="Nome do serviço"
+            />
+            <Bound
+              c={c}
+              set={set}
+              err={err}
+              path="config.ts.pmt_pid"
+              label="PID da PMT"
+              type="number"
+            />
+            <Bound
+              c={c}
+              set={set}
+              err={err}
+              path="config.ts.video_pid"
+              label="PID do vídeo"
+              type="number"
+            />
+            <Bound
+              c={c}
+              set={set}
+              err={err}
+              path="config.ts.pcr_pid"
+              label="PID do PCR"
+              type="number"
+              hint="Use o mesmo do vídeo."
+            />
+            <Bound
+              c={c}
+              set={set}
+              err={err}
+              path="config.ts.mux_rate_kbps"
+              label="Taxa do TS (kbit/s)"
+              type="number"
+            />
+            <Bound
+              c={c}
+              set={set}
+              err={err}
+              path="config.ts.scte35_pid"
+              label="PID do SCTE-35"
+              type="number"
+              hint="Vazio = sem SCTE-35."
+            />
+          </div>
+          <Check c={c} set={set} path="config.scte.manual" label="Breaks pela API e pelo painel" />
+          <Check
+            c={c}
+            set={set}
+            path="config.scte.from_scte104"
+            label="SCTE-104 do playout (SDI)"
+          />
+          <Check
+            c={c}
+            set={set}
+            path="config.scte.auto_return"
+            label="Volta automática ao fim do break"
+          />
+          <Check
+            c={c}
+            set={set}
+            path="config.captions.passthrough_608_708"
+            label="Repassar closed caption 608/708"
+          />
+          <Check c={c} set={set} path="config.captions.webvtt" label="Legendas WebVTT no HLS" />
+          <Bound
+            c={c}
+            set={set}
+            err={err}
+            path="config.captions.absence_alarm_s"
+            label="Alarme de legenda ausente após (s)"
+            type="number"
+            hint="0 desliga o alarme."
+          />
+        </>
+      ),
+    ),
+    tab(
+      "saidas",
+      `Saídas (${outputs.length})`,
+      <OutputsEditor c={c} set={set} err={err} ports={ports} />,
+    ),
+  ];
+
+  const errorsIn = (label: string) =>
+    err ? err.errors.filter((e) => label.startsWith(tabOf(e.field))).length : 0;
+
+  return (
+    <>
+      <div className="page-head">
+        <h1>{editing ? `Editar ${existing.data?.name ?? ""}` : "Novo canal"}</h1>
+        <div className="row">
+          <button className="btn ghost" onClick={() => nav(-1)}>
+            Cancelar
+          </button>
+          <button className="btn primary" disabled={saving} onClick={() => void save()}>
+            {editing ? "Salvar alterações" : "Criar canal"}
+          </button>
+        </div>
+      </div>
+      {editing && existing.data?.status.state === "on_air" && (
+        <div className="notice info">
+          O canal está no ar. Saídas novas ou alteradas entram a quente; mudanças de codificação
+          ficam gravadas e você aplica depois, no detalhe do canal.
+        </div>
+      )}
+      {err && (
+        <div className="notice error" role="alert">
+          Corrija os campos marcados:{" "}
+          {err.errors.length === 1 ? "1 problema" : `${err.errors.length} problemas`} (
+          {[...new Set(err.errors.map((e) => tabOf(e.field)))].join(", ")}).
+        </div>
+      )}
+      <ErrorNotice error={other} />
+      <Tabs.Root defaultValue="geral">
+        <Tabs.List className="tabs-list" aria-label="Partes do canal">
+          {tabs.map((t) => (
+            <Tabs.Trigger key={t.value} value={t.value}>
+              {t.label}
+              {errorsIn(t.label) > 0 && (
+                <span className="tab-err">
+                  {" "}
+                  ({errorsIn(t.label) === 1 ? "1 erro" : `${errorsIn(t.label)} erros`})
+                </span>
+              )}
+            </Tabs.Trigger>
+          ))}
+        </Tabs.List>
+        {tabs.map((t) => (
+          <Tabs.Content key={t.value} value={t.value} className="section">
+            {t.body}
+          </Tabs.Content>
+        ))}
+      </Tabs.Root>
+    </>
+  );
+}
+
+function tabOf(field: string): string {
+  if (field.startsWith("video")) return "Vídeo";
+  if (field.startsWith("audio")) return "Áudio";
+  if (field.startsWith("ts") || field.startsWith("captions") || field.startsWith("scte"))
+    return "TS, SCTE e legenda";
+  if (field.startsWith("outputs")) return "Saídas";
+  return "Geral e entrada";
+}
+
+function UdpFields({
+  c,
+  set,
+  err,
+  base,
+}: {
+  c: Json;
+  set: (p: string, v: unknown) => void;
+  err: ApiError | null;
+  base: string;
+}) {
+  return (
+    <div className="form-grid">
+      <Bound
+        c={c}
+        set={set}
+        err={err}
+        path={`${base}.address`}
+        label="Endereço IP"
+        hint="Unicast ou multicast (239.x.x.x)."
+      />
+      <Bound c={c} set={set} err={err} path={`${base}.port`} label="Porta" type="number" />
+      <Bound
+        c={c}
+        set={set}
+        err={err}
+        path={`${base}.interface`}
+        label="Interface de rede"
+        hint="Vazio = a de mídia padrão."
+      />
+    </div>
+  );
+}
+
+function SrtFields({
+  c,
+  set,
+  err,
+  base,
+}: {
+  c: Json;
+  set: (p: string, v: unknown) => void;
+  err: ApiError | null;
+  base: string;
+}) {
+  const mode = String(getPath(c, `${base}.mode`) ?? "caller");
+  return (
+    <div className="form-grid">
+      <Bound
+        c={c}
+        set={set}
+        err={err}
+        path={`${base}.mode`}
+        label="Modo"
+        type="select"
+        options={[
+          ["caller", "Caller (liga para o destino)"],
+          ["listener", "Listener (espera conexão)"],
+          ["rendezvous", "Rendezvous"],
+        ]}
+      />
+      {mode !== "listener" && (
+        <Bound c={c} set={set} err={err} path={`${base}.address`} label="Endereço" />
+      )}
+      <Bound c={c} set={set} err={err} path={`${base}.port`} label="Porta" type="number" />
+      <Bound
+        c={c}
+        set={set}
+        err={err}
+        path={`${base}.latency_ms`}
+        label="Latência (ms)"
+        type="number"
+        hint="Pela internet: 4 × o RTT, no mínimo 500."
+      />
+      <Bound c={c} set={set} err={err} path={`${base}.stream_id`} label="Stream ID" />
+      <SecretInput c={c} set={set} err={err} path={`${base}.passphrase`} label="Passphrase (AES)" />
+    </div>
+  );
+}
+
+function OutputsEditor({
+  c,
+  set,
+  err,
+  ports,
+}: {
+  c: Json;
+  set: (p: string, v: unknown) => void;
+  err: ApiError | null;
+  ports: [string, string][];
+}) {
+  const outputs = (c.outputs as Json[]) ?? [];
+  const [kind, setKind] = useState("udp");
+  return (
+    <>
+      {outputs.length === 0 && <p className="muted">Nenhuma saída. Adicione o destino do sinal.</p>}
+      {outputs.map((o, i) => {
+        const base = `outputs[${i}]`;
+        const k = String(o.kind);
+        return (
+          <fieldset key={String(o.id ?? i)} className="block">
+            <legend>
+              {String(o.name)} <span className="muted">({k.toUpperCase()})</span>
+            </legend>
+            <div className="form-grid">
+              <Bound c={c} set={set} err={err} path={`${base}.name`} label="Nome" />
+            </div>
+            {(k === "udp" || k === "rtp") && (
+              <UdpFields c={c} set={set} err={err} base={`${base}.udp`} />
+            )}
+            {k === "srt" && <SrtFields c={c} set={set} err={err} base={`${base}.srt`} />}
+            {k === "hls" && (
+              <div className="form-grid">
+                <Bound
+                  c={c}
+                  set={set}
+                  err={err}
+                  path={`${base}.hls.segment_s`}
+                  label="Segmento (s)"
+                  type="number"
+                />
+                <Bound
+                  c={c}
+                  set={set}
+                  err={err}
+                  path={`${base}.hls.playlist_size`}
+                  label="Segmentos na playlist"
+                  type="number"
+                />
+                <Field
+                  label="Perfis (largura×altura@kbit/s)"
+                  hint="Ex.: 1280x720@3500, 640x360@800"
+                >
+                  {(fid) => (
+                    <input
+                      id={fid}
+                      defaultValue={((getPath(c, `${base}.hls.renditions`) as Json[]) ?? [])
+                        .map((r) => `${r.width}x${r.height}@${r.bitrate_kbps}`)
+                        .join(", ")}
+                      onBlur={(e) =>
+                        set(
+                          `${base}.hls.renditions`,
+                          e.target.value
+                            .split(",")
+                            .map((s) => /(\d+)x(\d+)@(\d+)/.exec(s.trim()))
+                            .filter(Boolean)
+                            .map((m) => ({
+                              width: Number(m![1]),
+                              height: Number(m![2]),
+                              bitrate_kbps: Number(m![3]),
+                            })),
+                        )
+                      }
+                    />
+                  )}
+                </Field>
+              </div>
+            )}
+            {k === "sdi" && (
+              <div className="form-grid">
+                <Bound
+                  c={c}
+                  set={set}
+                  err={err}
+                  path={`${base}.sdi.sdi_port_id`}
+                  label="Porta SDI"
+                  type="select"
+                  options={ports}
+                />
+                <Bound
+                  c={c}
+                  set={set}
+                  err={err}
+                  path={`${base}.sdi.format`}
+                  label="Formato"
+                  type="select"
+                  options={[
+                    ["1080i59.94", "1080i 59,94"],
+                    ["720p59.94", "720p 59,94"],
+                    ["1080p29.97", "1080p 29,97"],
+                    ["1080i50", "1080i 50"],
+                    ["720p50", "720p 50"],
+                  ]}
+                />
+                <Check
+                  c={c}
+                  set={set}
+                  path={`${base}.sdi.genlock`}
+                  label="Travar na referência (genlock)"
+                />
+              </div>
+            )}
+            {k !== "hls" && k !== "sdi" && (
+              <>
+                <Field label="Cifra BISS">
+                  {(fid) => (
+                    <select
+                      id={fid}
+                      value={String(getPath(c, `${base}.biss.mode`) ?? "")}
+                      onChange={(e) =>
+                        set(`${base}.biss`, e.target.value ? { mode: e.target.value } : undefined)
+                      }
+                    >
+                      <option value="">Sem BISS</option>
+                      <option value="1">BISS-1</option>
+                      <option value="e">BISS-E</option>
+                    </select>
+                  )}
+                </Field>
+                {getPath(c, `${base}.biss`) !== undefined && (
+                  <div className="form-grid">
+                    <SecretInput
+                      c={c}
+                      set={set}
+                      err={err}
+                      path={`${base}.biss.key`}
+                      label="Chave"
+                      hint="BISS-1: 12 dígitos hexadecimais; BISS-E: 16."
+                    />
+                    {String(getPath(c, `${base}.biss.mode`)) === "e" && (
+                      <SecretInput
+                        c={c}
+                        set={set}
+                        err={err}
+                        path={`${base}.biss.id`}
+                        label="ID injetado (14 hex)"
+                      />
+                    )}
+                  </div>
+                )}
+              </>
+            )}
+            {err?.fieldMessage(base) && !err.errors.some((e) => e.field.startsWith(base + ".")) && (
+              <p className="error">{err.fieldMessage(base)}</p>
+            )}
+            <button
+              className="btn ghost"
+              onClick={() =>
+                set(
+                  "outputs",
+                  outputs.filter((_, j) => j !== i),
+                )
+              }
+            >
+              Remover saída
+            </button>
+          </fieldset>
+        );
+      })}
+      <div className="row">
+        <select
+          aria-label="Tipo da nova saída"
+          value={kind}
+          onChange={(e) => setKind(e.target.value)}
+        >
+          <option value="udp">UDP</option>
+          <option value="rtp">RTP</option>
+          <option value="srt">SRT</option>
+          <option value="hls">HLS (Íris)</option>
+          <option value="sdi">SDI</option>
+        </select>
+        <button
+          className="btn"
+          onClick={() => set("outputs", [...outputs, structuredClone(NEW_OUTPUT[kind])])}
+        >
+          Adicionar saída
+        </button>
+      </div>
+    </>
+  );
+}

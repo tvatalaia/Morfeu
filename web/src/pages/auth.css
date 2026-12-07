@@ -1,0 +1,30 @@
+.auth-frame {
+  min-height: 100vh;
+  display: grid;
+  place-items: center;
+  padding: 20px;
+}
+.auth-card {
+  width: min(420px, 100%);
+  background: var(--panel);
+  border: 1px solid var(--seam);
+  border-top: 4px solid var(--scope);
+  border-radius: var(--r-plate);
+  padding: 24px;
+}
+.auth-brand {
+  font-family: var(--font-plate);
+  font-size: var(--t-lg);
+  font-weight: 600;
+  display: flex;
+  justify-content: space-between;
+  margin-bottom: 18px;
+}
+.auth-card h1 {
+  margin-bottom: 12px;
+}
+.row {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
