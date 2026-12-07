@@ -3,6 +3,7 @@
 //! - [`pipeline`]: montagem do pipeline GStreamer pela API (nunca por texto).
 //! - [`runtime`]: ciclo de vida, métricas, congelamento e encerramento limpo.
 //! - [`ipc`]: socket Unix de controle.
+//! - [`srt`]: conexões SRT, estatísticas, reconexão e alarmes.
 //!
 //! O worker escreve diagnósticos no stderr, que o systemd leva ao journald.
 
@@ -10,6 +11,7 @@ pub mod ipc;
 pub mod pipeline;
 pub mod runtime;
 pub mod shared;
+pub mod srt;
 
 use anyhow::{bail, Context, Result};
 use gstreamer as gst;
@@ -24,6 +26,8 @@ pub const REQUIRED_EMULATION: &[&str] = &[
     "mpegtsmux",
     "tsdemux",
     "udpsink",
+    "srtsink",
+    "srtsrc",
     "fallbackswitch",
     "jpegenc",
     "level",
@@ -34,8 +38,6 @@ pub const REQUIRED_PRODUCTION: &[&str] = &[
     "decklinkvideosrc",
     "decklinkvideosink",
     "nvh264enc",
-    "srtsink",
-    "srtsrc",
     "hlssink3",
     "fdkaacenc",
 ];

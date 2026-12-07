@@ -41,6 +41,9 @@ fn wanted(topics: &HashSet<String>, ev: &LiveEvent) -> bool {
         LiveEvent::Status { channel_id, .. } => {
             topics.contains("channels.status") || topics.contains(&format!("channel:{channel_id}"))
         }
+        LiveEvent::ChannelEvent { channel_id, .. } => {
+            topics.contains("channels.events") || topics.contains(&format!("channel:{channel_id}"))
+        }
         LiveEvent::ConfigChanged { .. } => topics.contains("config"),
     }
 }

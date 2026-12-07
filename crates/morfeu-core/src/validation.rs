@@ -876,6 +876,13 @@ fn srt_settings(r: &mut Report, base: &str, s: &SrtSettings, is_input: bool) {
             "O Stream ID pode ter até 512 caracteres",
         );
     }
+    if crate::srt::exposed(s) && !s.passphrase.is_set() {
+        r.error(
+            format!("{base}.passphrase"),
+            "REQUIRED",
+            "Ponta SRT alcançável pela internet exige passphrase (ou restrinja a origens da rede interna)",
+        );
+    }
     srt_mode_rules(r, base, s, is_input);
 }
 

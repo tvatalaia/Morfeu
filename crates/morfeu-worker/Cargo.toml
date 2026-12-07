@@ -12,6 +12,7 @@ morfeu-core.workspace = true
 morfeu-proto.workspace = true
 gstreamer.workspace = true
 gstreamer-app.workspace = true
+gio.workspace = true
 gst-plugin-fallbackswitch.workspace = true
 anyhow.workspace = true
 thiserror.workspace = true

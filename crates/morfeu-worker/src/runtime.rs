@@ -166,6 +166,10 @@ impl WorkerHandle {
         for t in self.threads {
             let _ = t.join();
         }
+        let side = std::mem::take(&mut *lock(&sh.side_threads));
+        for t in side {
+            let _ = t.join();
+        }
         let _ = std::fs::remove_file(&self.socket);
         exit
     }
@@ -245,6 +249,12 @@ fn metrics_thread(cfg: &WorkerConfig, sh: &Arc<Shared>) -> JoinHandle<()> {
             let fps = (frames - last_frames) as f64 / secs;
             last_frames = frames;
 
+            let links = lock(&sh.srt_links).clone();
+            let now = Instant::now();
+            let srt: BTreeMap<String, _> = links
+                .iter()
+                .filter_map(|l| Some((l.output_id.clone()?, l.poll(&sh, now))))
+                .collect();
             let bytes = lock(&sh.output_bytes).clone();
             let errors = lock(&sh.output_errors).clone();
             let mut outputs = BTreeMap::new();
@@ -253,10 +263,13 @@ fn metrics_thread(cfg: &WorkerConfig, sh: &Arc<Shared>) -> JoinHandle<()> {
                 let before = last_bytes.get(id).copied().unwrap_or(0);
                 #[allow(clippy::cast_precision_loss)]
                 let kbps = (now - before) as f64 * 8.0 / 1000.0 / secs;
+                let link = srt.get(id);
                 let state = if *off {
                     OutputState::Disabled
                 } else if errors.contains_key(id) {
                     OutputState::Error
+                } else if let Some((st, _, _)) = link {
+                    *st
                 } else {
                     OutputState::Sending
                 };
@@ -265,7 +278,8 @@ fn metrics_thread(cfg: &WorkerConfig, sh: &Arc<Shared>) -> JoinHandle<()> {
                     OutputMetrics {
                         state,
                         bitrate_kbps: kbps,
-                        srt: None,
+                        srt: link.map(|(_, s, _)| *s),
+                        peer: link.and_then(|(_, _, p)| p.clone()),
                     },
                 );
             }

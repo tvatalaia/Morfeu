@@ -158,6 +158,9 @@ pub struct OutputMetrics {
     /// SRT, quando a saída é SRT.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub srt: Option<SrtStats>,
+    /// IP do caller conectado (saída SRT listener).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub peer: Option<String>,
 }
 
 /// Métricas do canal, enviadas 1 vez por segundo.
@@ -367,6 +370,7 @@ mod tests {
                     rtt_ms: 4.0,
                     ..SrtStats::default()
                 }),
+                peer: None,
             },
         );
         let line = encode_line(&Envelope::new(

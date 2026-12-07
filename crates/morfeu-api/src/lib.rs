@@ -61,6 +61,7 @@ pub async fn build_state(cfg: Config, clock: Arc<dyn Clock>) -> anyhow::Result<A
         Arc::clone(&clock),
     ));
     std::fs::create_dir_all(cfg.data_dir.join("slates"))?;
+    tokio::spawn(persist_events(db.clone(), manager.subscribe()));
     Ok(AppState {
         db,
         cfg: Arc::new(cfg),
@@ -71,6 +72,40 @@ pub async fn build_state(cfg: Config, clock: Arc<dyn Clock>) -> anyhow::Result<A
         vault,
         manager,
     })
+}
+
+/// Grava no `channel_event` os eventos operacionais publicados pelo supervisor.
+async fn persist_events(
+    db: sqlx::SqlitePool,
+    mut rx: tokio::sync::broadcast::Receiver<manager::LiveEvent>,
+) {
+    use tokio::sync::broadcast::error::RecvError;
+    loop {
+        match rx.recv().await {
+            Ok(manager::LiveEvent::ChannelEvent {
+                channel_id,
+                at,
+                kind,
+                data,
+            }) => {
+                let r = sqlx::query(
+                    "INSERT INTO channel_event (channel_id, at, type, data) VALUES (?, ?, ?, ?)",
+                )
+                .bind(&channel_id)
+                .bind(&at)
+                .bind(&kind)
+                .bind(data.to_string())
+                .execute(&db)
+                .await;
+                if let Err(e) = r {
+                    tracing::warn!(%channel_id, %kind, "evento não gravado: {e}");
+                }
+            }
+            Ok(_) => {}
+            Err(RecvError::Lagged(n)) => tracing::warn!("{n} eventos ao vivo perdidos"),
+            Err(RecvError::Closed) => break,
+        }
+    }
 }
 
 /// Enquanto o assistente não terminou, só `/api/v1/setup` responde (US-1.1).
@@ -124,6 +159,7 @@ pub fn router(st: AppState) -> Router {
             get(ch::get).patch(ch::patch).delete(ch::delete),
         )
         .route("/channels/{id}/status", get(ch::status))
+        .route("/channels/{id}/events", get(ch::events))
         .route("/channels/{id}/thumbnail.jpg", get(ch::thumbnail))
         .route("/channels/{id}/actions/start", post(ch::start))
         .route("/channels/{id}/actions/stop", post(ch::stop))

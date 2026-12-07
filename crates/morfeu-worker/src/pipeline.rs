@@ -304,7 +304,7 @@ fn outputs(
         if !o.enabled {
             continue;
         }
-        match ts_output(pipeline, &ttee, &id, &o.kind, sh) {
+        match ts_output(cfg, pipeline, &ttee, &id, &o.kind, sh) {
             Ok(()) => any = true,
             Err(e) => {
                 lock(&sh.output_errors).insert(id, e.to_string());
@@ -692,24 +692,80 @@ fn thumbnail_branch(
     link(vtee, &q)
 }
 
-/// Saída de TS (UDP ou RTP). As outras chegam nos marcos M6 (SRT) e M8 (HLS).
+/// Saída de TS: UDP, RTP ou SRT. HLS chega no marco M8.
 fn ts_output(
+    cfg: &WorkerConfig,
     pipeline: &gst::Pipeline,
     ttee: &gst::Element,
     id: &str,
     kind: &OutputKind,
     sh: &Arc<Shared>,
 ) -> Result<(), BuildError> {
-    let (udp, rtp) = match kind {
-        OutputKind::Udp { udp, biss: None } => (udp, false),
-        OutputKind::Rtp { udp, biss: None } => (udp, true),
-        OutputKind::Udp { .. } | OutputKind::Rtp { .. } => {
-            return Err(BuildError::Unsupported("BISS entra no marco M11".into()));
+    let safe = id.replace(|c: char| !c.is_ascii_alphanumeric(), "_");
+    // saída travada descarta os próprios pacotes e não segura as outras (US-2.3)
+    let q = leaky_queue(&format!("q_{safe}"), 256)?;
+    let sink = match kind {
+        OutputKind::Udp { udp, biss: None } | OutputKind::Rtp { udp, biss: None } => {
+            let sink = make("udpsink", &format!("out_{safe}"))?;
+            sink.set_property("host", udp.address.as_str());
+            sink.set_property("port", i32::from(udp.port));
+            sink.set_property("ttl-mc", i32::from(udp.ttl));
+            sink.set_property("ttl", i32::from(udp.ttl));
+            if let Some(iface) = &udp.interface {
+                sink.set_property("multicast-iface", iface.as_str());
+            }
+            sink.set_property("sync", true);
+            sink.set_property("async", false);
+            if matches!(kind, OutputKind::Rtp { .. }) {
+                let pay = make("rtpmp2tpay", &format!("pay_{safe}"))?;
+                chain(pipeline, &[&q, &pay, &sink])?;
+            } else {
+                chain(pipeline, &[&q, &sink])?;
+            }
+            sink
         }
-        OutputKind::Srt { .. } => {
-            return Err(BuildError::Unsupported(
-                "saída SRT entra no marco M6".into(),
-            ))
+        OutputKind::Srt { srt: s, biss: None } => {
+            let pass = cfg
+                .secrets
+                .get(&format!("output:{id}.srt.passphrase"))
+                .cloned();
+            if s.passphrase.is_set() && pass.is_none() {
+                return Err(BuildError::Unsupported(
+                    "passphrase SRT não chegou ao worker".into(),
+                ));
+            }
+            // A10: a conexão SRT roda num pipeline próprio, alimentado por este appsink
+            let srt_link = crate::srt::Link::new(Some(id.to_string()), s.mode, true);
+            let (sender, thread) = crate::srt::spawn_sender(&srt_link, s, pass, sh);
+            lock(&sh.srt_links).push(srt_link);
+            lock(&sh.side_threads).push(thread);
+            let (sh_c, id_c) = (Arc::clone(sh), id.to_string());
+            let sink = gst_app::AppSink::builder()
+                .name(format!("out_{safe}"))
+                .sync(false)
+                .max_buffers(64)
+                .drop(true)
+                .callbacks(
+                    gst_app::AppSinkCallbacks::builder()
+                        .new_sample(move |a| {
+                            let sample = a.pull_sample().map_err(|_| gst::FlowError::Eos)?;
+                            if let Some(buf) = sample.buffer_owned() {
+                                let n = u64::try_from(buf.size()).unwrap_or(0);
+                                if sender.push(buf) {
+                                    sh_c.add_output_bytes(&id_c, n);
+                                }
+                            }
+                            Ok(gst::FlowSuccess::Ok)
+                        })
+                        .build(),
+                )
+                .build();
+            sink.set_property("async", false);
+            chain(pipeline, &[&q, sink.upcast_ref()])?;
+            return link(ttee, &q);
+        }
+        OutputKind::Udp { .. } | OutputKind::Rtp { .. } | OutputKind::Srt { .. } => {
+            return Err(BuildError::Unsupported("BISS entra no marco M11".into()));
         }
         OutputKind::Hls { .. } => {
             return Err(BuildError::Unsupported(
@@ -720,25 +776,6 @@ fn ts_output(
             return Err(BuildError::Unsupported("encoder não tem saída SDI".into()))
         }
     };
-    let safe = id.replace(|c: char| !c.is_ascii_alphanumeric(), "_");
-    // saída travada descarta os próprios pacotes e não segura as outras (US-2.3)
-    let q = leaky_queue(&format!("q_{safe}"), 256)?;
-    let sink = make("udpsink", &format!("out_{safe}"))?;
-    sink.set_property("host", udp.address.as_str());
-    sink.set_property("port", i32::from(udp.port));
-    sink.set_property("ttl-mc", i32::from(udp.ttl));
-    sink.set_property("ttl", i32::from(udp.ttl));
-    if let Some(iface) = &udp.interface {
-        sink.set_property("multicast-iface", iface.as_str());
-    }
-    sink.set_property("sync", true);
-    sink.set_property("async", false);
-    if rtp {
-        let pay = make("rtpmp2tpay", &format!("pay_{safe}"))?;
-        chain(pipeline, &[&q, &pay, &sink])?;
-    } else {
-        chain(pipeline, &[&q, &sink])?;
-    }
     let sh = Arc::clone(sh);
     let id = id.to_string();
     if let Some(pad) = sink.static_pad("sink") {

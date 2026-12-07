@@ -540,6 +540,39 @@ fn srt_fora_das_faixas() {
 }
 
 #[test]
+fn passphrase_obrigatoria_em_ponta_exposta() {
+    let mut d = decoder();
+    if let Input::Srt { srt, .. } = &mut d.input {
+        srt.passphrase = SecretField::default();
+    }
+    assert_has(&validate_channel(&d), "input.srt.passphrase", "REQUIRED");
+    // só origens internas: dispensa
+    if let Input::Srt { srt, .. } = &mut d.input {
+        srt.allowed_sources = vec!["10.0.0.0/8".into()];
+    }
+    assert_ok(&validate_channel(&d));
+
+    let mut s = encoder();
+    let mut cfg = srt(SrtMode::Caller, "200.1.2.3");
+    cfg.passphrase = SecretField::default();
+    s.outputs.push(output(OutputKind::Srt {
+        srt: cfg.clone(),
+        biss: None,
+    }));
+    assert_has(
+        &validate_channel(&s),
+        "outputs[1].srt.passphrase",
+        "REQUIRED",
+    );
+    cfg.address = "192.168.10.20".into();
+    s.outputs[1].kind = OutputKind::Srt {
+        srt: cfg,
+        biss: None,
+    };
+    assert_ok(&validate_channel(&s));
+}
+
+#[test]
 fn srt_caller_exige_endereco() {
     let mut s = encoder();
     s.outputs.push(output(OutputKind::Srt {

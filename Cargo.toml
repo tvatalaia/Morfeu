@@ -25,6 +25,7 @@ tower = { version = "0.5", features = ["util"] }
 http-body-util = "0.1"
 gstreamer = { version = "0.23", features = ["v1_24"] }
 gstreamer-app = { version = "0.23", features = ["v1_24"] }
+gio = "0.20"
 gst-plugin-fallbackswitch = { version = "0.13", default-features = false }
 sqlx = { version = "0.8", default-features = false, features = ["runtime-tokio", "sqlite", "migrate", "macros", "json"] }
 argon2 = "0.5"

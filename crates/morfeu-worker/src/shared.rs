@@ -48,6 +48,12 @@ pub struct Shared {
     pub fatal: Mutex<Option<String>>,
     /// Clientes IPC conectados.
     pub clients: Mutex<Vec<UnixStream>>,
+    /// Pontas SRT (entrada e saídas).
+    pub srt_links: Mutex<Vec<std::sync::Arc<crate::srt::Link>>>,
+    /// Threads auxiliares (saídas SRT), aguardadas no encerramento.
+    pub side_threads: Mutex<Vec<std::thread::JoinHandle<()>>>,
+    /// Alarmes abertos pelo worker (código, saída).
+    pub alarms: Mutex<BTreeMap<(String, Option<String>), String>>,
 }
 
 impl Shared {
@@ -69,6 +75,9 @@ impl Shared {
             eos: AtomicBool::new(false),
             fatal: Mutex::new(None),
             clients: Mutex::default(),
+            srt_links: Mutex::default(),
+            side_threads: Mutex::default(),
+            alarms: Mutex::default(),
         }
     }
 
@@ -104,6 +113,50 @@ impl Shared {
             return;
         };
         lock(&self.clients).retain_mut(|c| c.write_all(&line).is_ok());
+    }
+
+    /// Evento operacional (vai para o log de eventos do canal).
+    pub fn channel_event(&self, kind: &str, data: serde_json::Value) {
+        self.broadcast(
+            None,
+            &WorkerMessage::Event(Event::Channel {
+                kind: kind.to_string(),
+                data,
+            }),
+        );
+    }
+
+    /// Abre ou fecha um alarme; repetições são ignoradas.
+    pub fn alarm(
+        &self,
+        code: &str,
+        output_id: Option<&str>,
+        change: morfeu_core::srt::AlarmChange,
+        message: &str,
+    ) {
+        use morfeu_core::srt::AlarmChange;
+        let key = (code.to_string(), output_id.map(str::to_string));
+        let (kind, value) = {
+            let mut open = lock(&self.alarms);
+            match change {
+                AlarmChange::Raised(v) => {
+                    if open.insert(key, message.to_string()).is_some() {
+                        return;
+                    }
+                    ("alarm_raised", Some(v))
+                }
+                AlarmChange::Cleared => {
+                    if open.remove(&key).is_none() {
+                        return;
+                    }
+                    ("alarm_cleared", None)
+                }
+            }
+        };
+        self.channel_event(
+            kind,
+            serde_json::json!({"code": code, "output_id": output_id, "value": value, "message": message}),
+        );
     }
 
     /// Soma bytes enviados por uma saída.

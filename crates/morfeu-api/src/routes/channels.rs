@@ -4,7 +4,7 @@
 use std::collections::HashSet;
 use std::time::Duration;
 
-use axum::extract::{Path, State};
+use axum::extract::{Path, Query, State};
 use axum::http::{header, HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::Json;
@@ -249,6 +249,65 @@ pub async fn status(
     p.require(Permission::ChannelRead)?;
     find(&st, &id).await?;
     Ok(Json(st.manager.live(&id).await))
+}
+
+/// Filtros do log de eventos.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct EventFilter {
+    #[serde(rename = "type")]
+    kind: Option<String>,
+    from: Option<String>,
+    to: Option<String>,
+    limit: Option<u32>,
+    cursor: Option<String>,
+}
+
+/// `GET /channels/{id}/events`: log de eventos, mais recentes primeiro (cursor = id).
+pub async fn events(
+    State(st): State<AppState>,
+    p: Principal,
+    Path(id): Path<String>,
+    Query(f): Query<EventFilter>,
+) -> ApiResult<Json<Value>> {
+    p.require(Permission::ChannelRead)?;
+    find(&st, &id).await?;
+    let limit = i64::from(f.limit.unwrap_or(50).clamp(1, 500));
+    let before = match f.cursor.as_deref() {
+        None => None,
+        Some(c) => Some(
+            c.parse::<i64>()
+                .map_err(|_| ApiError::bad_request("cursor inválido"))?,
+        ),
+    };
+    let mut rows: Vec<(i64, String, String, String)> = sqlx::query_as(
+        "SELECT id, at, type, data FROM channel_event
+         WHERE channel_id = ?1 AND (?2 IS NULL OR type = ?2) AND (?3 IS NULL OR at >= ?3)
+           AND (?4 IS NULL OR at < ?4) AND (?5 IS NULL OR id < ?5)
+         ORDER BY id DESC LIMIT ?6",
+    )
+    .bind(&id)
+    .bind(&f.kind)
+    .bind(&f.from)
+    .bind(&f.to)
+    .bind(before)
+    .bind(limit + 1)
+    .fetch_all(&st.db)
+    .await?;
+    let next = if rows.len() > usize::try_from(limit).unwrap_or(500) {
+        rows.pop();
+        rows.last().map(|r| r.0.to_string())
+    } else {
+        None
+    };
+    let items: Vec<Value> = rows
+        .into_iter()
+        .map(|(eid, at, kind, data)| {
+            json!({"id": eid, "at": at, "type": kind,
+                   "data": serde_json::from_str::<Value>(&data).unwrap_or(Value::Null)})
+        })
+        .collect();
+    Ok(Json(json!({"items": items, "next_cursor": next})))
 }
 
 /// `GET /channels/{id}/thumbnail.jpg`.

@@ -47,6 +47,23 @@ pub struct Live {
     pub pid: Option<u32>,
     /// Reinícios automáticos desde o último início manual.
     pub restarts: u32,
+    /// Alarmes abertos pelo worker em execução.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub alarms: Vec<ActiveAlarm>,
+}
+
+/// Alarme aberto (até o M12, mantido só em memória; o histórico fica no log de eventos).
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct ActiveAlarm {
+    /// Código (ex.: `SRT_DESCONECTADO`).
+    pub code: String,
+    /// Saída afetada.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub output_id: Option<String>,
+    /// Mensagem.
+    pub message: String,
+    /// Desde quando.
+    pub since: String,
 }
 
 /// Evento para o WebSocket.
@@ -61,6 +78,18 @@ pub enum LiveEvent {
         /// Estado.
         #[serde(flatten)]
         live: Live,
+    },
+    /// Evento operacional (conexão SRT, alarme).
+    #[serde(rename = "channel.event")]
+    ChannelEvent {
+        /// Canal.
+        channel_id: String,
+        /// Quando.
+        at: String,
+        /// Tipo.
+        kind: String,
+        /// Dados.
+        data: serde_json::Value,
     },
     /// Configuração alterada.
     #[serde(rename = "config.changed")]
@@ -191,6 +220,7 @@ impl Manager {
             metrics: None,
             pid: None,
             restarts: 0,
+            alarms: Vec::new(),
         }
     }
 
@@ -267,6 +297,49 @@ impl Manager {
         });
     }
 
+    /// Evento do worker: atualiza os alarmes abertos e publica (o log é gravado por
+    /// quem assina, ver `lib::persist_events`).
+    fn channel_event(
+        &self,
+        id: &str,
+        live: &StdMutex<Live>,
+        kind: String,
+        data: serde_json::Value,
+    ) {
+        let at = iso(self.clock.now());
+        let code = data["code"].as_str().map(str::to_string);
+        let output_id = data["output_id"].as_str().map(str::to_string);
+        match (kind.as_str(), code) {
+            ("alarm_raised", Some(code)) => {
+                let message = data["message"].as_str().unwrap_or_default().to_string();
+                let since = at.clone();
+                self.set(id, live, |l| {
+                    l.alarms
+                        .retain(|a| a.code != code || a.output_id != output_id);
+                    l.alarms.push(ActiveAlarm {
+                        code,
+                        output_id,
+                        message,
+                        since,
+                    });
+                });
+            }
+            ("alarm_cleared", Some(code)) => {
+                self.set(id, live, |l| {
+                    l.alarms
+                        .retain(|a| a.code != code || a.output_id != output_id);
+                });
+            }
+            _ => {}
+        }
+        self.publish(LiveEvent::ChannelEvent {
+            channel_id: id.to_string(),
+            at,
+            kind,
+            data,
+        });
+    }
+
     #[allow(clippy::too_many_lines)]
     async fn run(
         self: Arc<Self>,
@@ -309,6 +382,8 @@ impl Manager {
                 l.state = ChannelState::Starting;
                 l.pid = pid;
                 l.reason = None;
+                // alarmes são do processo: um worker novo começa sem nenhum
+                l.alarms.clear();
             });
             let stderr_tail = Arc::new(StdMutex::new(VecDeque::<String>::new()));
             if let Some(err) = child.stderr.take() {
@@ -354,6 +429,7 @@ impl Manager {
                     l.state = ChannelState::Stopped;
                     l.pid = None;
                     l.metrics = None;
+                    l.alarms.clear();
                 });
                 break 'outer;
             }
@@ -466,6 +542,9 @@ impl Manager {
                             WorkerMessage::Event(Event::Metrics(m)) => {
                                 last_pong = Instant::now();
                                 self.set(id, live, |l| l.metrics = Some(m));
+                            }
+                            WorkerMessage::Event(Event::Channel { kind, data }) => {
+                                self.channel_event(id, live, kind, data);
                             }
                             _ => {}
                         }

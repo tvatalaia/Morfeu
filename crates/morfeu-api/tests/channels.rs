@@ -815,3 +815,124 @@ async fn websocket_entrega_o_estado_ao_vivo() {
     let anon = tokio_tungstenite::connect_async(format!("ws://{addr}/api/v1/ws")).await;
     assert!(anon.is_err());
 }
+
+/// Caller SRT de teste (processo `gst-launch-1.0`, só nos testes).
+struct SrtCaller(std::process::Child);
+
+impl SrtCaller {
+    fn spawn(port: u16, stream_id: &str, passphrase: &str) -> Self {
+        let child = std::process::Command::new("gst-launch-1.0")
+            .arg("-q")
+            .arg("srtsrc")
+            .arg(format!("uri=srt://127.0.0.1:{port}?mode=caller"))
+            .arg(format!("streamid={stream_id}"))
+            .arg(format!("passphrase={passphrase}"))
+            .arg("pbkeylen=32")
+            .arg("!")
+            .arg("fakesink")
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+            .expect("gst-launch-1.0");
+        Self(child)
+    }
+}
+
+impl Drop for SrtCaller {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+async fn events(app: &TestApp, auth: &Auth, id: &str, kind: &str) -> Vec<Value> {
+    app.get(&format!("/api/v1/channels/{id}/events?type={kind}"), auth)
+        .await
+        .json["items"]
+        .as_array()
+        .cloned()
+        .unwrap_or_default()
+}
+
+#[tokio::test]
+async fn saida_srt_listener_registra_recusa_conexao_ip_e_alarme_no_status() {
+    let _g = serial().await;
+    let app = TestApp::new().await;
+    let admin = app.admin().await;
+    let srt_port = port() + 3000;
+    let mut body = channel("Embratel", 0, port());
+    body["outputs"].as_array_mut().unwrap().push(json!({
+        "name": "Embratel", "kind": "srt",
+        "srt": {"mode": "listener", "port": srt_port, "latency_ms": 80, "stream_id": "embratel",
+                "passphrase": {"value": "senha-de-teste-1234"}}}));
+    let id = create(&app, &admin, body).await;
+    let out_id = app
+        .get(&format!("/api/v1/channels/{id}"), &admin)
+        .await
+        .json["outputs"][1]["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    action(&app, &admin, &id, "start", None).await.expect(200);
+    let s = wait_state(&app, &admin, &id, "on_air", 15).await;
+    let _ = s;
+
+    // Stream ID errado: recusado, evento gravado e alarme aberto no status
+    let bad = SrtCaller::spawn(srt_port, "outro", "senha-de-teste-1234");
+    let end = Instant::now() + Duration::from_secs(8);
+    loop {
+        let s = status(&app, &admin, &id).await;
+        if s["alarms"]
+            .as_array()
+            .is_some_and(|a| a.iter().any(|x| x["code"] == "SRT_FALHA_AUTENTICACAO"))
+        {
+            assert_eq!(s["alarms"][0]["output_id"], out_id.as_str());
+            break;
+        }
+        assert!(Instant::now() < end, "sem alarme: {s}");
+        tokio::time::sleep(Duration::from_millis(200)).await;
+    }
+    drop(bad);
+    let rej = events(&app, &admin, &id, "srt_peer_rejected").await;
+    assert!(!rej.is_empty());
+    assert_eq!(rej[0]["data"]["stream_id"], "outro");
+    assert_eq!(rej[0]["data"]["ip"], "127.0.0.1");
+
+    // Stream ID certo: conecta, o IP aparece no status e no log, e o alarme fecha
+    let _good = SrtCaller::spawn(srt_port, "embratel", "senha-de-teste-1234");
+    let end = Instant::now() + Duration::from_secs(10);
+    loop {
+        let s = status(&app, &admin, &id).await;
+        let o = &s["metrics"]["outputs"][&out_id];
+        if o["state"] == "connected" && s["alarms"].is_null() {
+            assert_eq!(o["peer"], "127.0.0.1");
+            assert!(o["srt"]["rtt_ms"].as_f64().is_some());
+            break;
+        }
+        assert!(Instant::now() < end, "não conectou: {s}");
+        tokio::time::sleep(Duration::from_millis(200)).await;
+    }
+    let conn = events(&app, &admin, &id, "srt_peer_connected").await;
+    assert_eq!(conn[0]["data"]["ip"], "127.0.0.1");
+    let all = app
+        .get(&format!("/api/v1/channels/{id}/events?limit=2"), &admin)
+        .await;
+    all.expect(200);
+    assert_eq!(all.json["items"].as_array().unwrap().len(), 2);
+    assert!(all.json["next_cursor"].is_string());
+    // a passphrase nunca aparece no log de eventos
+    let dump = app
+        .get(&format!("/api/v1/channels/{id}/events?limit=500"), &admin)
+        .await;
+    assert!(!dump.text.contains("senha-de-teste"));
+
+    action(
+        &app,
+        &admin,
+        &id,
+        "stop",
+        Some(json!({"confirm_name": "Embratel"})),
+    )
+    .await
+    .expect(200);
+}
