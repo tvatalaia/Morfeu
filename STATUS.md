@@ -4,7 +4,7 @@
 
 **Última atualização:** 2026-12-07 (Fase 4 — Lote C completo em emulação)
 **Fase atual:** 4 — Desenvolvimento · **Lote C** (marcos M6 a M8)
-**Situação:** Lote A: 💻 T1.1–T1.5 concluídas · ⏸️ T1.6–T1.10 aguardando o servidor. Lote B validado. **Lote C completo em emulação** (M6 a M8); ⏸️ **aguardando a validação do Lote C** com a demonstração em `docs/04-qa/DEMO_LOTE_C.md`. Tarefas de servidor: T4.9, T4.10, T5.14, T6.8, T7.4 (Dolby), T7.6, T7.7.
+**Situação:** Lote A: 💻 T1.1–T1.5 concluídas · ⏸️ T1.6–T1.10 aguardando o servidor. Lotes B e C validados em emulação. Próximo: **Lote D** (M9 SCTE-35, M10 closed caption, M11 BISS/AES, mais T4.12 HE-AAC). Tarefas de servidor: T4.9, T4.10, T5.14, T6.8, T7.4 (Dolby), T7.6, T7.7.
 
 ---
 
@@ -12,6 +12,8 @@
 
 | Data | Decisão |
 |---|---|
+| 2026-12-07 | **Lote C validado** em emulação ("Aprovado", após a demonstração `DEMO_LOTE_C.md`) |
+| 2026-12-07 | Áudio: **AAC-LC e HE-AAC disponíveis por faixa**; AAC-LC é o padrão. HE-AAC v1/v2 entra com o plugin `fdkaac` compilado no pacote (T4.12, Lote D); até lá a validação recusa HE-AAC com mensagem clara. Pendente: jurídico confirmar licenciamento de patentes AAC para codificador próprio |
 | 2026-12-06 | **Lote B validado** em emulação ("vamos seguir pro próximo", após a demonstração `DEMO_LOTE_B.md`) |
 | 2026-12-06 | Usos do MVP: contribuição, distribuição IP/TS, OTT/ABR, decoder/IRD, e entrada e saída SRT |
 | 2026-12-06 | Hardware: servidor Linux x86 + Blackmagic DeckLink + GPU NVIDIA (NVENC) |
@@ -28,7 +30,8 @@
 - [ ] **Servidor de referência** com DeckLink e GPU para as tarefas T1.6 a T1.10 (fecham o Lote A)
 - [ ] Criar o repositório privado `tvatalaia/Morfeu` no GitHub e avisar; o histórico Git local está pronto para envio
 - [ ] Aprovar o ADR-006 (parâmetros fixos do mux TS), nascido da PoC — **já aplicado provisoriamente** na validação da taxa do TS (T2.5)
-- [ ] Engenharia: Embratel e o mux da emissora esperam AAC-LC ou HE-AAC? (decide o T4.12)
+- [ ] Engenharia: qual codec de áudio é o padrão de cada destino (Embratel, mux da emissora)? Não bloqueia: os dois ficam disponíveis por faixa
+- [ ] Jurídico: licenciamento de patentes AAC (LC e HE) para codificador próprio
 - [ ] Achado A12: SCTE-35 no HLS (M9) com `hlssink2` exige reescrever a playlist; alternativa é compilar o `hlssink3` no pacote
 
 ## Lote A — prova de conceito (M1)
@@ -192,7 +195,7 @@ Decisões e limites registrados:
 | 1 — Produto | `docs/01-produto/PRD.md`, `USER_STORIES.md`, `USER_FLOWS.md` | ✅ Aprovada em 2026-12-06 |
 | 2 — Arquitetura | `ARCHITECTURE.md`, `DATABASE_SCHEMA.md`, `API_SPEC.md` + `openapi.yaml`, `SECURITY_AND_COMPLIANCE.md`, `ADR/001–005` | ✅ Aprovada em 2026-12-06 |
 | 3 — Planejamento | `EXECUTION_PLAN.md`, `CONTRIBUTING.md`, `STYLE_GUIDE.md`, setup do repositório | ✅ Aprovada em 2026-12-06 |
-| 4 — Desenvolvimento | Milestones do plano de execução | 🔄 Lote A: 5 de 10 · Lote B: ✅ validado (42 de 47; 5 no servidor) · Lote C: completo em emulação (20 de 24; 4 no servidor) · ⏸️ validação do Lote C |
+| 4 — Desenvolvimento | Milestones do plano de execução | 🔄 Lote A: 5 de 10 · Lote B: ✅ validado (42 de 47; 5 no servidor) · Lote C: ✅ validado (20 de 24; 4 no servidor) · Lote D: ⬜ |
 | 5 — QA | `TEST_REPORT.md`, auditoria de segurança | ⬜ Não iniciada |
 | 6 — Operação | CI/CD, `DEPLOYMENT_GUIDE.md`, `OBSERVABILITY.md`, `RUNBOOK.md`, `USER_MANUAL.md` | ⬜ Não iniciada |
 
@@ -221,4 +224,4 @@ Ubuntu 24.04, GStreamer 1.24.2, Rust estável 1.97, Node 22, x264, libdvbcsa, TS
 
 ## Próximo passo
 
-**Validação do Lote C** (regra dos portões): roteiro em `docs/04-qa/DEMO_LOTE_C.md`, reproduzível com `scripts/demo-lote-c.sh`. Após o "APROVADO": **Lote D** (M9 SCTE-35, M10 closed caption, M11 BISS/AES).
+**Lote D**: M9 (SCTE-35, inclusive no HLS — ver achado A12), M10 (closed caption 608/708 e WebVTT), M11 (BISS-1/BISS-E e AES) e T4.12 (HE-AAC com `fdkaac`). Começa quando o usuário autorizar.

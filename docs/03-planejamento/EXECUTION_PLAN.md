@@ -152,7 +152,7 @@ Objetivo: medir os 6 riscos da §9 do `ARCHITECTURE.md` **antes** de construir o
 | T4.9 | Detecção e mudança de formato de entrada (auto-formato) | 🖥️ | T4.1 | 2 | 2.1 | Troca 1080i → 720p tratada |
 | T4.10 | Encoder com DeckLink e NVENC/x264 reais, incluindo áudio embutido do SDI (seleção de pares) | 🖥️ | T4.9 | 2 | 2.1, 2.2 | Canal real no ar com 0 erros P1/P2 |
 | T4.11 | TSID, ONID, nome do serviço e provedor no TS (tabela SDT e PAT), que o `mpegtsmux` 1.24 não expõe (achado A7) | 💻 | T4.4 | 2 | 2.4 | TSDuck mostra TSID e nome do serviço configurados |
-| T4.12 | HE-AAC v1/v2: compilar o `fdkaacenc` (achado A8) ou definir alternativa com a Engenharia | 💻 | T4.3 | 2 | 2.2 | Faixa HE-AAC no ar ou decisão registrada em ADR |
+| T4.12 | HE-AAC v1/v2 por faixa, ao lado do AAC-LC (padrão): compilar o `fdkaacenc` (achado A8) no pacote — **decidido em 2026-12-07, entra no Lote D** | 💻 | T4.3 | 2 | 2.2 | Faixa HE-AAC no ar, conferida no TS |
 
 ### M5 — Controle de canais (Lote B)
 
