@@ -2,9 +2,9 @@
 
 > Fonte única da verdade do projeto. Em um novo contexto, leia este arquivo e a pasta `/docs` antes de qualquer ação.
 
-**Última atualização:** 2026-12-06 (Fase 4 — Lote B completo em emulação)
-**Fase atual:** 4 — Desenvolvimento · **Lote A** (marco M1, prova de conceito)
-**Situação:** Lote A: 💻 T1.1–T1.5 concluídas · ⏸️ T1.6–T1.10 aguardando o servidor. **Lote B completo em emulação** (M2 a M5); ⏸️ **aguardando a validação do Lote B** com a demonstração em `docs/04-qa/DEMO_LOTE_B.md`. T4.9, T4.10 e T5.14 aguardam o servidor.
+**Última atualização:** 2026-12-07 (Fase 4 — Lote C completo em emulação)
+**Fase atual:** 4 — Desenvolvimento · **Lote C** (marcos M6 a M8)
+**Situação:** Lote A: 💻 T1.1–T1.5 concluídas · ⏸️ T1.6–T1.10 aguardando o servidor. Lote B validado. **Lote C completo em emulação** (M6 a M8); ⏸️ **aguardando a validação do Lote C** com a demonstração em `docs/04-qa/DEMO_LOTE_C.md`. Tarefas de servidor: T4.9, T4.10, T5.14, T6.8, T7.4 (Dolby), T7.6, T7.7.
 
 ---
 
@@ -12,6 +12,7 @@
 
 | Data | Decisão |
 |---|---|
+| 2026-12-06 | **Lote B validado** em emulação ("vamos seguir pro próximo", após a demonstração `DEMO_LOTE_B.md`) |
 | 2026-12-06 | Usos do MVP: contribuição, distribuição IP/TS, OTT/ABR, decoder/IRD, e entrada e saída SRT |
 | 2026-12-06 | Hardware: servidor Linux x86 + Blackmagic DeckLink + GPU NVIDIA (NVENC) |
 | 2026-12-06 | Escala do MVP: até 4 canais HD por servidor |
@@ -27,6 +28,8 @@
 - [ ] **Servidor de referência** com DeckLink e GPU para as tarefas T1.6 a T1.10 (fecham o Lote A)
 - [ ] Criar o repositório privado `tvatalaia/Morfeu` no GitHub e avisar; o histórico Git local está pronto para envio
 - [ ] Aprovar o ADR-006 (parâmetros fixos do mux TS), nascido da PoC — **já aplicado provisoriamente** na validação da taxa do TS (T2.5)
+- [ ] Engenharia: Embratel e o mux da emissora esperam AAC-LC ou HE-AAC? (decide o T4.12)
+- [ ] Achado A12: SCTE-35 no HLS (M9) com `hlssink2` exige reescrever a playlist; alternativa é compilar o `hlssink3` no pacote
 
 ## Lote A — prova de conceito (M1)
 
@@ -135,6 +138,53 @@ Decisões e limites registrados:
 - A capacidade bloqueia só na hora de iniciar; no cadastro é aviso (US-9.3).
 - Reinícios automáticos ainda não geram alarme nem registro de auditoria: entram com os alarmes no M12 (`CANAL_REINICIADO`).
 
+## Marco M6 — SRT (Lote C)
+
+| Tarefa | Situação | Resultado |
+|---|---|---|
+| T6.1 Saída SRT caller, listener e rendezvous | ✅ emulação | Pipeline próprio por saída (A10); cifra AES-256 conferida com receptor real |
+| T6.2 Estatísticas por segundo | ✅ | RTT, banda, perda, retransmitidos, descartados e IP do caller, no IPC, no status e no WebSocket |
+| T6.3 Reconexão com espera e `RECONECTANDO` | ✅ | 1, 2, 4… 30 s; destino derrubado e restaurado no teste; UDP seguiu sem buraco |
+| T6.4 Entrada SRT listener com Stream ID e lista de IPs | ✅ | Recusados com alarme e registro; `authentication` explícito (A9) |
+| T6.5 Codec e formato na entrada | ✅ | Formato publicado (`1080i59.94`, `640x360p29.97`); codec fora da lista → `CODEC_NAO_SUPORTADO` |
+| T6.6 Alarmes SRT | ✅ | `SRT_DESCONECTADO`, `SRT_FALHA_AUTENTICACAO` (A11), `SRT_PERDA_ALTA` (1% em 10 s), `ENTRADA_INSTAVEL` (>5 quedas/min) |
+| T6.7 Passphrase obrigatória em ponta exposta | ✅ | Listener aberto ou destino público sem passphrase → erro de validação |
+| T6.8 Kit de externa real pela internet | ⏸️ servidor | — |
+
+## Marco M7 — Decoder / IRD (Lote C)
+
+| Tarefa | Situação | Resultado |
+|---|---|---|
+| T7.1 Demux e serviço em MPTS | ✅ emulação | Service ID escolhido num TS com 2 programas |
+| T7.2 Decodificação | ✅ emulação | H.264, HEVC e MPEG-2 (software; NVDEC no servidor) |
+| T7.3 Escala, desentrelaçamento e cadência | ✅ emulação | 720p50 e 1080i59.94 (entrelaçado TFF) a partir de fonte progressiva |
+| T7.4 Áudio decodificado e pass-through SMPTE 337 | 🔶 | AAC, MP2 e AC-3 decodificados; pass-through do Dolby até a DeckLink fica para o servidor |
+| T7.5 Perda de entrada: congelado e slate | ✅ | Saída nunca para (50 qps durante a queda); kit reconecta e o canal volta sozinho (A13) |
+| T7.6 Saída SDI na DeckLink | ⏸️ servidor | Caminho escrito (`decklinkvideosink`/`decklinkaudiosink`), não validado |
+| T7.7 Genlock e `REF_AUSENTE` | ⏸️ servidor | — |
+| T7.8 Erros de continuidade | ✅ | Contador TR 101 290 1.4; perdas injetadas abrem `TS_ERROS_CC`; reconexão não conta erro |
+
+## Marco M8 — Saídas a quente e HLS (Lote C)
+
+| Tarefa | Situação | Resultado |
+|---|---|---|
+| T8.1 Saídas a quente | ✅ | Cada saída é um bloco próprio; a saída que já estava no ar não teve buraco > 150 ms nem erro TR 101 290 |
+| T8.2 Saída travada não afeta as outras | ✅ | Destino SRT congelado (SIGSTOP) por 6 s; UDP seguiu conforme |
+| T8.3 Endpoints `/outputs` e ligar/desligar | ✅ | O worker aplica antes de gravar; recusa → `OUTPUT_REJECTED` sem mudar o banco; operador liga/desliga |
+| T8.4 Escada ABR com GOP alinhado | ✅ emulação | Cortes nos mesmos instantes em todos os perfis; todo segmento começa em IDR |
+| T8.5 HLS, master e `ENDLIST` | ✅ emulação | `hlssink2` (A12); `ENDLIST` ao parar e ao remover a saída. Teste com player de referência fica para a integração com a Íris |
+| T8.6 Retenção e disco | ✅ | Só a playlist + 3 segmentos em disco; `DISCO_HLS_CHEIO` a 90%; a 98%, limpeza do que nenhuma playlist cita |
+| T8.7 nginx para HLS | ✅ arquivo | `packaging/nginx/morfeu.conf` com o cache da arquitetura; teste confere caminho e cabeçalhos. Rodar o nginx de verdade: servidor |
+| T8.8 URLs para a Íris | ✅ | `url` nas saídas HLS e SRT listener, em `GET /channels/{id}` e `/outputs` |
+
+Testes do Lote C: 4 de SRT, 8 de decoder e 6 de saídas no worker; 3 de ponta a ponta na API (SRT listener, decoder pela externa, saídas a quente); 23 novos no `morfeu-core` (SRT, decoder, HLS); nginx. Total do projeto: **241 testes Rust + 1 web**, `make check` verde.
+
+Decisões e limites registrados:
+- Alarmes do worker ficam no log de eventos (`channel_event`, migration 0003) e os abertos aparecem no status; reconhecimento e histórico próprios chegam no M12.
+- Todas as saídas SDI de um decoder usam o mesmo formato (nova regra de validação).
+- Saídas de TS (UDP/SRT) num decoder ficam para o canal transcoder (M14).
+- Disco cheio: o worker limpa e avisa, mas ainda não desliga o HLS sozinho se a limpeza não bastar.
+
 ## Progresso por fase
 
 | Fase | Entregáveis | Estado |
@@ -142,7 +192,7 @@ Decisões e limites registrados:
 | 1 — Produto | `docs/01-produto/PRD.md`, `USER_STORIES.md`, `USER_FLOWS.md` | ✅ Aprovada em 2026-12-06 |
 | 2 — Arquitetura | `ARCHITECTURE.md`, `DATABASE_SCHEMA.md`, `API_SPEC.md` + `openapi.yaml`, `SECURITY_AND_COMPLIANCE.md`, `ADR/001–005` | ✅ Aprovada em 2026-12-06 |
 | 3 — Planejamento | `EXECUTION_PLAN.md`, `CONTRIBUTING.md`, `STYLE_GUIDE.md`, setup do repositório | ✅ Aprovada em 2026-12-06 |
-| 4 — Desenvolvimento | Milestones do plano de execução | 🔄 Lote A: 5 de 10 tarefas · Lote B: completo em emulação (42 de 47 tarefas; 5 no servidor) · ⏸️ validação do Lote B |
+| 4 — Desenvolvimento | Milestones do plano de execução | 🔄 Lote A: 5 de 10 · Lote B: ✅ validado (42 de 47; 5 no servidor) · Lote C: completo em emulação (20 de 24; 4 no servidor) · ⏸️ validação do Lote C |
 | 5 — QA | `TEST_REPORT.md`, auditoria de segurança | ⬜ Não iniciada |
 | 6 — Operação | CI/CD, `DEPLOYMENT_GUIDE.md`, `OBSERVABILITY.md`, `RUNBOOK.md`, `USER_MANUAL.md` | ⬜ Não iniciada |
 
@@ -163,7 +213,7 @@ Decisões e limites registrados:
 
 - Fase 2: `openapi.yaml` validado; 16 diagramas Mermaid renderizados sem erro.
 - Fase 3: `make check` verde (fmt, clippy sem avisos, 9 testes Rust, lint/tipos/teste/build da web); `morfeu-api` respondeu `/healthz` rodando; diagrama do plano renderizado.
-- `morfeu-worker check` no ambiente de desenvolvimento: todos os elementos de emulação presentes; ausentes os de produção esperados (`nvh264enc`, `x264enc`, `fallbackswitch`, `hlssink3`).
+- `morfeu-worker check` no ambiente de desenvolvimento: todos os elementos de emulação presentes (agora incluindo SRT, decodificadores e `hlssink2`); ausentes os de produção esperados (DeckLink, NVENC, `fdkaacenc`).
 
 ## Ambiente de desenvolvimento usado
 
@@ -171,4 +221,4 @@ Ubuntu 24.04, GStreamer 1.24.2, Rust estável 1.97, Node 22, x264, libdvbcsa, TS
 
 ## Próximo passo
 
-**Validação do Lote B** (regra dos portões): roteiro em `docs/04-qa/DEMO_LOTE_B.md`, reproduzível com `scripts/demo-lote-b.sh`. Após o "APROVADO": **Lote C** (M6 SRT, M7 decoder, M8 saídas a quente e HLS) — o cenário da externa do Sergipano.
+**Validação do Lote C** (regra dos portões): roteiro em `docs/04-qa/DEMO_LOTE_C.md`, reproduzível com `scripts/demo-lote-c.sh`. Após o "APROVADO": **Lote D** (M9 SCTE-35, M10 closed caption, M11 BISS/AES).

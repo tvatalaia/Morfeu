@@ -371,6 +371,8 @@ Semeada pela migration com os tipos do produto; o usuário só altera limites e 
 #### `channel_event`
 Log de eventos operacionais (SCTE, troca de formato, conexões SRT, reinícios).
 
+> **Como ficou no M6 (migration 0003):** `id` autoincremento é também o cursor da paginação; índices `(channel_id, id DESC)` e `(channel_id, type, id DESC)`. Até o M12, os alarmes do worker são registrados aqui (`alarm_raised`/`alarm_cleared`) e os abertos ficam em memória, no estado ao vivo; o `alarm_event` com reconhecimento chega no M12. Recusas repetidas do mesmo caller viram 1 registro a cada 10 s.
+
 | Coluna | Tipo | Regras |
 |---|---|---|
 | `id` | INTEGER | PK autoincremento |

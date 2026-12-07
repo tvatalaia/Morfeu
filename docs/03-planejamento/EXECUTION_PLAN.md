@@ -195,7 +195,7 @@ Objetivo: medir os 6 riscos da §9 do `ARCHITECTURE.md` **antes** de construir o
 | T7.1 | Pipeline decoder: demux, seleção de serviço em MPTS | 💻 | M6 | 2 | 4.1 | Serviço escolhido por Service ID |
 | T7.2 | Decodificação de vídeo (software na emulação, NVDEC no servidor) | 💻 | T7.1 | 1,5 | 4.1 | H.264, HEVC e MPEG-2 decodificados |
 | T7.3 | Escala, desentrelaçamento e conversão de cadência para a saída | 💻 | T7.2 | 2 | 4.1, 12.1 | Formatos diferentes convertidos |
-| T7.4 | Áudio decodificado e pass-through SMPTE 337 | 💻 | T7.1 | 2 | 4.1 | Dolby passa intacto |
+| T7.4 | Áudio decodificado (💻 feito) e pass-through SMPTE 337 até a DeckLink (🖥️) | 💻🖥️ | T7.1 | 2 | 4.1 | Dolby passa intacto |
 | T7.5 | Perda de entrada: congelar e depois slate, saída nunca sem sinal | 💻 | T7.3 | 1,5 | 4.1 | Linha do tempo do User Flow 5.1 |
 | T7.6 | Saída SDI na DeckLink com áudio embutido | 🖥️ | T7.5 | 2 | 4.1 | Switcher recebe o sinal |
 | T7.7 | Genlock na referência e alarme `REF_AUSENTE` | 🖥️ | T7.6 | 1,5 | 4.2 | Saída travada; alarme sem referência |
@@ -209,7 +209,7 @@ Objetivo: medir os 6 riscos da §9 do `ARCHITECTURE.md` **antes** de construir o
 | T8.2 | Saída travada não afeta as outras | 💻 | T8.1 | 1 | 2.3 | Destino lento simulado |
 | T8.3 | Endpoints de saídas (`/outputs`) e ativar/desativar | 💻 | T8.1 | 1,5 | 2.3 | Limite de 6 saídas |
 | T8.4 | Escada ABR com GOP alinhado | 💻 | T8.1 | 2 | 5.1 | IDR no mesmo instante em todos os perfis |
-| T8.5 | `hlssink3`, playlist master e `ENDLIST` ao parar | 💻 | T8.4 | 2 | 5.1 | Player de referência troca de perfil |
+| T8.5 | `hlssink2` (achado A12), playlist master e `ENDLIST` ao parar | 💻 | T8.4 | 2 | 5.1 | Player de referência troca de perfil |
 | T8.6 | Retenção de segmentos e alarmes de disco | 💻 | T8.5 | 1,5 | 5.1 | Disco a 98% → limpeza antes de parar |
 | T8.7 | Configuração do nginx para HLS (cabeçalhos de cache) | 💻 | T8.5 | 1 | 5.1 | `max-age` conforme a arquitetura |
 | T8.8 | URLs de saída na API para a Íris (perfil integração) | 💻 | T8.5, T3.7 | 1 | 5.2 | Íris descobre as URLs |

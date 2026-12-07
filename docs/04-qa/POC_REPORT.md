@@ -104,6 +104,18 @@ Palavra de sessão de teste `A1B2C3D4E5F6` → control word `A1B2C316D4E5F6AF` (
 | **A7** | O `mpegtsmux` 1.24 não expõe TSID, ONID, nome do serviço nem provedor, e não gera SDT. Service ID e PID da PMT funcionam pelo `prog-map` (o PID da PMT precisa ir como inteiro **sem sinal**; com inteiro com sinal o mux ignora em silêncio) | Nova tarefa T4.11 (SDT e TSID). Antes da multiprogramação, que é a etapa 4 da adoção | T4.11 |
 | **A8** | O codificador HE-AAC (`fdkaacenc`) não vem nos pacotes do Ubuntu (a biblioteca fdk-aac não é livre). HE-AAC é o áudio típico do ISDB-Tb | Nova tarefa T4.12: compilar o plugin ou definir alternativa com a Engenharia. AAC-LC e MP2 já funcionam | T4.12 |
 
+### 3.0.1 Achados do Lote C (SRT, decoder e HLS em emulação)
+
+Sondas em `poc/src/bin/probe_srt_*.rs` e `probe_srtsrc_listener.rs`.
+
+| ID | Achado | Decisão / ação | Onde entra |
+|---|---|---|---|
+| **A9** | No GStreamer 1.24.2, a propriedade `authentication` do `srtsrc`/`srtsink` anuncia padrão `true`, mas só vale se for definida explicitamente. Sem isso, o sinal `caller-connecting` nunca dispara e **o Stream ID não é conferido** (qualquer caller entra) | O worker sempre define `authentication=true`; teste de ponta a ponta recusa Stream ID errado | T6.4 |
+| **A10** | Com `auto-reconnect`, o `srtsink` fica preso dentro do envio tentando reconectar a cada ~10 ms, sem devolver o pacote; o ramo da saída trava | Cada saída SRT roda num **pipeline próprio** (`appsrc → srtsink`, sem `auto-reconnect`), alimentado pelo canal por um `appsink`. Na queda, só esse pipeline é remontado, com espera de 1, 2, 4… 30 s | T6.1, T6.3 |
+| **A11** | A biblioteca não informa o motivo da recusa (passphrase errada). Medido: o erro chega em ~10 ms quando o outro lado responde e recusa, e em ~3 s quando não há ninguém | 3 recusas rápidas seguidas = `SRT_FALHA_AUTENTICACAO`, com espera máxima de 30 s entre tentativas (User Flow 6) | T6.6 |
+| **A12** | O `hlssink3` (gst-plugins-rs) não vem nos pacotes do Ubuntu 24.04 | HLS com o **`hlssink2`** (plugins-good), que atende: segmentos, playlist, retenção e `ENDLIST` no fim. Playlist master gravada pelo worker. Sem tags `CUE` nativas: o M9 (SCTE-35 no HLS) terá de reescrever a playlist ou compilar o `hlssink3` | T8.5, T9.5 |
+| **A13** | O `srtsrc` listener manda EOS quando o caller sai e **não volta a escutar**. Se o kit cai sem avisar (sem rede), o listener ainda considera o caller conectado até o tempo de inatividade do SRT | A recepção do decoder roda num pipeline próprio, remontado a cada queda; e, se um caller novo chega enquanto o antigo está mudo há mais de 1 s, a escuta é reaberta na hora | T6.4, T7.5 |
+
 ### 3.1 Efeito no plano
 
 - **Nenhum risco reprovou.** A arquitetura se mantém.

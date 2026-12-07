@@ -67,6 +67,8 @@ Formato **Problem Details (RFC 9457)**, `Content-Type: application/problem+json`
 | 409 | `LAST_ADMIN` | Excluir ou rebaixar o último administrador |
 | 409 | `CONFIG_REJECTED` | `actions/apply`: a nova configuração não entrou no ar; a anterior foi restaurada (inclui `status`) |
 | 409 | `SLATE_IN_USE` | Excluir slate usado por algum canal |
+| 409 | `OUTPUT_REJECTED` | Saída alterada com o canal no ar que o worker não conseguiu montar (inclui `worker_code`); nada é gravado |
+| 503 | `WORKER_UNAVAILABLE` | O worker do canal não respondeu a uma alteração a quente; nada é gravado |
 | 412 | `VERSION_MISMATCH` | `If-Match` diferente da versão atual (inclui `current_version`, `updated_by`, `updated_at`) |
 | 413 | `PAYLOAD_TOO_LARGE` | Upload acima do limite (slate: 10 MB) |
 | 415 | `UNSUPPORTED_MEDIA_TYPE` | Formato de arquivo não aceito |
@@ -152,7 +154,7 @@ Perfis: **A** Admin · **E** Engenharia · **O** Operador · **V** Somente-leitu
 | `POST /channels/{id}/actions/stop` | Para; corpo `{"confirm_name": "..."}` se estiver no ar | A E O (não protegido) | 10.2 |
 | `POST /channels/{id}/actions/restart` | Reinicia o pipeline | A E O | 10.3 |
 | `POST /channels/{id}/actions/apply` | Aplica alteração que exige reinício (com rollback automático) | A E | 10.2 |
-| `GET /channels/{id}/events?type=&from=&to=` | Log de eventos (paginado) | A E O V | 6.1 |
+| `GET /channels/{id}/events?type=&from=&to=&limit=&cursor=` | Log de eventos, mais recentes primeiro (`srt_peer_connected`, `srt_peer_rejected`, `srt_disconnected`, `input_format_changed`, `alarm_raised`, `alarm_cleared`, `hls_disk_purge`…); cursor = `id` | A E O V | 3.1, 6.1 |
 | `POST /channels/{id}/secrets/{secret_field}/actions/reveal` | Revela uma chave (auditado) | A E | 8.1 |
 
 ### 5.5 Entradas e saídas
@@ -160,9 +162,9 @@ Perfis: **A** Admin · **E** Engenharia · **O** Operador · **V** Somente-leitu
 | Método e caminho | Descrição | Perfis | US |
 |---|---|---|---|
 | `PUT /channels/{id}/input` | Define ou troca a entrada (exige canal parado) | A E | 2.1, 3.2 |
-| `GET /channels/{id}/outputs` · `POST /channels/{id}/outputs` | Listar · adicionar (a quente, se no ar) | A E (O V leitura) | 2.3 |
-| `PATCH /channels/{id}/outputs/{oid}` · `DELETE /channels/{id}/outputs/{oid}` | Alterar · remover (a quente) | A E | 2.3 |
-| `POST /channels/{id}/outputs/{oid}/actions/enable` · `.../disable` | Liga e desliga sem remover | A E O | 2.3 |
+| `GET /channels/{id}/outputs` · `POST /channels/{id}/outputs` | Listar (com `status` e `url`) · adicionar (a quente, se no ar). Com o canal no ar, a alteração vai primeiro ao worker; só se ele aceitar o banco é gravado | A E (O V I leitura) | 2.3, 5.2 |
+| `PATCH /channels/{id}/outputs/{oid}` · `DELETE /channels/{id}/outputs/{oid}` | Alterar (mescla JSON, RFC 7396) · remover, a quente. Exigem `If-Match` com a versão do **canal** | A E | 2.3 |
+| `POST /channels/{id}/outputs/{oid}/actions/enable` · `.../disable` | Liga e desliga sem remover (canal protegido exige `channel.stop_protected`) | A E O | 2.3 |
 
 ### 5.6 SCTE-35 (US-6.2)
 
@@ -216,7 +218,11 @@ Perfis: **A** Admin · **E** Engenharia · **O** Operador · **V** Somente-leitu
 
 Autenticação pela sessão (cookie) ou por `?token=` só para tokens de integração. Mensagens JSON com `type`.
 
-Tópicos: `channels.status` (todos os canais), `channel:<id>` (um canal), `config` (alterações de configuração).
+Tópicos: `channels.status` (todos os canais), `channels.events` (eventos de todos os canais), `channel:<id>` (estado e eventos de um canal), `config` (alterações de configuração). Eventos chegam como `{"type": "channel.event", "channel_id", "at", "kind", "data"}`.
+
+**URLs das saídas (US-5.2):** as saídas HLS trazem `url` = `<MORFEU_HLS_PUBLIC_BASE>/<canal>/<saída>/master.m3u8`; as SRT listener trazem `srt://<MORFEU_PUBLIC_HOST>:<porta>[?streamid=…]` quando o host público está configurado. Aparecem em `GET /channels/{id}` e em `GET /channels/{id}/outputs`.
+
+**Estado ao vivo (Lote C):** `status.alarms` lista os alarmes abertos pelo worker (`code`, `output_id`, `message`, `since`); `metrics` traz `input_format`, `input_bitrate_kbps`, `input_peer`, `input_srt` (RTT, banda, perda, retransmitidos, descartados), `cc_errors` e, por saída, `state` (`connected`, `connecting`, `reconnecting`, `idle`, `sending`, `disabled`, `error`), `srt` e `peer`.
 
 **Cliente → servidor**
 ```json
