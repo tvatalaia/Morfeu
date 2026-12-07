@@ -27,9 +27,7 @@ async fn main() -> anyhow::Result<()> {
     let manager = std::sync::Arc::clone(&st.manager);
     let emulation = st.cfg.emulation;
     let served = axum::serve(listener, morfeu_api::router(st))
-        .with_graceful_shutdown(async {
-            let _ = tokio::signal::ctrl_c().await;
-        })
+        .with_graceful_shutdown(stop_signal())
         .await
         .context("servidor HTTP encerrou com erro");
     // em emulação os workers são filhos desta API e param junto;
@@ -38,4 +36,21 @@ async fn main() -> anyhow::Result<()> {
         manager.stop_all().await;
     }
     served
+}
+
+/// SIGINT (Ctrl+C) ou SIGTERM (`kill`, systemd, Docker): encerramento limpo. Sem o
+/// SIGTERM, a API em emulação saía deixando os workers filhos órfãos no ar.
+async fn stop_signal() {
+    use tokio::signal::unix::{signal, SignalKind};
+    match signal(SignalKind::terminate()) {
+        Ok(mut term) => {
+            tokio::select! {
+                _ = tokio::signal::ctrl_c() => {}
+                _ = term.recv() => {}
+            }
+        }
+        Err(_) => {
+            let _ = tokio::signal::ctrl_c().await;
+        }
+    }
 }
