@@ -69,11 +69,16 @@ Formato **Problem Details (RFC 9457)**, `Content-Type: application/problem+json`
 | 409 | `SLATE_IN_USE` | Excluir slate usado por algum canal |
 | 409 | `SCTE_DISABLED` · `NO_ACTIVE_BREAK` · `SPLICE_REJECTED` | Breaks SCTE-35 (seção 5.6) |
 | 409 | `OUTPUT_REJECTED` | Saída alterada com o canal no ar que o worker não conseguiu montar (inclui `worker_code`); nada é gravado |
+| 409 | `MPTS_REMAP_REQUIRED` | Canais do MPTS com PIDs ou Service IDs repetidos: inclui `proposal[]` (`channel_id`, `channel`, `service_id`, `original_service_id`, `pid_offset`); reenviar com `accept_remap: true` |
+| 409 | `MPTS_NO_PORTS` | Acabaram as portas internas de alimentação do MPTS (47000 em diante) |
+| 409 | `CHANNEL_IN_MPTS` · `OUTPUT_IN_MPTS` | Remover canal ou saída interna que alimenta um MPTS (tire o canal do MPTS antes) |
+| 409 | `IN_USE` | Preset modelo ou slate em uso |
 | 503 | `WORKER_UNAVAILABLE` | O worker do canal não respondeu a uma alteração a quente; nada é gravado |
 | 412 | `VERSION_MISMATCH` | `If-Match` diferente da versão atual (inclui `current_version`, `updated_by`, `updated_at`) |
 | 413 | `PAYLOAD_TOO_LARGE` | Upload acima do limite (slate: 10 MB) |
 | 415 | `UNSUPPORTED_MEDIA_TYPE` | Formato de arquivo não aceito |
 | 422 | `VALIDATION_FAILED` | Regras de negócio (lista em `errors`) |
+| 422 | `SCHEMA_TOO_NEW` | `POST /config/import` com `schema_version` maior que o deste servidor (em `errors[0].code`) |
 | 422 | `CAPACITY_EXCEEDED` | Sem capacidade de GPU ou CPU ao iniciar (em `errors[0].code`; inclui `resource`, `used`, `needed`, `limit`). No cadastro, vira só `capacity_warning` |
 | 422 | `CONFIRMATION_REQUIRED` | Parar canal no ar sem `confirm_name` igual ao nome (em `errors[0].code`) |
 | 423 | `ACCOUNT_LOCKED` | Conta bloqueada por tentativas (inclui `locked_until`) |
@@ -115,7 +120,7 @@ Perfis: **A** Admin · **E** Engenharia · **O** Operador · **V** Somente-leitu
 | `POST /setup` | Conclui o assistente (cria Admin, NICs, fuso) | público até concluir | 1.1 |
 | `POST /auth/login` | Login `{username, password}`; devolve cookie, `csrf_token`, usuário e permissões efetivas | público | 11.1 |
 | `POST /auth/logout` | Encerra a sessão | todos | — |
-| `GET /auth/me` | Usuário atual e permissões efetivas | todos | — |
+| `GET /auth/me` | Usuário atual, permissões efetivas e o `csrf_token` da sessão (o painel recarregado recupera o token por aqui) | todos | — |
 | `POST /auth/password` | Troca a própria senha `{current_password, new_password}`; encerra as outras sessões | todos | 11.1 |
 
 ### 5.2 Usuários e tokens
@@ -133,8 +138,8 @@ Perfis: **A** Admin · **E** Engenharia · **O** Operador · **V** Somente-leitu
 | Método e caminho | Descrição | Perfis | US |
 |---|---|---|---|
 | `GET /system/hardware` | DeckLinks, portas SDI, GPUs, NICs | A E O V | 1.1 |
-| `GET /system/health` | CPU, GPU, RAM, disco, temperaturas, rede | A E O V | 9.3 |
-| `GET /system/health/history?metric=&from=&to=` | Série de 1 min | A E O V | 9.3 |
+| `GET /system/health` | Leitura a cada 5 s: `cpu_pct`, `cpu_cores`, `load_1m`, `mem_pct`, `mem_total_bytes`, `disk_pct`, `temp_c`, `gpus[]` (`util_pct`, `encoder_pct`, `mem_used_mib`, `mem_total_mib`, `temp_c`) e `net{iface: {rx_mbps, tx_mbps}}`. Campo `null` quando o servidor não tem o sensor | A E O V | 9.3 |
+| `GET /system/health/history?metric=&scope=&from=&to=` | Série de 1 min (`points[]` com `minute`, `avg`, `min`, `max`; padrão: últimas 24 h). `scope` = `system` ou o id de um canal; `available` lista as métricas gravadas (`cpu_pct`, `mem_pct`, `disk_pct`, `temp_c`, `gpu_util_pct`, `gpu_enc_pct`, `gpu_mem_pct` e, por canal, `out_bitrate_kbps`, `fps`, `cc_errors`…). Retenção: 7 dias | A E O V | 9.3 |
 | `GET /system/capacity` | Capacidade usada e livre (sessões NVENC, CPU estimada) | A E O V | 9.3 |
 | `GET /system/network` · `PATCH /system/network` | Papéis das NICs | A E (leitura) · A (escrita) | 1.2 |
 | `GET /settings` · `PATCH /settings` | Política de senha, retenção, fuso, NTP | A | — |
@@ -180,22 +185,24 @@ Códigos próprios: 409 `SCTE_DISABLED` (canal sem `ts.scte35_pid` ou sem `scte.
 
 | Método e caminho | Descrição | Perfis | US |
 |---|---|---|---|
-| `GET/POST /muxes` · `GET/PATCH/DELETE /muxes/{id}` | MPTS e seus membros | A E (O V leitura) | 2.5 |
-| `POST /muxes/{id}/actions/start` · `.../stop` | Controle do MPTS | A E O | 2.5 |
-| `GET/POST /presets` · `GET/PATCH/DELETE /presets/{id}` | Presets | A E (O V leitura) | 10.1 |
-| `POST /channels/{id}/actions/save-as-preset` | Cria preset a partir do canal | A E | 10.1 |
+| `GET/POST /muxes` · `GET/PATCH/DELETE /muxes/{id}` | MPTS. Criação: `{name, tsid?, onid?, mux_rate_kbps, output: {address, port, interface?}, members: [{channel_id, service_id?, pid_offset?}], accept_remap?}`. Os membros só entram na criação; cada um ganha uma saída UDP interna em 127.0.0.1 (porta a partir de 47000). A resposta traz `members[]` e `status` (`state`: `running`, `restarting` ou `stopped`; `stats.out_kbps`; `stats.members[]` com `in_kbps` e `receiving`; `restarts`; `last_error`). `PATCH` aceita `name`, `mux_rate_kbps`, `output`, `tsid` (no ar, o processo reinicia) | A E (O V leitura) | 2.5 |
+| `POST /muxes/{id}/actions/start` · `.../stop` | Controle do MPTS (processo `morfeu-worker mpts`, filho da API) | A E O | 2.5 |
+| `GET/POST /presets` · `GET/PATCH/DELETE /presets/{id}` | Presets: `{id, name, type, is_template, body: {config, outputs, protected, autostart}, version}`. Os modelos (`is_template`) vêm com o sistema e não se alteram; segredos nunca vão para o preset | A E (O V leitura) | 10.1 |
+| `POST /channels/{id}/actions/save-as-preset` | Cria preset a partir do canal `{name}` (sem segredos e sem entrada) | A E | 10.1 |
 | `GET /slates` · `POST /slates` (multipart: `name`, `file`) · `DELETE /slates/{id}` | Imagens de segurança: PNG ou JPEG até 10 MB, conferidas pelo conteúdo e regravadas em PNG pelo servidor | A E | 10.4 |
 
 ### 5.8 Alarmes e notificações
 
 | Método e caminho | Descrição | Perfis | US |
 |---|---|---|---|
-| `GET /alarms/active` | Alarmes abertos | A E O V I | 9.2 |
-| `GET /alarms/history?channel_id=&from=&to=&severity=` | Histórico (paginado) | A E O V | 9.2 |
-| `POST /alarms/{id}/actions/ack` | Reconhecer | A E O | 9.2 |
-| `GET /alarm-definitions` · `PATCH /alarm-definitions/{code}` | Limites e severidades | A E | 9.2 |
-| `GET/POST /notification-targets` · `PATCH/DELETE /notification-targets/{id}` | SNMP e webhooks | A | 9.2 |
-| `POST /notification-targets/{id}/actions/test` | Envia notificação de teste | A | 9.2 |
+| `GET /alarms/active` | Alarmes abertos `{items, unacknowledged}`. Cada alarme: `id`, `code`, `severity`, `channel_id`, `channel_name`, `output_id`, `opened_at`, `cleared_at`, `duration_s`, `value`, `message`, `acked_by`, `acked_at` | A E O V I | 9.2 |
+| `GET /alarms/history?channel_id=&code=&severity=&from=&to=&limit=&cursor=` | Histórico, mais recentes primeiro (`next_cursor`) | A E O V | 9.2 |
+| `POST /alarms/{id}/actions/ack` | Reconhecer (idempotente; auditado) | A E O | 9.2 |
+| `GET /alarm-definitions` · `PATCH /alarm-definitions/{code}` | Regras: `severity`, `threshold` (`null` = sem limite), `persistence_ms` (quanto a condição dura antes de abrir), `clear_persistence_ms` (quanto tempo normal antes de fechar), `enabled`; `scope` e `description` só leitura. Em `ALARME_INTERMITENTE`, `threshold` é o número de aberturas e `persistence_ms` a janela. Vale na hora, sem reiniciar | A E | 9.2 |
+| `GET/POST /notification-targets` · `PATCH/DELETE /notification-targets/{id}` | Destinos: `{kind: "webhook" \| "snmp_v2c" \| "snmp_v3", name, config, secret?, min_severity?, enabled?}`. `config` do webhook: `url` (HTTPS de preferência; endereços internos do próprio servidor recusados); do SNMP: `host`, `port` (162), e no v3 `user`, `auth_protocol` (`SHA`, `SHA-256`, `SHA-512`), `priv_protocol` (`AES`, `AES-256`), `engine_id`. `secret`: texto (assinatura do webhook, mínimo 16; community do v2c) ou `{auth, priv}` no v3 (mínimo 8 cada). A resposta mostra só `secret: {set, last4}` e `last_delivery` (`ok`, `at`, `error`) | A | 9.2 |
+| `POST /notification-targets/{id}/actions/test` | Envia agora uma notificação `TESTE` e devolve `{ok, detail \| error, delivery_id}` | A | 9.2 |
+
+Entrega: fila no banco (`notification_outbox`); novas tentativas em 10 s, 60 s e 300 s; depois disso desiste e abre o alarme `NOTIFICACAO_FALHOU` do servidor (com `output_id` = id do destino). Traps SNMP saem pelo `snmptrap` com a credencial num arquivo 0600, nunca na linha de comando; a MIB fica em `/usr/share/snmp/mibs/MORFEU-MIB.txt` (raiz `1.3.6.1.4.1.8072.9999.9999.2026` até a emissora registrar um PEN próprio; trocar em `snmp.enterprise_oid`).
 
 ### 5.9 Auditoria e configuração
 
@@ -204,8 +211,8 @@ Códigos próprios: 409 `SCTE_DISABLED` (canal sem `ts.scte35_pid` ou sem `scte.
 | `GET /audit?actor_id=&action=&object_id=&from=&to=` | Consulta (paginada) | A | 11.2 |
 | `GET /audit/export.csv?from=&to=` | Exportação CSV | A | 11.2 |
 | `GET /audit/verify` | Verifica a cadeia de hashes | A | 11.2 |
-| `GET /config/export?include=channels,presets,muxes` | Exporta JSON sem segredos | A E | 10.1 |
-| `POST /config/import?dry_run=true` | Importa (com simulação prévia) | A | 10.1 |
+| `GET /config/export` | Exporta canais, presets e MPTS em JSON com `schema_version`, sem segredos | A E | 10.1 |
+| `POST /config/import?dry_run=true` | Importa o JSON da exportação. Resposta `{dry_run, created, items[]}`, cada item com `type` (`channel`, `preset`, `mux`), `name`, `action` (`create`, `skip` se o nome já existe, `error`, `manual` para os MPTS, que se recriam à mão) e `messages`. Os segredos ficam em branco: preencha depois. Sem `dry_run`, grava numa transação só | A | 10.1 |
 
 ### 5.10 Operação (fora de `/api/v1`)
 
@@ -221,7 +228,7 @@ Códigos próprios: 409 `SCTE_DISABLED` (canal sem `ts.scte35_pid` ou sem `scte.
 
 Autenticação pela sessão (cookie) ou por `?token=` só para tokens de integração. Mensagens JSON com `type`.
 
-Tópicos: `channels.status` (todos os canais), `channels.events` (eventos de todos os canais), `channel:<id>` (estado e eventos de um canal), `config` (alterações de configuração). Eventos chegam como `{"type": "channel.event", "channel_id", "at", "kind", "data"}`.
+Tópicos: `channels.status` (todos os canais), `channels.events` (eventos de todos os canais), `channel:<id>` (estado e eventos de um canal), `alarms` (abertura e fechamento de alarmes de canal e do servidor), `config` (alterações de configuração). Eventos chegam como `{"type": "channel.event", "channel_id", "at", "kind", "data"}`.
 
 **URLs das saídas (US-5.2):** as saídas HLS trazem `url` = `<MORFEU_HLS_PUBLIC_BASE>/<canal>/<saída>/master.m3u8`; as SRT listener trazem `srt://<MORFEU_PUBLIC_HOST>:<porta>[?streamid=…]` quando o host público está configurado. Aparecem em `GET /channels/{id}` e em `GET /channels/{id}/outputs`.
 
@@ -239,7 +246,7 @@ Tópicos: `channels.status` (todos os canais), `channels.events` (eventos de tod
 | `channel.status` | `channel_id`, `state`, `outputs[].state`, `bitrate_kbps`, `fps` | 1 por segundo por canal |
 | `channel.meters` | Níveis de áudio por faixa (dBFS) | 5 por segundo, só para quem assinou o canal |
 | `channel.srt_stats` | RTT, perdas, retransmissões por saída ou entrada SRT | 1 por segundo |
-| `alarm.opened` · `alarm.cleared` | Evento de alarme | Por evento |
+| `alarm.opened` · `alarm.cleared` | O alarme como em `GET /alarms/active` (tópico `alarms`) | Por evento |
 | `channel.event` | SCTE, troca de formato, conexão SRT | Por evento |
 | `config.changed` | `object_type`, `object_id`, `version`, `updated_by` | Por evento |
 

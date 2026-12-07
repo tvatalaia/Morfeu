@@ -5,8 +5,9 @@ info:
   description: |
     API do Morfeu, a plataforma de encoder e decoder de vídeo do Sistema Atalaia.
     Convenções, catálogo completo e regras de negócio estão em API_SPEC.md.
-    Este arquivo cobre os esquemas centrais; os demais recursos seguem o mesmo padrão
-    e serão gerados a partir do código (utoipa) na Fase 4.
+    Este arquivo cobre os recursos que o painel e as integrações usam (canais, saídas,
+    SCTE-35, alarmes, notificações, presets, MPTS e saúde); usuários, tokens, slates e
+    auditoria seguem o mesmo padrão e estão descritos em API_SPEC.md.
 servers:
   - url: https://morfeu.local/api/v1
 security:
@@ -19,6 +20,10 @@ tags:
   - name: outputs
   - name: splices
   - name: alarms
+  - name: notifications
+  - name: presets
+  - name: mpts
+  - name: system
 
 paths:
   /auth/login:
@@ -312,11 +317,386 @@ paths:
             application/json:
               schema:
                 type: object
-                required: [items]
+                required: [items, unacknowledged]
                 properties:
                   items:
                     type: array
                     items: {$ref: '#/components/schemas/Alarm'}
+                  unacknowledged: {type: integer}
+
+  /alarms/history:
+    get:
+      tags: [alarms]
+      summary: Histórico de alarmes, mais recentes primeiro
+      parameters:
+        - {name: channel_id, in: query, schema: {type: string}}
+        - {name: code, in: query, schema: {type: string}}
+        - {name: severity, in: query, schema: {$ref: '#/components/schemas/Severity'}}
+        - {name: from, in: query, schema: {type: string, format: date-time}}
+        - {name: to, in: query, schema: {type: string, format: date-time}}
+        - {name: limit, in: query, schema: {type: integer, minimum: 1, maximum: 500}}
+        - {name: cursor, in: query, schema: {type: string}}
+      responses:
+        '200':
+          description: Página do histórico
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items, next_cursor]
+                properties:
+                  items: {type: array, items: {$ref: '#/components/schemas/Alarm'}}
+                  next_cursor: {type: [string, 'null']}
+
+  /alarms/{alarm_id}/actions/ack:
+    parameters:
+      - {name: alarm_id, in: path, required: true, schema: {type: string}}
+    post:
+      tags: [alarms]
+      summary: Reconhecer um alarme (idempotente)
+      responses:
+        '200':
+          description: Alarme reconhecido
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Alarm'}
+        '404': {$ref: '#/components/responses/Problem'}
+
+  /alarm-definitions:
+    get:
+      tags: [alarms]
+      summary: Regras dos alarmes
+      responses:
+        '200':
+          description: Regras
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items: {type: array, items: {$ref: '#/components/schemas/AlarmDefinition'}}
+
+  /alarm-definitions/{code}:
+    parameters:
+      - {name: code, in: path, required: true, schema: {type: string}}
+    patch:
+      tags: [alarms]
+      summary: Alterar severidade, limite, persistência ou ativação (vale na hora)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                severity: {$ref: '#/components/schemas/Severity'}
+                threshold: {type: [number, 'null']}
+                persistence_ms: {type: integer, minimum: 0}
+                clear_persistence_ms: {type: integer, minimum: 0}
+                enabled: {type: boolean}
+      responses:
+        '200':
+          description: Regra alterada
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/AlarmDefinition'}
+        '422': {$ref: '#/components/responses/Problem'}
+
+  /notification-targets:
+    get:
+      tags: [notifications]
+      summary: Destinos de notificação
+      responses:
+        '200':
+          description: Destinos
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items: {type: array, items: {$ref: '#/components/schemas/NotificationTarget'}}
+    post:
+      tags: [notifications]
+      summary: Criar destino (webhook ou trap SNMP)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/NotificationTargetWrite'}
+      responses:
+        '201':
+          description: Destino criado
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/NotificationTarget'}
+        '422': {$ref: '#/components/responses/Problem'}
+
+  /notification-targets/{target_id}:
+    parameters:
+      - {name: target_id, in: path, required: true, schema: {type: string}}
+    patch:
+      tags: [notifications]
+      summary: Alterar destino (secret null apaga o segredo do webhook)
+      parameters:
+        - $ref: '#/components/parameters/IfMatch'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/NotificationTargetWrite'}
+      responses:
+        '200':
+          description: Destino alterado
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/NotificationTarget'}
+    delete:
+      tags: [notifications]
+      summary: Remover destino
+      parameters:
+        - $ref: '#/components/parameters/IfMatch'
+      responses:
+        '204': {description: Removido}
+
+  /notification-targets/{target_id}/actions/test:
+    parameters:
+      - {name: target_id, in: path, required: true, schema: {type: string}}
+    post:
+      tags: [notifications]
+      summary: Enviar uma notificação TESTE agora
+      responses:
+        '200':
+          description: Resultado do envio
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [ok, delivery_id]
+                properties:
+                  ok: {type: boolean}
+                  detail: {type: string}
+                  error: {type: string}
+                  delivery_id: {type: string}
+
+  /presets:
+    get:
+      tags: [presets]
+      summary: Presets
+      responses:
+        '200':
+          description: Presets
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items: {type: array, items: {$ref: '#/components/schemas/Preset'}}
+    post:
+      tags: [presets]
+      summary: Criar preset
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name, type, body]
+              properties:
+                name: {type: string}
+                type: {$ref: '#/components/schemas/ChannelType'}
+                body: {$ref: '#/components/schemas/PresetBody'}
+      responses:
+        '201':
+          description: Preset criado
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Preset'}
+
+  /channels/{channel_id}/actions/save-as-preset:
+    parameters:
+      - $ref: '#/components/parameters/ChannelId'
+    post:
+      tags: [presets]
+      summary: Criar preset a partir do canal (sem segredos e sem entrada)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name]
+              properties:
+                name: {type: string}
+      responses:
+        '201':
+          description: Preset criado
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Preset'}
+
+  /config/export:
+    get:
+      tags: [presets]
+      summary: Exportar canais, presets e MPTS (sem segredos)
+      responses:
+        '200':
+          description: Documento de configuração
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [schema_version]
+                properties:
+                  schema_version: {type: integer}
+                  channels: {type: array, items: {type: object}}
+                  presets: {type: array, items: {type: object}}
+                  muxes: {type: array, items: {type: object}}
+
+  /config/import:
+    post:
+      tags: [presets]
+      summary: Importar a configuração exportada (dry_run=true simula)
+      parameters:
+        - {name: dry_run, in: query, schema: {type: boolean}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {type: object}
+      responses:
+        '200':
+          description: Plano (ou resultado) da importação
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [dry_run, created, items]
+                properties:
+                  dry_run: {type: boolean}
+                  created: {type: integer}
+                  items:
+                    type: array
+                    items:
+                      type: object
+                      required: [type, name, action, messages]
+                      properties:
+                        type: {type: string, enum: [channel, preset, mux]}
+                        name: {type: string}
+                        action: {type: string, enum: [create, skip, error, manual]}
+                        messages: {type: array, items: {type: string}}
+        '422': {$ref: '#/components/responses/Problem'}
+
+  /muxes:
+    get:
+      tags: [mpts]
+      summary: MPTS
+      responses:
+        '200':
+          description: MPTS
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items: {type: array, items: {$ref: '#/components/schemas/Mux'}}
+    post:
+      tags: [mpts]
+      summary: Criar MPTS (409 MPTS_REMAP_REQUIRED traz a proposta de remapeamento)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name, mux_rate_kbps, output, members]
+              additionalProperties: false
+              properties:
+                name: {type: string}
+                tsid: {type: integer}
+                onid: {type: integer}
+                mux_rate_kbps: {type: integer}
+                output: {$ref: '#/components/schemas/UdpTarget'}
+                members:
+                  type: array
+                  items:
+                    type: object
+                    required: [channel_id]
+                    properties:
+                      channel_id: {type: string}
+                      service_id: {type: integer}
+                      pid_offset: {type: integer}
+                accept_remap: {type: boolean}
+      responses:
+        '201':
+          description: MPTS criado
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Mux'}
+        '409': {$ref: '#/components/responses/Problem'}
+
+  /muxes/{mux_id}/actions/{action}:
+    parameters:
+      - {name: mux_id, in: path, required: true, schema: {type: string}}
+      - {name: action, in: path, required: true, schema: {type: string, enum: [start, stop]}}
+    post:
+      tags: [mpts]
+      summary: Iniciar ou parar o MPTS
+      responses:
+        '200':
+          description: Estado novo
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Mux'}
+
+  /system/health:
+    get:
+      tags: [system]
+      summary: Saúde do servidor (leitura a cada 5 s)
+      responses:
+        '200':
+          description: Leitura atual
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/HealthSnapshot'}
+
+  /system/health/history:
+    get:
+      tags: [system]
+      summary: Série por minuto de uma métrica (padrão 24 h)
+      parameters:
+        - {name: metric, in: query, required: true, schema: {type: string}}
+        - {name: scope, in: query, schema: {type: string, default: system}}
+        - {name: from, in: query, schema: {type: string, format: date-time}}
+        - {name: to, in: query, schema: {type: string, format: date-time}}
+      responses:
+        '200':
+          description: Série
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [scope, metric, points, available]
+                properties:
+                  scope: {type: string}
+                  metric: {type: string}
+                  from: {type: string}
+                  to: {type: string}
+                  points:
+                    type: array
+                    items:
+                      type: object
+                      required: [minute, avg, min, max]
+                      properties:
+                        minute: {type: string}
+                        avg: {type: number}
+                        min: {type: number}
+                        max: {type: number}
+                  available: {type: array, items: {type: string}}
 
 components:
   securitySchemes:
@@ -373,7 +753,8 @@ components:
                  INVALID_STATE, SETUP_ALREADY_DONE, VERSION_MISMATCH, PAYLOAD_TOO_LARGE,
                  UNSUPPORTED_MEDIA_TYPE, VALIDATION_FAILED, CAPACITY_EXCEEDED,
                  ACCOUNT_LOCKED, PRECONDITION_REQUIRED, RATE_LIMITED, INTERNAL,
-                 WORKER_UNAVAILABLE]
+                 MPTS_REMAP_REQUIRED, MPTS_NO_PORTS, CHANNEL_IN_MPTS, OUTPUT_IN_MPTS, IN_USE,
+                 SCHEMA_TOO_NEW]
         detail: {type: string}
         request_id: {type: string}
         errors:
@@ -747,10 +1128,190 @@ components:
       properties:
         id: {type: string, format: uuid}
         code: {type: string, examples: [ENTRADA_PERDIDA, SRT_PERDA_ALTA, CC_AUSENTE]}
-        severity: {type: string, enum: [critical, major, minor, warning, info]}
+        severity: {$ref: '#/components/schemas/Severity'}
         channel_id: {type: [string, 'null'], format: uuid}
         output_id: {type: [string, 'null'], format: uuid}
         opened_at: {type: string, format: date-time}
         cleared_at: {type: [string, 'null'], format: date-time}
         value: {type: [number, 'null']}
+        message: {type: string}
+        channel_name: {type: [string, 'null']}
+        duration_s: {type: [number, 'null']}
         acked_by: {type: [string, 'null']}
+        acked_at: {type: [string, 'null'], format: date-time}
+
+    Severity:
+      type: string
+      enum: [critical, major, minor, warning, info]
+
+    AlarmDefinition:
+      type: object
+      required: [code, severity, persistence_ms, clear_persistence_ms, enabled, scope, description]
+      properties:
+        code: {type: string}
+        severity: {$ref: '#/components/schemas/Severity'}
+        threshold: {type: [number, 'null']}
+        persistence_ms: {type: integer}
+        clear_persistence_ms: {type: integer}
+        enabled: {type: boolean}
+        scope: {type: string, enum: [channel, system]}
+        description: {type: string}
+        updated_at: {type: [string, 'null']}
+        updated_by: {type: [string, 'null']}
+
+    NotificationTargetConfig:
+      type: object
+      additionalProperties: false
+      properties:
+        url: {type: string, format: uri}
+        host: {type: string}
+        port: {type: integer}
+        user: {type: string}
+        auth_protocol: {type: string, enum: [SHA, SHA-256, SHA-512]}
+        priv_protocol: {type: string, enum: [AES, AES-256]}
+        engine_id: {type: string}
+
+    NotificationTargetWrite:
+      type: object
+      properties:
+        kind: {type: string, enum: [webhook, snmp_v2c, snmp_v3]}
+        name: {type: string}
+        config: {$ref: '#/components/schemas/NotificationTargetConfig'}
+        secret:
+          description: Texto (webhook, community v2c) ou {auth, priv} no v3
+          oneOf:
+            - {type: string}
+            - type: object
+              required: [auth, priv]
+              properties:
+                auth: {type: string, minLength: 8}
+                priv: {type: string, minLength: 8}
+            - {type: 'null'}
+        min_severity: {$ref: '#/components/schemas/Severity'}
+        enabled: {type: boolean}
+
+    NotificationTarget:
+      type: object
+      required: [id, kind, name, config, secret, min_severity, enabled, version]
+      properties:
+        id: {type: string}
+        kind: {type: string, enum: [webhook, snmp_v2c, snmp_v3]}
+        name: {type: string}
+        config: {$ref: '#/components/schemas/NotificationTargetConfig'}
+        secret:
+          type: object
+          properties:
+            set: {type: boolean}
+            last4: {type: [string, 'null']}
+        min_severity: {$ref: '#/components/schemas/Severity'}
+        enabled: {type: boolean}
+        version: {type: integer}
+        last_delivery:
+          type: [object, 'null']
+          properties:
+            ok: {type: boolean}
+            at: {type: [string, 'null']}
+            error: {type: [string, 'null']}
+
+    PresetBody:
+      type: object
+      properties:
+        config: {$ref: '#/components/schemas/ChannelConfig'}
+        outputs: {type: array, items: {type: object}}
+        protected: {type: boolean}
+        autostart: {type: boolean}
+
+    Preset:
+      type: object
+      required: [id, name, type, is_template, body, version]
+      properties:
+        id: {type: string}
+        name: {type: string}
+        type: {$ref: '#/components/schemas/ChannelType'}
+        is_template: {type: boolean}
+        body: {$ref: '#/components/schemas/PresetBody'}
+        version: {type: integer}
+        updated_at: {type: string}
+
+    UdpTarget:
+      type: object
+      required: [address, port]
+      properties:
+        address: {type: string}
+        port: {type: integer}
+        interface: {type: string}
+
+    Mux:
+      type: object
+      required: [id, name, tsid, onid, mux_rate_kbps, output, desired_state, members, status, version]
+      properties:
+        id: {type: string}
+        name: {type: string}
+        tsid: {type: integer}
+        onid: {type: integer}
+        mux_rate_kbps: {type: integer}
+        output: {$ref: '#/components/schemas/UdpTarget'}
+        desired_state: {type: string, enum: [running, stopped]}
+        members:
+          type: array
+          items:
+            type: object
+            properties:
+              channel_id: {type: string}
+              channel_name: {type: [string, 'null']}
+              service_id: {type: integer}
+              pid_offset: {type: integer}
+              port: {type: integer}
+              output_id: {type: string}
+        status:
+          type: object
+          required: [state, restarts]
+          properties:
+            state: {type: string, enum: [running, restarting, stopped]}
+            restarts: {type: integer}
+            last_error: {type: string}
+            stats:
+              type: object
+              properties:
+                out_kbps: {type: number}
+                members:
+                  type: array
+                  items:
+                    type: object
+                    properties:
+                      channel_id: {type: string}
+                      in_kbps: {type: number}
+                      receiving: {type: boolean}
+        version: {type: integer}
+
+    HealthSnapshot:
+      type: object
+      required: [at, cpu_cores, gpus, net]
+      properties:
+        at: {type: string}
+        cpu_pct: {type: [number, 'null']}
+        cpu_cores: {type: integer}
+        load_1m: {type: [number, 'null']}
+        mem_pct: {type: [number, 'null']}
+        mem_total_bytes: {type: [integer, 'null']}
+        disk_pct: {type: [number, 'null']}
+        temp_c: {type: [number, 'null']}
+        gpus:
+          type: array
+          items:
+            type: object
+            properties:
+              index: {type: integer}
+              name: {type: string}
+              util_pct: {type: number}
+              encoder_pct: {type: number}
+              mem_used_mib: {type: number}
+              mem_total_mib: {type: number}
+              temp_c: {type: [number, 'null']}
+        net:
+          type: object
+          additionalProperties:
+            type: object
+            properties:
+              rx_mbps: {type: number}
+              tx_mbps: {type: number}

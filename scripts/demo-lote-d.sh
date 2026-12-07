@@ -35,8 +35,13 @@ PY
 worker() {  # comando direto ao worker (só emulação): liga ou desliga a legenda de teste
   python3 - "$D/run/$ID/ctl.sock" "$1" <<'PY'
 import socket,sys,json
-s=socket.socket(socket.AF_UNIX); s.connect(sys.argv[1])
+s=socket.socket(socket.AF_UNIX); s.settimeout(3); s.connect(sys.argv[1])
 s.sendall((json.dumps({"v":1,"id":"demo","type":"emulate_captions","present":sys.argv[2]=="on"})+"\n").encode())
+buf=b""
+while b'"demo"' not in buf:  # espera a resposta do comando antes de fechar
+    chunk=s.recv(65536)
+    if not chunk: break
+    buf+=chunk
 PY
 }
 

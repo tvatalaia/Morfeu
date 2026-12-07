@@ -310,6 +310,8 @@ Objetivo: medir os 6 riscos da §9 do `ARCHITECTURE.md` **antes** de construir o
 
 > **Lote E — validação:** sistema instalado pelo pacote no servidor, painel web completo e os 5 cenários do PRD executados.
 
+> **Como ficou (2026-12-07):** M12, M13 e M14 concluídos em emulação; M15 concluído menos T15.5 e T15.7 (servidor). O pacote foi instalado num Ubuntu 24.04 limpo e usado por HTTPS; o modo emulação virou um contêiner com o mesmo `.deb` (`deploy/emulacao/`). Detalhes e pendências em `STATUS.md` e `docs/04-qa/DEMO_LOTE_E.md`.
+
 ---
 
 ## 4. Caminho crítico e paralelismo

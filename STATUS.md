@@ -2,9 +2,9 @@
 
 > Fonte única da verdade do projeto. Em um novo contexto, leia este arquivo e a pasta `/docs` antes de qualquer ação.
 
-**Última atualização:** 2026-12-07 (Fase 4 — Lote D validado; próximo: Lote E)
-**Fase atual:** 4 — Desenvolvimento · **Lote D** (marcos M9 a M11 e T4.12)
-**Situação:** Lote A: 💻 T1.1–T1.5 concluídas · ⏸️ T1.6–T1.10 aguardando o servidor. Lotes B, C e D validados em emulação. Próximo: **Lote E** (M12 a M15). Tarefas de servidor: T4.9, T4.10, T5.14, T6.8, T7.4 (Dolby), T7.6, T7.7, T9.8, T10.5, T11.6.
+**Última atualização:** 2026-12-07 (Fase 4 — Lote E entregue em emulação; aguardando o gate)
+**Fase atual:** 4 — Desenvolvimento · **Lote E** (marcos M12 a M15)
+**Situação:** Lote A: 💻 T1.1–T1.5 concluídas · ⏸️ T1.6–T1.10 aguardando o servidor. Lotes B, C e D validados. **Lote E pronto para validação** (`docs/04-qa/DEMO_LOTE_E.md`). Tarefas de servidor: T4.9, T4.10, T5.14, T6.8, T7.4 (Dolby), T7.6, T7.7, T9.8, T10.5, T11.6, T12.6, T15.5, T15.7.
 
 ---
 
@@ -14,6 +14,7 @@
 |---|---|
 | 2026-12-07 | **Lote C validado** em emulação ("Aprovado", após a demonstração `DEMO_LOTE_C.md`) |
 | 2026-12-07 | **Lote D validado** pelo usuário ("Aprovado") após a demonstração `DEMO_LOTE_D.md` |
+| 2026-12-07 | Padrões do Lote E aceitos ("Pode seguir"): SNMP v3 e Prometheus genéricos (sem modelo de fabricante); notificação só por webhook (SMTP e Telegram ficam para uma automação externa); TLS autoassinado na instalação com comando para trocar pelo da CA interna; cópia diária local com segunda cópia opcional numa pasta de rede; MPTS e transcoder no escopo |
 | 2026-12-07 | Áudio: **AAC-LC e HE-AAC disponíveis por faixa**; AAC-LC é o padrão. HE-AAC v1/v2 entra com o plugin `fdkaac` compilado no pacote (T4.12, Lote D); até lá a validação recusa HE-AAC com mensagem clara. Pendente: jurídico confirmar licenciamento de patentes AAC para codificador próprio |
 | 2026-12-06 | **Lote B validado** em emulação ("vamos seguir pro próximo", após a demonstração `DEMO_LOTE_B.md`) |
 | 2026-12-06 | Usos do MVP: contribuição, distribuição IP/TS, OTT/ABR, decoder/IRD, e entrada e saída SRT |
@@ -32,7 +33,10 @@
 - [ ] Criar o repositório privado `tvatalaia/Morfeu` no GitHub e avisar; o histórico Git local está pronto para envio
 - [ ] Aprovar o ADR-006 (parâmetros fixos do mux TS), nascido da PoC — **já aplicado provisoriamente** na validação da taxa do TS (T2.5)
 - [ ] Engenharia: qual codec de áudio é o padrão de cada destino (Embratel, mux da emissora)? Não bloqueia: os dois ficam disponíveis por faixa
-- [ ] Jurídico: licenciamento de patentes AAC (LC e HE) para codificador próprio
+- [ ] Jurídico: licenciamento de patentes AAC (LC e HE) para codificador próprio (o pacote sai **sem** o plugin HE-AAC até lá; `MORFEU_DEB_FDKAAC=1` inclui)
+- [ ] TI: registrar um PEN (Private Enterprise Number) na IANA para a MIB, ou manter a raiz de teste `1.3.6.1.4.1.8072.9999.9999.2026` (troca em `snmp.enterprise_oid`)
+- [ ] TI: e-mail da engenharia para o campo mantenedor do pacote (hoje `engenharia@tvatalaia.local`) e o certificado da CA interna para `morfeuctl tls-instalar`
+- [ ] Revisar as redes de administração e de mídia e as faixas de portas em `/etc/morfeu/nftables.nft` antes de aplicar o firewall no servidor
 
 ## Lote A — prova de conceito (M1)
 
@@ -235,6 +239,73 @@ Testes do Lote D: 22 novos no `morfeu-core` (SCTE-35, SCTE-104, BISS, CEA-608, H
 
 Defeitos achados pela demonstração e corrigidos: break preso na API depois da volta automática; workers órfãos quando a API em emulação recebia SIGTERM (afetava também o roteiro do Lote C).
 
+## Lote E — painel, alarmes, presets/MPTS/transcoder e pacote
+
+### Marco M12 — Alarmes, notificações e métricas
+
+| Tarefa | Situação | Resultado |
+|---|---|---|
+| T12.1 Migration 0004 | ✅ | `alarm_definition` (≈25 tipos semeados), `alarm_event`, `notification_target` com segredo cifrado próprio, `notification_outbox`, `metric_minute`, prazos de retenção |
+| T12.2 Motor de alarmes | ✅ | `morfeu_core::alarm::Tracker`: persistência, histerese, `ALARME_INTERMITENTE`; alarmes abertos sobrevivem ao reinício da API (20 s para o worker confirmar) |
+| T12.3 Endpoints | ✅ | Abertos, histórico com cursor e filtros, reconhecimento auditado, regras alteráveis na hora |
+| T12.4 Outbox e webhook | ✅ | HMAC-SHA256, `X-Morfeu-Delivery`, novas tentativas em 10/60/300 s, depois `NOTIFICACAO_FALHOU`; bloqueio de SSRF |
+| T12.5 Traps SNMP v2c/v3 e MIB | ✅ | `snmptrap` com credencial em arquivo 0600; MIB ASCII conferida pelo `smilint`; trap recebido pelo `snmptrapd` |
+| T12.6 Saúde do servidor | ✅ emulação · ⏸️ servidor | `/proc`, `/sys`, `nvidia-smi`; GPU e temperatura reais só no servidor |
+| T12.7 Agregação por minuto | ✅ | `metric_minute` (média, mínimo e máximo) e gráfico de 24 h no painel |
+| T12.8 `/metrics` Prometheus | ✅ | Token de leitura ou IP liberado (`MORFEU_METRICS_ALLOW`) |
+| T12.9 Retenção | ✅ | De hora em hora; remoção da auditoria também auditada; usuários excluídos anonimizados |
+
+### Marco M13 — Interface web
+
+| Tarefa | Situação | Resultado |
+|---|---|---|
+| T13.1 Cliente da API e sessão | ✅ | Tipos gerados do `openapi.yaml` (`npm run gen:api`; a CI confere); erros por campo; volta ao login em qualquer 401 |
+| T13.2 Login, troca de senha, bloqueio | ✅ | Testes de componente |
+| T13.3 Assistente inicial | ✅ | Administrador e fuso; papéis das interfaces de rede ficam para o servidor |
+| T13.4 Mosaico | ✅ | Células com miniatura, faixa de nome e tally (texto além da cor), medidores, alarmes |
+| T13.5 Medidores e reconexão | ✅ | WebSocket com 1→15 s; faixa "sem conexão"; recarga por REST ao reconectar |
+| T13.6 Detalhe do canal | ✅ | Preview, sinal, saídas, eventos (REST + ao vivo) |
+| T13.7 Editor de canal | ✅ | Erros da API no campo certo e contagem por aba |
+| T13.8 Editor de saídas | ✅ | UDP, RTP, SRT, HLS, SDI e BISS-1/E; segredos mostram só os 4 últimos |
+| T13.9 Iniciar, parar e aplicar | ✅ | Parar canal no ar exige digitar o nome |
+| T13.10 Breaks | ✅ | Com `Idempotency-Key` |
+| T13.11 Alarmes | ✅ | Abertos, histórico, regras e destinos com envio de teste |
+| T13.12 Usuários, tokens, auditoria, sistema | ✅ (rede ⏸️) | Senha temporária e token exibidos uma vez; conferência da cadeia da auditoria; exportação CSV. A tela de papéis das interfaces de rede depende do `/system/network`, ainda não implementado |
+
+### Marco M14 — Presets, MPTS, transcoder e importação
+
+| Tarefa | Situação | Resultado |
+|---|---|---|
+| T14.1 Presets | ✅ | CRUD, modelos semeados, "salvar como preset" sem segredos nem entrada |
+| T14.2 Canal a partir de preset | ✅ | Só nome, entrada e destinos |
+| T14.3 Exportação e importação | ✅ | Simulação com `create`/`skip`/`error`/`manual`; esquema mais novo recusado (`SCHEMA_TOO_NEW`) |
+| T14.4 MPTS | ✅ emulação | Processo `morfeu-worker mpts`; remapeamento proposto (409) e aceito; PAT com os serviços, PCR por serviço, CBR com nulos; 0 erros P1/P2 |
+| T14.5 Serviço sem entrada no MPTS | ✅ | O serviço continua na PAT; o painel mostra "sem sinal do canal" |
+| T14.6 Transcoder | ✅ emulação | SCTE-35 relido antes do demux e reenviado com IDR no corte; legenda preservada |
+| T14.7 Telas de presets e MPTS | ✅ | Importação em duas etapas (prévia e confirmação); remapeamento para conferir e aceitar |
+
+### Marco M15 — Pacote e modo emulação
+
+| Tarefa | Situação | Resultado |
+|---|---|---|
+| T15.1 Pacote `.deb` | ✅ | `scripts/build-deb.sh`; instalado num Ubuntu 24.04 limpo (debootstrap); `lintian` sem erros além do e-mail provisório; artefato da CI |
+| T15.2 systemd e nftables | ✅ | `systemd-analyze security`: 1,6 (API) e 1,0 (cópia), "OK"; firewall validado com `nft -c`, aplicado à mão |
+| T15.3 TLS e cabeçalhos | ✅ | Autoassinado na instalação; `morfeuctl tls-instalar` confere o par; CSP, HSTS e demais cabeçalhos testados pelo `curl` e pela CI |
+| T15.4 Modo emulação no notebook | ✅ | `deploy/emulacao/`: o mesmo `.deb` num contêiner; painel usado do assistente ao canal no ar |
+| T15.5 Atualização sem derrubar canais | ⏸️ servidor | Depende da `morfeu-worker@.service` (T5.14) |
+| T15.6 Cópia diária e restauração | ✅ | `morfeu-backup.timer` + `morfeuctl`; `scripts/test-backup-restore.sh` na CI |
+| T15.7 Aceitação no servidor | ⏸️ servidor | — |
+
+Testes do Lote E: 22 novos no `morfeu-core` (alarmes, saúde, Prometheus, MPTS, leitura de TS), 25 na API (alarmes, notificações, presets, MPTS, transcoder, pacote, sessão), 3 no worker (transcoder e MPTS) e 20 no painel (componentes, cliente da API, WebSocket), que substituem o teste provisório da Fase 3. Total do projeto: **330 testes Rust + 20 web**, clippy e oxlint sem avisos.
+
+Defeitos achados e corrigidos neste lote:
+- nginx não mandava `X-Real-IP`: o bloqueio de login por IP veria todo mundo como 127.0.0.1 e a auditoria ficava sem o IP real.
+- CSP bloqueava as fontes do painel e os estilos dos medidores; `http2 on` não existe no nginx do Ubuntu 24.04.
+- `resume_on_boot` nunca era chamado pelo binário da API (canais não voltavam ao ar sozinhos depois de reiniciar o processo); a API não tratava SIGTERM.
+- Painel recarregado perdia o token CSRF (agora vem do `/auth/me`); a lista de canais mostrava sempre 0 alarmes.
+- Aviso de erro com um problema só mostrava "1 campo inválido" em vez da mensagem.
+- Medidor de áudio repetia a escala de cores em células altas.
+
 ## Progresso por fase
 
 | Fase | Entregáveis | Estado |
@@ -242,7 +313,7 @@ Defeitos achados pela demonstração e corrigidos: break preso na API depois da 
 | 1 — Produto | `docs/01-produto/PRD.md`, `USER_STORIES.md`, `USER_FLOWS.md` | ✅ Aprovada em 2026-12-06 |
 | 2 — Arquitetura | `ARCHITECTURE.md`, `DATABASE_SCHEMA.md`, `API_SPEC.md` + `openapi.yaml`, `SECURITY_AND_COMPLIANCE.md`, `ADR/001–005` | ✅ Aprovada em 2026-12-06 |
 | 3 — Planejamento | `EXECUTION_PLAN.md`, `CONTRIBUTING.md`, `STYLE_GUIDE.md`, setup do repositório | ✅ Aprovada em 2026-12-06 |
-| 4 — Desenvolvimento | Milestones do plano de execução | 🔄 Lote A: 5 de 10 · Lote B: ✅ validado (42 de 47; 5 no servidor) · Lote C: ✅ validado (20 de 24; 4 no servidor) · Lote D: ✅ validado (18 de 21; 3 no servidor) · Lote E: ⬜ |
+| 4 — Desenvolvimento | Milestones do plano de execução | 🔄 Lote A: 5 de 10 · Lote B: ✅ validado (42 de 47; 5 no servidor) · Lote C: ✅ validado (20 de 24; 4 no servidor) · Lote D: ✅ validado (18 de 21; 3 no servidor) · Lote E: 🔄 aguardando o gate (32 de 35; 3 no servidor) |
 | 5 — QA | `TEST_REPORT.md`, auditoria de segurança | ⬜ Não iniciada |
 | 6 — Operação | CI/CD, `DEPLOYMENT_GUIDE.md`, `OBSERVABILITY.md`, `RUNBOOK.md`, `USER_MANUAL.md` | ⬜ Não iniciada |
 
@@ -254,7 +325,7 @@ Defeitos achados pela demonstração e corrigidos: break preso na API depois da 
 | T0.2 Testes de fumaça (IPC, GStreamer 1.24, pipeline sintético, `/healthz`) | ✅ 9 testes Rust |
 | T0.3 `morfeu-worker check` | ✅ |
 | T0.4 Interface web (Vite, React 19, TypeScript, oxlint, Prettier, Vitest) | ✅ 1 teste, build ok |
-| T0.5 Docker Compose de desenvolvimento | ⚠️ Arquivos prontos; **não testado** (sem Docker no ambiente de desenvolvimento) |
+| T0.5 Docker Compose de desenvolvimento | ⚠️ Arquivos prontos; **não testado** (o Docker Hub não é acessível daqui; o contêiner de emulação do Lote E foi testado sobre uma base local) |
 | T0.6 `.env.example`, `.editorconfig`, `.gitignore`, `Makefile` | ✅ `make check` verde |
 | T0.7 CI mínima (GitHub Actions) | ✅ Arquivo válido; roda quando o repositório existir |
 | T0.8 `CONTRIBUTING.md`, `STYLE_GUIDE.md`, `EXECUTION_PLAN.md` | ✅ |
@@ -265,6 +336,7 @@ Defeitos achados pela demonstração e corrigidos: break preso na API depois da 
 - Fase 3: `make check` verde (fmt, clippy sem avisos, 9 testes Rust, lint/tipos/teste/build da web); `morfeu-api` respondeu `/healthz` rodando; diagrama do plano renderizado.
 - `morfeu-worker check` no ambiente de desenvolvimento: todos os elementos de emulação presentes (SRT, decodificadores, `hlssink2`, `cccombiner` e o `fdkaacenc` compilado pelo pacote); ausentes os de produção esperados (DeckLink, NVENC).
 - Lote D: TSDuck decifra as saídas BISS-1 e BISS-E; ffprobe confirma HE-AAC v1 e v2; ffmpeg lê a legenda no TS; `openapi.yaml` validado.
+- Lote E: suíte completa (330 Rust + 20 web), clippy e oxlint sem avisos; `openapi.yaml` validado pelo Redocly; `.deb` instalado num Ubuntu 24.04 limpo e usado por HTTPS; contêiner de emulação `healthy` e painel usado num navegador (Chromium); `systemd-analyze security`, `nft -c`, `lintian` e `shellcheck` limpos.
 
 ## Ambiente de desenvolvimento usado
 
@@ -272,4 +344,4 @@ Ubuntu 24.04, GStreamer 1.24.2, Rust estável 1.97, Node 22, x264, libdvbcsa, TS
 
 ## Próximo passo
 
-**Lote E** (M12 alarmes e notificações, M13 interface web, M14 presets/MPTS/transcoder, M15 pacote `.deb` e endurecimento), conforme o `EXECUTION_PLAN.md`.
+**Gate do Lote E:** revisar `docs/04-qa/DEMO_LOTE_E.md` e responder **"APROVADO"** (ou pedir ajustes). Depois: Fase 5 (QA: `TEST_REPORT.md` e auditoria de segurança), com as tarefas de servidor agrupadas numa janela de testes.

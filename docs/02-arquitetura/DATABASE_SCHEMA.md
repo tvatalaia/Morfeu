@@ -303,6 +303,8 @@ Restrições: `CHECK ((channel_id IS NULL) <> (mpts_mux_id IS NULL))` (pertence 
 | `channel_id` | TEXT | FK, PK composta; `UNIQUE (channel_id)` — um canal em no máximo um MPTS |
 | `pid_offset` | INTEGER | Remapeamento automático de PIDs |
 
+> **Como ficou no M14 (migration 0005):** `mpts_mux` ganhou `output` (JSON do destino UDP), `desired_state` (`running`/`stopped`, para voltar ao ar depois de reiniciar) e `created_by`/`created_at`/`updated_at`; o nome é único entre os ativos. `mpts_member` ganhou `position` (ordem dos serviços), `service_id` (pode diferir do canal, pelo remapeamento), `port` (`UNIQUE`; `127.0.0.1:<porta>`, de 47000 em diante, onde o canal entrega o TS) e `output_id` (a saída UDP interna criada no canal). Excluir o MPTS apaga os membros (`ON DELETE CASCADE`) e as saídas internas. As saídas de MPTS não ficam em `output.mpts_mux_id`: o MPTS é um processo próprio (`morfeu-worker mpts`), alimentado pelas saídas internas dos canais.
+
 #### `preset`
 | Coluna | Tipo | Regras |
 |---|---|---|
@@ -313,6 +315,8 @@ Restrições: `CHECK ((channel_id IS NULL) <> (mpts_mux_id IS NULL))` (pertence 
 | `body` | TEXT | JSON com `config` e saídas, **sem segredos** |
 | `config_schema_version` | INTEGER | NOT NULL |
 | `created_by`, `created_at`, `updated_at`, `deleted_at` | TEXT | — |
+
+> **Como ficou no M14 (migration 0005):** mais `version` (concorrência otimista); nome único entre os ativos. Os modelos (`is_template = 1`) vêm semeados e não se alteram nem se excluem (409 `IN_USE`).
 
 #### `slate`
 | Coluna | Tipo | Regras |
@@ -352,6 +356,8 @@ Semeada pela migration com os tipos do produto; o usuário só altera limites e 
 | `clear_persistence_ms` | INTEGER | Histerese para fechar |
 | `enabled` | INTEGER | 0/1 |
 
+> **Como ficou no M12 (migration 0004):** mais `scope` (`channel`/`system`), `description` e `updated_at`/`updated_by`; cerca de 25 tipos semeados. Em `ALARME_INTERMITENTE`, `threshold` é o número de aberturas, `persistence_ms` a janela e `clear_persistence_ms` a calma para fechar.
+
 #### `alarm_event`
 | Coluna | Tipo | Regras |
 |---|---|---|
@@ -367,6 +373,8 @@ Semeada pela migration com os tipos do produto; o usuário só altera limites e 
 | `acked_by`, `acked_at` | TEXT | NULL |
 
 Índices: `(channel_id, opened_at DESC)`; `(cleared_at) WHERE cleared_at IS NULL` (alarmes ativos); `UNIQUE (code, channel_id, output_id) WHERE cleared_at IS NULL` (um alarme ativo por tipo e objeto).
+
+> **Como ficou no M12:** o índice único usa `IFNULL(channel_id, '')` e `IFNULL(output_id, '')` (no SQLite, NULLs não colidem); há também `(opened_at DESC)` para o histórico. Os alarmes abertos sobrevivem a um reinício da API: ela os relê e dá 20 s para o worker confirmar antes de fechá-los.
 
 #### `channel_event`
 Log de eventos operacionais (SCTE, troca de formato, conexões SRT, reinícios).
@@ -394,6 +402,8 @@ Log de eventos operacionais (SCTE, troca de formato, conexões SRT, reinícios).
 | `min_severity` | TEXT | Severidade mínima enviada |
 | `enabled` | INTEGER | 0/1 |
 
+> **Como ficou no M12:** o segredo fica cifrado (AES-256-GCM, chave mestra) nas colunas próprias `secret_ciphertext`, `secret_nonce` e `secret_last4`, porque a tabela `secret` é ligada a canais; mais `version`, `created_at`/`updated_at` e nome único.
+
 #### `notification_outbox`
 | Coluna | Tipo | Regras |
 |---|---|---|
@@ -408,6 +418,8 @@ Log de eventos operacionais (SCTE, troca de formato, conexões SRT, reinícios).
 
 Índice: `(next_attempt_at) WHERE sent_at IS NULL`.
 
+> **Como ficou no M12:** mais `delivery_id` (único; vai no cabeçalho `X-Morfeu-Delivery` e no trap), `gave_up_at` (desistiu após 4 tentativas e abriu `NOTIFICACAO_FALHOU`) e `created_at`; `transition` aceita também `test`; o índice de pendentes exclui as desistidas.
+
 ### 3.5 Métricas
 
 #### `metric_minute`
@@ -418,7 +430,7 @@ Log de eventos operacionais (SCTE, troca de formato, conexões SRT, reinícios).
 | `minute` | TEXT | Início do minuto (UTC) |
 | `avg`, `min`, `max` | REAL | Agregados do minuto |
 
-PK: `(scope, metric, minute)`. Tabela `WITHOUT ROWID`.
+PK: `(scope, metric, minute)`. Tabela `WITHOUT ROWID`. Índice `(minute)` para a retenção. Métricas do sistema: `cpu_pct`, `load_1m`, `mem_pct`, `disk_pct`, `temp_c`, `gpu_util_pct`, `gpu_enc_pct`, `gpu_mem_pct`, `net_rx_mbps`, `net_tx_mbps` (soma das interfaces); por canal: `input_present`, `input_bitrate_kbps`, `fps`, `cc_errors`, `dropped_frames`, `input_srt_rtt_ms`, `input_srt_loss_pct`, `out_bitrate_kbps`.
 
 ### 3.6 Auditoria
 
@@ -460,7 +472,7 @@ Executada por uma tarefa da API a cada hora.
 
 | Dado | Retenção padrão | Tipo de remoção |
 |---|---|---|
-| `metric_minute` | 7 dias | Física |
+| `metric_minute` | 7 dias (o painel mostra 24 h) | Física |
 | `channel_event` | 90 dias | Física |
 | `alarm_event` (fechados) | 1 ano | Física |
 | `notification_outbox` (enviadas ou desistidas) | 30 dias | Física |
@@ -478,6 +490,8 @@ Todos os prazos ficam em `setting` e podem ser ajustados pelo Admin.
 - **Backup diário** com a API online, pelo comando `VACUUM INTO`, que gera uma cópia consistente sem parar o sistema. Mantém 14 cópias.
 - A cópia de backup **não contém a chave mestra**. Guardar a chave separadamente (procedimento no `RUNBOOK.md`, Fase 6).
 - Restauração: parar a API, substituir o arquivo, iniciar a API. Os workers no ar não são afetados.
+
+> **Como ficou no M15:** o `morfeu-backup.timer` roda `morfeuctl backup` todo dia às 03:17 (± 10 min): `VACUUM INTO`, `PRAGMA integrity_check` na cópia, `gzip` e arquivo 0600 em `/var/lib/morfeu/backup/`. `MORFEU_BACKUP_KEEP` (14) define quantas ficam; `MORFEU_BACKUP_COPY_DIR` manda uma segunda cópia para uma pasta de rede já montada (se ela não estiver disponível, o timer aparece com erro, mas a cópia local fica feita). `morfeuctl restaurar <arquivo>` confere a integridade e se é um banco do Morfeu, guarda o banco atual ao lado (`.antes-restauracao-<data>`), para a API, troca o arquivo e sobe a API de novo. Testado por `scripts/test-backup-restore.sh` (também na CI).
 
 ---
 

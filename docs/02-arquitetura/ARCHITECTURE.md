@@ -182,6 +182,12 @@ flowchart LR
 - O canal **TRANSCODER** é a combinação: entrada do decoder + caminho de codificação do encoder.
 - O decoder **nunca entrega SDI sem sinal**: com a entrada perdida, congela o último quadro e depois troca para o slate.
 
+> **Como ficou no M14 (transcoder):** o canal reaproveita o `Receiver` do decoder (SRT/UDP/RTP, BISS, seleção do serviço) e o caminho de codificação do encoder, com desentrelaçamento adaptativo opcional (`video.deinterlace`). O closed caption 608/708 atravessa pelo meta do `avdec`; o SCTE-35 recebido é lido do TS **antes** do demux (`tsread::ScteWatcher`) e reenviado no TS de saída com o preroll recalculado e IDR no ponto de corte. As faixas de áudio podem ser recodificadas por destino.
+
+### 3.3.1 MPTS (M14)
+
+Um MPTS junta vários canais num transport stream só. Ele **não** é um ramo do pipeline de um canal: é um processo próprio, `morfeu-worker mpts <config.json>`, filho da API e supervisionado por ela (reinício com espera crescente). Cada canal membro ganha uma saída UDP interna em `127.0.0.1:<porta>` (47000 em diante); o processo recebe esses TS, desloca os PIDs de cada serviço (`pid_offset`), refaz PAT e PMTs a cada 100 ms, mantém o PCR de cada serviço e completa com pacotes nulos até a taxa configurada (CBR). Uma vez por segundo ele escreve as estatísticas em JSON na saída padrão (taxa de saída, taxa e presença de cada membro), que a API mostra no painel. Ao criar, a API confere se PIDs ou Service IDs se repetem e devolve a proposta de remapeamento (409 `MPTS_REMAP_REQUIRED`) para a pessoa aceitar.
+
 ### 3.4 Elementos GStreamer próprios
 
 | Elemento | Função | Por que próprio |
@@ -249,6 +255,8 @@ flowchart TB
     AL --> WS
 ```
 
+> **Como ficou no M12 (alarmes):** o motor (`morfeu_core::alarm::Tracker`) recebe as condições do worker (`signal`) e as medições (`observe`), aplica `persistence_ms` antes de abrir e `clear_persistence_ms` antes de fechar, e transforma aberturas repetidas em `ALARME_INTERMITENTE`. Cada transição grava `alarm_event` e, na mesma transação, uma linha na outbox para cada destino com severidade suficiente; depois sai pelo WebSocket (tópico `alarms`). A saúde do servidor vem de `/proc`, `/sys` e `nvidia-smi` a cada 5 s; a cada minuto, as médias vão para `metric_minute`. A retenção roda de hora em hora. O "Supervisor por D-Bus" do diagrama continua previsto para produção (T5.14); até lá os workers são filhos da API.
+
 ### 4.2 Comunicação API ↔ worker
 
 | Direção | Mensagem | Frequência |
@@ -279,7 +287,7 @@ Formato: JSON delimitado por quebra de linha sobre socket Unix, com campo `v` (v
 | Necessidade | Solução | Garantia |
 |---|---|---|
 | Eventos internos (métricas, alarmes) | Canais `tokio::broadcast` em memória | Melhor esforço; quem chegar tarde perde a amostra |
-| Notificações (SNMP trap, webhook) | **Outbox transacional** na tabela `notification_outbox` | Pelo menos uma entrega, com até 3 novas tentativas (US-9.2) |
+| Notificações (SNMP trap, webhook) | **Outbox transacional** na tabela `notification_outbox` | Pelo menos uma entrega, com até 3 novas tentativas (10 s, 60 s, 300 s); depois, alarme `NOTIFICACAO_FALHOU` (US-9.2). Webhook assinado com HMAC-SHA256; trap pelo `snmptrap` com a credencial num arquivo 0600 |
 | Comandos para workers | Socket Unix com confirmação | Resposta síncrona ou timeout de 5 s |
 
 **Sem Kafka, RabbitMQ ou NATS no MVP:** são componentes extras para operar e não resolvem um problema que o servidor único tenha.
@@ -303,7 +311,7 @@ Formato: JSON delimitado por quebra de linha sobre socket Unix, com campo `v` (v
 
 | Caminho | Conteúdo | Tipo |
 |---|---|---|
-| `/var/lib/morfeu/morfeu.db` | Banco SQLite | NVMe, com backup diário |
+| `/var/lib/morfeu/db/morfeu.db` | Banco SQLite (pasta só do serviço) | NVMe, com backup diário (`morfeu-backup.timer`) |
 | `/var/lib/morfeu/slates/` | Imagens e áudios de slate | NVMe |
 | `/var/lib/morfeu/hls/<canal>/` | Segmentos e playlists HLS | NVMe dedicado ou partição separada |
 | `/etc/morfeu/morfeu.toml` | Configuração do servidor | Disco |
@@ -348,6 +356,10 @@ flowchart LR
 - **Atualização sem derrubar o ar:** a atualização reinicia só a `morfeu-api`. Os workers em execução continuam com o binário antigo até o próximo reinício do canal, que o operador agenda.
 - **Docker Compose** é usado **só no desenvolvimento e na CI**, com fontes de teste (`videotestsrc`, arquivos TS de referência) no lugar da DeckLink.
 - **Modo emulação** (para rodar no notebook, como no Chronos e no Sentinela): os workers usam fontes de teste e codificação por software, sem DeckLink nem GPU.
+
+> **Como ficou no M15:** `scripts/build-deb.sh` monta `morfeu_<versão>_amd64.deb` com as dependências calculadas pelo `dpkg-shlibdeps`. O pacote instala `/usr/lib/morfeu/{morfeu-api,morfeu-worker}`, o painel em `/usr/share/morfeu/web`, `morfeuctl` em `/usr/sbin`, as unidades `morfeu-api.service`, `morfeu-backup.service` e `morfeu-backup.timer`, o site do nginx e a MIB. Na primeira instalação cria o usuário `morfeu` (grupos `video`, `render` e `morfeu-hls`), a chave mestra, um certificado autoassinado (`morfeuctl tls-instalar` troca pelo da CA interna) e liga o site. A unidade roda sem capacidades, com `ProtectSystem=strict`, filtro de chamadas de sistema e lista de dispositivos (DeckLink e GPU): `systemd-analyze security` dá 1,6 ("OK"). O banco fica em `/var/lib/morfeu/db/` (0750) e o HLS em `/var/lib/morfeu/hls/` com setgid no grupo `morfeu-hls`, o único que o nginx (`www-data`) também tem: o nginx lê o HLS e mais nada. O firewall (`/etc/morfeu/nftables.nft`) **não** é aplicado sozinho: a pessoa revisa as redes e roda `morfeuctl firewall aplicar`. No modo emulação, o mesmo `.deb` roda num contêiner (`deploy/emulacao/`), para o notebook.
+>
+> **Pendente no servidor (T5.14, T15.5):** em produção, os workers ainda são filhos da API; a unidade `morfeu-worker@.service` com a regra polkit, que deixa os canais no ar durante a atualização da API, entra na janela de testes no servidor.
 
 ---
 
