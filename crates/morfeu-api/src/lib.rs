@@ -4,11 +4,13 @@
 //! `/healthz` e `/readyz`.
 
 pub mod audit;
+pub mod channels;
 pub mod clock;
 pub mod config;
 pub mod db;
 pub mod error;
 pub mod extract;
+pub mod manager;
 pub mod password;
 pub mod principal;
 pub mod ratelimit;
@@ -17,6 +19,7 @@ pub mod request_id;
 pub mod routes;
 pub mod state;
 pub mod util;
+pub mod vault;
 
 use std::sync::atomic::AtomicBool;
 use std::sync::Arc;
@@ -31,7 +34,9 @@ use crate::clock::Clock;
 use crate::config::Config;
 use crate::error::ApiError;
 use crate::ratelimit::RateLimiter;
-use crate::routes::{audit as audit_routes, auth, ops, setup, tokens, users};
+use crate::routes::{
+    audit as audit_routes, auth, channels as ch, ops, setup, slates, system, tokens, users, ws,
+};
 use crate::state::AppState;
 
 /// Cria o estado: abre o banco e aplica as migrations.
@@ -40,6 +45,22 @@ use crate::state::AppState;
 /// Falha ao abrir ou migrar o banco.
 pub async fn build_state(cfg: Config, clock: Arc<dyn Clock>) -> anyhow::Result<AppState> {
     let db = db::connect(&cfg.database_url).await?;
+    let vault = match &cfg.master_key_path {
+        Some(p) => vault::Vault::from_file(p)?,
+        None => vault::Vault::random(),
+    };
+    let manager = Arc::new(manager::Manager::new(
+        manager::ManagerConfig {
+            worker_bin: cfg.worker_bin.clone(),
+            run_dir: cfg.run_dir.clone(),
+            restart_delay: cfg.restart_delay,
+            max_failures: cfg.max_failures,
+            failure_window: cfg.failure_window,
+            hang_timeout: cfg.hang_timeout,
+        },
+        Arc::clone(&clock),
+    ));
+    std::fs::create_dir_all(cfg.data_dir.join("slates"))?;
     Ok(AppState {
         db,
         cfg: Arc::new(cfg),
@@ -47,6 +68,8 @@ pub async fn build_state(cfg: Config, clock: Arc<dyn Clock>) -> anyhow::Result<A
         limiter: Arc::new(RateLimiter::default()),
         write_lock: Arc::default(),
         setup_done: Arc::new(AtomicBool::new(false)),
+        vault,
+        manager,
     })
 }
 
@@ -94,6 +117,30 @@ pub fn router(st: AppState) -> Router {
         .route("/audit", get(audit_routes::list))
         .route("/audit/export.csv", get(audit_routes::export_csv))
         .route("/audit/verify", get(audit_routes::check))
+        .route("/channels", get(ch::list).post(ch::create))
+        .route("/channels/validate", post(ch::validate))
+        .route(
+            "/channels/{id}",
+            get(ch::get).patch(ch::patch).delete(ch::delete),
+        )
+        .route("/channels/{id}/status", get(ch::status))
+        .route("/channels/{id}/thumbnail.jpg", get(ch::thumbnail))
+        .route("/channels/{id}/actions/start", post(ch::start))
+        .route("/channels/{id}/actions/stop", post(ch::stop))
+        .route("/channels/{id}/actions/restart", post(ch::restart))
+        .route("/channels/{id}/actions/apply", post(ch::apply))
+        .route("/system/hardware", get(system::hardware))
+        .route("/system/capacity", get(system::capacity))
+        .route(
+            "/slates",
+            get(slates::list)
+                .post(slates::upload)
+                .layer(axum::extract::DefaultBodyLimit::max(
+                    slates::MAX_BYTES + 64 * 1024,
+                )),
+        )
+        .route("/slates/{id}", delete(slates::delete))
+        .route("/ws", get(ws::upgrade))
         .fallback(not_found)
         .layer(from_fn_with_state(st.clone(), setup_gate));
 

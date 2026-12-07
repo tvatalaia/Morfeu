@@ -78,6 +78,7 @@ pub fn check_policy(password: &str, username: &str, field: &str) -> Vec<FieldErr
             field: field.into(),
             code: code.into(),
             message: msg.into(),
+            ..FieldError::default()
         });
     };
     if password.chars().count() < MIN_LENGTH {

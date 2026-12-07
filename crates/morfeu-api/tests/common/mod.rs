@@ -17,6 +17,23 @@ pub const ADMIN: &str = "admin";
 pub const ADMIN_PW: &str = "Correta#Cavalo9";
 pub const NEW_PW: &str = "Bateria#Grampo7";
 
+/// Binário do worker, compilado junto pelo `cargo test --workspace`.
+pub fn worker_bin() -> std::path::PathBuf {
+    let exe = std::env::current_exe().unwrap();
+    let bin = exe
+        .parent()
+        .unwrap()
+        .parent()
+        .unwrap()
+        .join("morfeu-worker");
+    assert!(
+        bin.exists(),
+        "worker não encontrado em {}: rode `cargo build -p morfeu-worker`",
+        bin.display()
+    );
+    bin
+}
+
 pub struct TestApp {
     pub st: AppState,
     pub clock: Arc<TestClock>,
@@ -63,11 +80,24 @@ impl TestApp {
 
     pub async fn with(f: impl FnOnce(&mut Config)) -> Self {
         let mut cfg = Config::for_tests();
+        // curto: o caminho do socket Unix tem limite de 108 bytes
+        let dir =
+            std::path::PathBuf::from(format!("/tmp/mfa-{}", morfeu_api::util::random_token(6)));
+        cfg.run_dir = dir.join("run");
+        cfg.data_dir = dir.join("data");
+        cfg.worker_bin = worker_bin();
         f(&mut cfg);
         let clock = Arc::new(TestClock::new());
         let st = morfeu_api::build_state(cfg, clock.clone()).await.unwrap();
+        morfeu_api::routes::channels::detect_hardware(&st)
+            .await
+            .unwrap();
         let router = morfeu_api::router(st.clone());
         Self { st, clock, router }
+    }
+
+    pub fn router(&self) -> Router {
+        self.router.clone()
     }
 
     pub async fn call(&self, method: Method, path: &str, body: Option<Value>, auth: &Auth) -> Resp {

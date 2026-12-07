@@ -26,8 +26,13 @@ hex.workspace = true
 base64.workspace = true
 uuid.workspace = true
 time.workspace = true
+morfeu-proto.workspace = true
+aes-gcm.workspace = true
+image.workspace = true
+futures-util.workspace = true
 
 [dev-dependencies]
+tokio-tungstenite.workspace = true
 tower.workspace = true
 http-body-util.workspace = true
 

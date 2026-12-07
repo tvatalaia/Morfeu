@@ -6,7 +6,11 @@
 
 pub mod audit;
 pub mod auth;
+pub mod channels;
 pub mod ops;
 pub mod setup;
+pub mod slates;
+pub mod system;
 pub mod tokens;
 pub mod users;
+pub mod ws;

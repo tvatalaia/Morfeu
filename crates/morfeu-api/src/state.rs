@@ -8,7 +8,9 @@ use tokio::sync::Mutex;
 
 use crate::clock::{iso, Clock};
 use crate::config::Config;
+use crate::manager::Manager;
 use crate::ratelimit::RateLimiter;
+use crate::vault::Vault;
 
 /// Estado da aplicação.
 #[derive(Debug, Clone)]
@@ -25,6 +27,10 @@ pub struct AppState {
     pub write_lock: Arc<Mutex<()>>,
     /// Cache de "configuração inicial concluída".
     pub setup_done: Arc<AtomicBool>,
+    /// Cofre de segredos.
+    pub vault: Vault,
+    /// Supervisor dos canais.
+    pub manager: Arc<Manager>,
 }
 
 impl AppState {

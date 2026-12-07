@@ -144,6 +144,7 @@ fn check_profile(display_name: Option<&str>, email: Option<&str>, errors: &mut V
             field: f.into(),
             code: c.into(),
             message: m.into(),
+            ..FieldError::default()
         });
     };
     if let Some(n) = display_name {
@@ -201,6 +202,7 @@ pub async fn create(
             message:
                 "Use de 3 a 32 caracteres: letras minúsculas, números, ponto, hífen ou sublinhado"
                     .into(),
+            ..FieldError::default()
         });
     }
     if b.role == Role::Integration {
@@ -208,6 +210,7 @@ pub async fn create(
             field: "role".into(),
             code: "NOT_ALLOWED".into(),
             message: "O perfil integração é só para tokens de API".into(),
+            ..FieldError::default()
         });
     }
     check_profile(Some(&b.display_name), b.email.as_deref(), &mut errors);
@@ -311,6 +314,7 @@ pub async fn patch(
             field: "role".into(),
             code: "NOT_ALLOWED".into(),
             message: "O perfil integração é só para tokens de API".into(),
+            ..FieldError::default()
         });
     }
     if !errors.is_empty() {

@@ -1,0 +1,541 @@
+//! Supervisor dos canais (T5.5 a T5.10).
+//!
+//! Em **emulação**, cada canal é um processo filho `morfeu-worker run <config>` vigiado
+//! por esta API. Em **produção**, o systemd faz esse papel (ADR-004, T5.14); a API só
+//! se conecta ao socket do worker.
+//!
+//! Para cada canal no ar existe uma tarefa que: grava a configuração em `/run`,
+//! inicia o worker, conecta no socket, repassa estado e métricas, manda `ping` a cada
+//! 2 s e aplica a política de reinício (5 falhas em 10 min, ADR-004).
+
+use std::collections::{HashMap, VecDeque};
+use std::os::unix::fs::PermissionsExt;
+use std::path::{Path, PathBuf};
+use std::process::Stdio;
+use std::sync::{Arc, Mutex as StdMutex};
+use std::time::{Duration, Instant};
+
+use morfeu_core::state::{RestartPolicy, WatchdogDecision};
+use morfeu_proto::ipc::{
+    decode_line, encode_line, Command, Envelope, Event, LineBuffer, Metrics, Reply, WorkerMessage,
+};
+use morfeu_proto::state::ChannelState;
+use morfeu_proto::worker::WorkerConfig;
+use serde::Serialize;
+use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
+use tokio::net::UnixStream;
+use tokio::process::{Child, Command as Proc};
+use tokio::sync::{broadcast, mpsc, oneshot, Mutex};
+
+use crate::clock::{iso, Clock};
+
+/// Estado ao vivo de um canal.
+#[derive(Debug, Clone, Serialize)]
+pub struct Live {
+    /// Estado.
+    pub state: ChannelState,
+    /// Motivo (falha, queda de entrada).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+    /// Desde quando está neste estado.
+    pub since: String,
+    /// Últimas métricas.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub metrics: Option<Metrics>,
+    /// PID do worker (emulação).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pid: Option<u32>,
+    /// Reinícios automáticos desde o último início manual.
+    pub restarts: u32,
+}
+
+/// Evento para o WebSocket.
+#[derive(Debug, Clone, Serialize)]
+#[serde(tag = "type")]
+pub enum LiveEvent {
+    /// Estado ou métricas de um canal.
+    #[serde(rename = "channel.status")]
+    Status {
+        /// Canal.
+        channel_id: String,
+        /// Estado.
+        #[serde(flatten)]
+        live: Live,
+    },
+    /// Configuração alterada.
+    #[serde(rename = "config.changed")]
+    ConfigChanged {
+        /// Tipo do objeto.
+        object_type: &'static str,
+        /// Id.
+        object_id: String,
+        /// Nova versão.
+        version: i64,
+        /// Quem alterou.
+        updated_by: String,
+    },
+}
+
+/// Parâmetros do supervisor.
+#[derive(Debug, Clone)]
+pub struct ManagerConfig {
+    /// Binário do worker.
+    pub worker_bin: PathBuf,
+    /// Diretório-base em `/run` (um subdiretório por canal).
+    pub run_dir: PathBuf,
+    /// Espera antes de reiniciar após falha.
+    pub restart_delay: Duration,
+    /// Falhas que levam a `failed`.
+    pub max_failures: usize,
+    /// Janela das falhas.
+    pub failure_window: Duration,
+    /// Sem `pong` por este tempo → worker travado.
+    pub hang_timeout: Duration,
+}
+
+enum Ctl {
+    Stop(oneshot::Sender<()>),
+}
+
+struct Slot {
+    live: Arc<StdMutex<Live>>,
+    ctl: mpsc::Sender<Ctl>,
+}
+
+/// Supervisor.
+pub struct Manager {
+    cfg: ManagerConfig,
+    clock: Arc<dyn Clock>,
+    slots: Mutex<HashMap<String, Slot>>,
+    /// Último estado de canais que já pararam (para consulta).
+    finished: StdMutex<HashMap<String, Live>>,
+    events: broadcast::Sender<LiveEvent>,
+}
+
+impl std::fmt::Debug for Manager {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Manager")
+            .field("cfg", &self.cfg)
+            .finish_non_exhaustive()
+    }
+}
+
+/// Callback quando o canal entra no ar com sucesso (grava o `applied`).
+pub type OnUp = Box<dyn Fn() + Send + Sync>;
+
+fn lock<T>(m: &StdMutex<T>) -> std::sync::MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+impl Manager {
+    /// Novo supervisor.
+    #[must_use]
+    pub fn new(cfg: ManagerConfig, clock: Arc<dyn Clock>) -> Self {
+        let (events, _) = broadcast::channel(1024);
+        Self {
+            cfg,
+            clock,
+            slots: Mutex::default(),
+            finished: StdMutex::default(),
+            events,
+        }
+    }
+
+    /// Assina os eventos ao vivo.
+    #[must_use]
+    pub fn subscribe(&self) -> broadcast::Receiver<LiveEvent> {
+        self.events.subscribe()
+    }
+
+    /// Publica um evento.
+    pub fn publish(&self, ev: LiveEvent) {
+        let _ = self.events.send(ev);
+    }
+
+    /// Estado ao vivo de um canal (`stopped` se nunca rodou).
+    pub async fn live(&self, id: &str) -> Live {
+        if let Some(s) = self.slots.lock().await.get(id) {
+            return lock(&s.live).clone();
+        }
+        lock(&self.finished)
+            .get(id)
+            .cloned()
+            .unwrap_or_else(|| self.blank(ChannelState::Stopped, None))
+    }
+
+    /// Estados de todos os canais com tarefa ativa.
+    pub async fn running(&self) -> HashMap<String, Live> {
+        self.slots
+            .lock()
+            .await
+            .iter()
+            .map(|(k, s)| (k.clone(), lock(&s.live).clone()))
+            .collect()
+    }
+
+    /// Marca um canal como falho sem iniciar (ex.: hardware ausente no boot).
+    pub fn mark_failed(&self, id: &str, reason: String) {
+        let live = self.blank(ChannelState::Failed, Some(reason));
+        lock(&self.finished).insert(id.to_string(), live.clone());
+        self.publish(LiveEvent::Status {
+            channel_id: id.to_string(),
+            live,
+        });
+    }
+
+    fn blank(&self, state: ChannelState, reason: Option<String>) -> Live {
+        Live {
+            state,
+            reason,
+            since: iso(self.clock.now()),
+            metrics: None,
+            pid: None,
+            restarts: 0,
+        }
+    }
+
+    /// Inicia o canal. Idempotente: se já há tarefa ativa, não faz nada e devolve `false`.
+    pub async fn start(self: &Arc<Self>, wc: WorkerConfig, on_up: OnUp) -> bool {
+        let mut slots = self.slots.lock().await;
+        if slots.contains_key(&wc.channel_id) {
+            return false;
+        }
+        let id = wc.channel_id.clone();
+        let live = Arc::new(StdMutex::new(self.blank(ChannelState::Starting, None)));
+        let (tx, rx) = mpsc::channel(4);
+        slots.insert(
+            id.clone(),
+            Slot {
+                live: Arc::clone(&live),
+                ctl: tx,
+            },
+        );
+        drop(slots);
+        lock(&self.finished).remove(&id);
+        let me = Arc::clone(self);
+        tokio::spawn(async move {
+            me.run(wc, live, rx, on_up).await;
+        });
+        true
+    }
+
+    /// Para o canal e espera terminar (até ~6 s). Idempotente.
+    pub async fn stop(&self, id: &str) {
+        let ctl = self.slots.lock().await.get(id).map(|s| s.ctl.clone());
+        let Some(ctl) = ctl else { return };
+        let (tx, rx) = oneshot::channel();
+        if ctl.send(Ctl::Stop(tx)).await.is_ok() {
+            let _ = tokio::time::timeout(Duration::from_secs(8), rx).await;
+        }
+    }
+
+    /// Para todos (encerramento da API em emulação).
+    pub async fn stop_all(&self) {
+        let ids: Vec<String> = self.slots.lock().await.keys().cloned().collect();
+        for id in ids {
+            self.stop(&id).await;
+        }
+    }
+
+    /// Espera o canal sair de `starting`/`restarting`; devolve o estado alcançado.
+    pub async fn wait_settled(&self, id: &str, timeout: Duration) -> ChannelState {
+        let deadline = Instant::now() + timeout;
+        loop {
+            let s = self.live(id).await.state;
+            if !matches!(s, ChannelState::Starting | ChannelState::Restarting)
+                || Instant::now() >= deadline
+            {
+                return s;
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+    }
+
+    fn set(&self, id: &str, live: &StdMutex<Live>, f: impl FnOnce(&mut Live)) {
+        let snapshot = {
+            let mut l = lock(live);
+            let before = l.state;
+            f(&mut l);
+            if l.state != before {
+                l.since = iso(self.clock.now());
+            }
+            l.clone()
+        };
+        self.publish(LiveEvent::Status {
+            channel_id: id.to_string(),
+            live: snapshot,
+        });
+    }
+
+    #[allow(clippy::too_many_lines)]
+    async fn run(
+        self: Arc<Self>,
+        wc: WorkerConfig,
+        live: Arc<StdMutex<Live>>,
+        mut ctl: mpsc::Receiver<Ctl>,
+        on_up: OnUp,
+    ) {
+        let id = wc.channel_id.clone();
+        let mut policy = RestartPolicy::new(
+            self.cfg.max_failures,
+            u64::try_from(self.cfg.failure_window.as_millis()).unwrap_or(u64::MAX),
+        );
+        let t0 = Instant::now();
+        let mut stop_ack: Option<oneshot::Sender<()>> = None;
+
+        'outer: loop {
+            let config_path = match write_config(&wc) {
+                Ok(p) => p,
+                Err(e) => {
+                    self.set(&id, &live, |l| {
+                        l.state = ChannelState::Failed;
+                        l.reason = Some(format!("não foi possível gravar a configuração: {e}"));
+                    });
+                    break;
+                }
+            };
+            let mut child = match spawn_worker(&self.cfg.worker_bin, &config_path) {
+                Ok(c) => c,
+                Err(e) => {
+                    self.set(&id, &live, |l| {
+                        l.state = ChannelState::Failed;
+                        l.reason = Some(format!("não foi possível iniciar o worker: {e}"));
+                    });
+                    break;
+                }
+            };
+            let pid = child.id();
+            self.set(&id, &live, |l| {
+                l.state = ChannelState::Starting;
+                l.pid = pid;
+                l.reason = None;
+            });
+            let stderr_tail = Arc::new(StdMutex::new(VecDeque::<String>::new()));
+            if let Some(err) = child.stderr.take() {
+                let tail = Arc::clone(&stderr_tail);
+                let cid = id.clone();
+                tokio::spawn(async move {
+                    let mut lines = BufReader::new(err).lines();
+                    while let Ok(Some(line)) = lines.next_line().await {
+                        tracing::info!(channel_id = %cid, worker = %line);
+                        let mut t = lock(&tail);
+                        t.push_back(line);
+                        if t.len() > 5 {
+                            t.pop_front();
+                        }
+                    }
+                });
+            }
+
+            // conecta no socket enquanto o processo vive
+            let socket = wc.socket_path();
+            let mut stream = None;
+            for _ in 0..100 {
+                if let Ok(s) = UnixStream::connect(&socket).await {
+                    stream = Some(s);
+                    break;
+                }
+                if let Ok(Some(_)) = child.try_wait() {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+
+            let (exit, stopping) = match stream {
+                Some(s) => {
+                    self.session(&id, &live, s, &mut child, &mut ctl, &mut stop_ack, &on_up)
+                        .await
+                }
+                None => (child.wait().await.ok().and_then(|s| s.code()), false),
+            };
+
+            if stopping {
+                self.set(&id, &live, |l| {
+                    l.state = ChannelState::Stopped;
+                    l.pid = None;
+                    l.metrics = None;
+                });
+                break 'outer;
+            }
+
+            // falha inesperada
+            let tail: Vec<String> = lock(&stderr_tail).iter().cloned().collect();
+            let reason = format!(
+                "worker terminou (código {}){}",
+                exit.map_or_else(|| "sinal".to_string(), |c| c.to_string()),
+                tail.last().map(|l| format!(": {l}")).unwrap_or_default()
+            );
+            tracing::warn!(channel_id = %id, %reason, "falha do canal");
+            // 2 = configuração inválida, 5 = não monta: repetir não adianta
+            let deterministic = matches!(exit, Some(2 | 5));
+            let now_ms = u64::try_from(t0.elapsed().as_millis()).unwrap_or(u64::MAX);
+            let decision = if deterministic {
+                WatchdogDecision::GiveUp
+            } else {
+                policy.on_failure(now_ms)
+            };
+            match decision {
+                WatchdogDecision::GiveUp => {
+                    self.set(&id, &live, |l| {
+                        l.state = ChannelState::Failed;
+                        l.reason = Some(reason);
+                        l.pid = None;
+                        l.metrics = None;
+                    });
+                    break 'outer;
+                }
+                WatchdogDecision::Restart => {
+                    self.set(&id, &live, |l| {
+                        l.state = ChannelState::Restarting;
+                        l.reason = Some(reason);
+                        l.pid = None;
+                        l.restarts += 1;
+                    });
+                    tokio::select! {
+                        () = tokio::time::sleep(self.cfg.restart_delay) => {}
+                        Some(Ctl::Stop(ack)) = ctl.recv() => {
+                            stop_ack = Some(ack);
+                            self.set(&id, &live, |l| l.state = ChannelState::Stopped);
+                            break 'outer;
+                        }
+                    }
+                }
+            }
+        }
+
+        let final_live = lock(&live).clone();
+        lock(&self.finished).insert(id.clone(), final_live);
+        self.slots.lock().await.remove(&id);
+        if let Some(ack) = stop_ack {
+            let _ = ack.send(());
+        }
+    }
+
+    /// Conversa com o worker até ele terminar. Devolve (código de saída, parada pedida).
+    #[allow(clippy::too_many_arguments)]
+    async fn session(
+        &self,
+        id: &str,
+        live: &StdMutex<Live>,
+        stream: UnixStream,
+        child: &mut Child,
+        ctl: &mut mpsc::Receiver<Ctl>,
+        stop_ack: &mut Option<oneshot::Sender<()>>,
+        on_up: &OnUp,
+    ) -> (Option<i32>, bool) {
+        let (mut rd, mut wr) = stream.into_split();
+        let mut lb = LineBuffer::default();
+        let mut buf = vec![0u8; 16 * 1024];
+        let mut ping = tokio::time::interval(Duration::from_secs(2));
+        let mut last_pong = Instant::now();
+        let mut seq: u64 = 0;
+        let mut stopping = false;
+        let mut went_up = false;
+        let mut stop_deadline: Option<Instant> = None;
+
+        loop {
+            tokio::select! {
+                status = child.wait() => {
+                    return (status.ok().and_then(|s| s.code()), stopping);
+                }
+                n = rd.read(&mut buf) => {
+                    let Ok(n) = n else { continue };
+                    if n == 0 {
+                        // socket fechou: espera o processo terminar
+                        let status = tokio::time::timeout(Duration::from_secs(6), child.wait()).await;
+                        if status.is_err() {
+                            let _ = child.start_kill();
+                        }
+                        let code = match status { Ok(Ok(s)) => s.code(), _ => None };
+                        return (code, stopping);
+                    }
+                    for frame in lb.push(&buf[..n]) {
+                        let Ok(raw) = frame else { continue };
+                        let Ok(env) = decode_line::<WorkerMessage>(&raw) else { continue };
+                        match env.body {
+                            WorkerMessage::Reply(Reply::Pong) => last_pong = Instant::now(),
+                            WorkerMessage::Event(Event::State { state, reason }) => {
+                                if !went_up && matches!(state, ChannelState::OnAir | ChannelState::NoInput) {
+                                    went_up = true;
+                                    on_up();
+                                }
+                                if !stopping || matches!(state, ChannelState::Stopping | ChannelState::Stopped) {
+                                    self.set(id, live, |l| { l.state = state; l.reason = reason; });
+                                }
+                            }
+                            WorkerMessage::Event(Event::Metrics(m)) => {
+                                last_pong = Instant::now();
+                                self.set(id, live, |l| l.metrics = Some(m));
+                            }
+                            _ => {}
+                        }
+                    }
+                }
+                _ = ping.tick() => {
+                    if let Some(d) = stop_deadline {
+                        if Instant::now() > d {
+                            let _ = child.start_kill();
+                        }
+                    } else if last_pong.elapsed() > self.cfg.hang_timeout {
+                        tracing::warn!(channel_id = %id, "worker sem resposta; encerrando o processo");
+                        let _ = child.start_kill();
+                    } else {
+                        seq += 1;
+                        let _ = send(&mut wr, &format!("p{seq}"), Command::Ping).await;
+                    }
+                }
+                Some(Ctl::Stop(ack)) = ctl.recv(), if !stopping => {
+                    stopping = true;
+                    *stop_ack = Some(ack);
+                    self.set(id, live, |l| l.state = ChannelState::Stopping);
+                    if send(&mut wr, "stop", Command::Shutdown).await.is_err() {
+                        let _ = child.start_kill();
+                    }
+                    stop_deadline = Some(Instant::now() + Duration::from_secs(5));
+                }
+            }
+        }
+    }
+}
+
+async fn send(
+    wr: &mut tokio::net::unix::OwnedWriteHalf,
+    id: &str,
+    cmd: Command,
+) -> std::io::Result<()> {
+    let line =
+        encode_line(&Envelope::new(Some(id.to_string()), cmd)).map_err(std::io::Error::other)?;
+    wr.write_all(&line).await
+}
+
+/// Grava `config.json` com permissão 0600, de forma atômica (ARCHITECTURE §3.1).
+fn write_config(wc: &WorkerConfig) -> std::io::Result<PathBuf> {
+    std::fs::create_dir_all(&wc.run_dir)?;
+    std::fs::set_permissions(&wc.run_dir, std::fs::Permissions::from_mode(0o700))?;
+    let path = WorkerConfig::file_in(&wc.run_dir);
+    let tmp = path.with_extension("json.tmp");
+    let body = serde_json::to_vec(wc).map_err(std::io::Error::other)?;
+    {
+        let mut f = std::fs::OpenOptions::new()
+            .write(true)
+            .create(true)
+            .truncate(true)
+            .open(&tmp)?;
+        std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o600))?;
+        std::io::Write::write_all(&mut f, &body)?;
+        f.sync_all()?;
+    }
+    std::fs::rename(&tmp, &path)?;
+    Ok(path)
+}
+
+fn spawn_worker(bin: &Path, config: &Path) -> std::io::Result<Child> {
+    Proc::new(bin)
+        .arg("run")
+        .arg(config)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .kill_on_drop(true)
+        .spawn()
+}

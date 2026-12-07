@@ -27,7 +27,8 @@ pub struct WorkerConfig {
     pub emulation: bool,
     /// Canal.
     pub spec: ChannelSpec,
-    /// Segredos em claro, por caminho de campo (ex.: `outputs[0].srt.passphrase`).
+    /// Segredos em claro, por campo estável (ex.: `input.srt.passphrase`,
+    /// `output:<id da saída>.srt.passphrase`).
     #[serde(default)]
     pub secrets: BTreeMap<String, String>,
     /// Imagem do slate (PNG ou JPEG); `None` = barras de cor (ou preto).

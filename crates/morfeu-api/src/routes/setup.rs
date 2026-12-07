@@ -56,6 +56,7 @@ pub async fn complete(
             message:
                 "Use de 3 a 32 caracteres: letras minúsculas, números, ponto, hífen ou sublinhado"
                     .into(),
+            ..FieldError::default()
         });
     }
     if b.admin.display_name.trim().is_empty() {
@@ -63,6 +64,7 @@ pub async fn complete(
             field: "admin.display_name".into(),
             code: "REQUIRED".into(),
             message: "Informe o nome".into(),
+            ..FieldError::default()
         });
     }
     errors.extend(password::check_policy(
@@ -76,6 +78,7 @@ pub async fn complete(
             field: "timezone".into(),
             code: "INVALID_VALUE".into(),
             message: "Use um fuso IANA, como America/Sao_Paulo".into(),
+            ..FieldError::default()
         });
     }
     if !errors.is_empty() {

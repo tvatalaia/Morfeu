@@ -24,10 +24,18 @@ async fn main() -> anyhow::Result<()> {
         .with_context(|| format!("não foi possível escutar em {addr}"))?;
     tracing::info!(%addr, version = morfeu_core::VERSION, "morfeu-api iniciada");
 
-    axum::serve(listener, morfeu_api::router(st))
+    let manager = std::sync::Arc::clone(&st.manager);
+    let emulation = st.cfg.emulation;
+    let served = axum::serve(listener, morfeu_api::router(st))
         .with_graceful_shutdown(async {
             let _ = tokio::signal::ctrl_c().await;
         })
         .await
-        .context("servidor HTTP encerrou com erro")
+        .context("servidor HTTP encerrou com erro");
+    // em emulação os workers são filhos desta API e param junto;
+    // em produção (systemd) eles seguem no ar (ADR-004)
+    if emulation {
+        manager.stop_all().await;
+    }
+    served
 }

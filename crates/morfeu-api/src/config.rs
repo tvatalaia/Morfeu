@@ -1,5 +1,6 @@
 //! Configuração da `morfeu-api`, lida de variáveis de ambiente (ver `.env.example`).
 
+use std::path::PathBuf;
 use std::time::Duration;
 
 /// Parâmetros do Argon2id (`SECURITY_AND_COMPLIANCE.md` §2).
@@ -53,6 +54,33 @@ pub struct Config {
     pub lockout_duration: Duration,
     /// Argon2id.
     pub argon2: Argon2Params,
+    /// Modo emulação: workers com fontes de teste, supervisor de processos filhos.
+    pub emulation: bool,
+    /// Binário do worker.
+    pub worker_bin: PathBuf,
+    /// Diretório-base em `/run` (um subdiretório por canal).
+    pub run_dir: PathBuf,
+    /// Dados persistentes (slates).
+    pub data_dir: PathBuf,
+    /// Arquivo da chave mestra; `None` = chave aleatória em memória (testes).
+    pub master_key_path: Option<PathBuf>,
+    /// Núcleos de CPU considerados na capacidade.
+    pub cpu_cores: f64,
+    /// Espera antes de reiniciar um worker que caiu.
+    pub restart_delay: Duration,
+    /// Intervalo entre canais na retomada do boot (US-10.3).
+    pub boot_spacing: Duration,
+    /// Falhas em `failure_window` que levam a `failed`.
+    pub max_failures: usize,
+    /// Janela das falhas.
+    pub failure_window: Duration,
+    /// Worker sem resposta por este tempo é considerado travado.
+    pub hang_timeout: Duration,
+}
+
+fn cores() -> f64 {
+    std::thread::available_parallelism()
+        .map_or(1.0, |n| f64::from(u32::try_from(n.get()).unwrap_or(1)))
 }
 
 impl Config {
@@ -71,6 +99,17 @@ impl Config {
             lockout_window: Duration::from_secs(10 * 60),
             lockout_duration: Duration::from_secs(15 * 60),
             argon2: Argon2Params::PRODUCTION,
+            emulation: false,
+            worker_bin: "/usr/lib/morfeu/morfeu-worker".into(),
+            run_dir: "/run/morfeu/channels".into(),
+            data_dir: "/var/lib/morfeu".into(),
+            master_key_path: Some("/etc/morfeu/master.key".into()),
+            cpu_cores: cores(),
+            restart_delay: Duration::from_secs(1),
+            boot_spacing: Duration::from_secs(2),
+            max_failures: 5,
+            failure_window: Duration::from_secs(10 * 60),
+            hang_timeout: Duration::from_secs(6),
         }
     }
 
@@ -87,6 +126,21 @@ impl Config {
         if std::env::var("MORFEU_INSECURE_COOKIE").is_ok_and(|v| v == "1") {
             c.cookie_secure = false;
         }
+        if std::env::var("MORFEU_EMULATION").is_ok_and(|v| v == "1") {
+            c.emulation = true;
+        }
+        if let Ok(v) = std::env::var("MORFEU_WORKER_BIN") {
+            c.worker_bin = v.into();
+        }
+        if let Ok(v) = std::env::var("MORFEU_RUN_DIR") {
+            c.run_dir = v.into();
+        }
+        if let Ok(v) = std::env::var("MORFEU_DATA_DIR") {
+            c.data_dir = v.into();
+        }
+        if let Ok(v) = std::env::var("MORFEU_MASTER_KEY_PATH") {
+            c.master_key_path = Some(v.into());
+        }
         c
     }
 
@@ -97,6 +151,11 @@ impl Config {
             database_url: "sqlite::memory:".into(),
             cookie_secure: false,
             argon2: Argon2Params::TEST_ONLY,
+            emulation: true,
+            master_key_path: None,
+            cpu_cores: 16.0,
+            restart_delay: Duration::from_millis(200),
+            boot_spacing: Duration::ZERO,
             ..Self::production_defaults()
         }
     }

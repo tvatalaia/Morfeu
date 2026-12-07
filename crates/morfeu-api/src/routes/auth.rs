@@ -313,6 +313,7 @@ pub async fn change_password(
             field: "new_password".into(),
             code: "SAME_AS_CURRENT".into(),
             message: "A nova senha precisa ser diferente da atual".into(),
+            ..crate::error::FieldError::default()
         });
     }
     if !errors.is_empty() {

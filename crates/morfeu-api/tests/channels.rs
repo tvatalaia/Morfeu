@@ -1,0 +1,817 @@
+//! Canais de ponta a ponta com workers reais em emulação (marco M5).
+//! Os testes que põem canais no ar rodam um de cada vez (trava global).
+#![allow(clippy::unwrap_used, clippy::expect_used)]
+mod common;
+
+use std::net::UdpSocket;
+use std::sync::atomic::{AtomicU16, Ordering};
+use std::time::{Duration, Instant};
+
+use axum::body::Body;
+use axum::http::{Method, Request};
+use common::*;
+use serde_json::{json, Value};
+
+static SERIAL: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+static PORT: AtomicU16 = AtomicU16::new(15_400);
+
+async fn serial() -> tokio::sync::MutexGuard<'static, ()> {
+    SERIAL.lock().await
+}
+
+fn port() -> u16 {
+    PORT.fetch_add(1, Ordering::SeqCst)
+}
+
+/// Encoder 640x360 com saída UDP local.
+fn channel(name: &str, sdi: u8, udp_port: u16) -> Value {
+    json!({
+        "name": name, "type": "encoder", "input": {"kind": "sdi", "sdi_port_id": format!("decklink:0:{sdi}")},
+        "config": {
+            "video": {"codec": "h264", "profile": "high", "width": 640, "height": 360, "fps": "30000/1001",
+                      "bitrate_kbps": 1500, "gop_frames": 30},
+            "audio": [{"pairs": [1], "codec": "aac_lc", "bitrate_kbps": 128, "lang": "por", "pid": 258}],
+            "ts": {"service_id": 1, "pmt_pid": 256, "pcr_pid": 257, "video_pid": 257, "mux_rate_kbps": 2000}},
+        "outputs": [{"name": "Mux", "kind": "udp", "udp": {"address": "127.0.0.1", "port": udp_port}}]
+    })
+}
+
+async fn create(app: &TestApp, auth: &Auth, body: Value) -> String {
+    let r = app.post("/api/v1/channels", body, auth).await;
+    r.expect(201);
+    r.json["id"].as_str().unwrap().to_string()
+}
+
+async fn status(app: &TestApp, auth: &Auth, id: &str) -> Value {
+    app.get(&format!("/api/v1/channels/{id}/status"), auth)
+        .await
+        .json
+}
+
+async fn wait_state(app: &TestApp, auth: &Auth, id: &str, want: &str, secs: u64) -> Value {
+    let end = Instant::now() + Duration::from_secs(secs);
+    loop {
+        let s = status(app, auth, id).await;
+        if s["state"] == want {
+            return s;
+        }
+        assert!(Instant::now() < end, "esperava {want}, está em {s}");
+        tokio::time::sleep(Duration::from_millis(150)).await;
+    }
+}
+
+async fn action(app: &TestApp, auth: &Auth, id: &str, act: &str, body: Option<Value>) -> Resp {
+    app.call(
+        Method::POST,
+        &format!("/api/v1/channels/{id}/actions/{act}"),
+        body,
+        auth,
+    )
+    .await
+}
+
+async fn with_if_match(
+    app: &TestApp,
+    auth: &Auth,
+    m: Method,
+    path: &str,
+    body: Option<Value>,
+    etag: &str,
+) -> Resp {
+    let Auth::Session(s) = auth else { panic!() };
+    let mut b = Request::builder()
+        .method(m)
+        .uri(path)
+        .header("cookie", &s.cookie)
+        .header("x-morfeu-csrf", &s.csrf)
+        .header("if-match", etag);
+    let req = if let Some(v) = body {
+        b.header("content-type", "application/json")
+            .body(Body::from(v.to_string()))
+    } else {
+        b = b.header("content-length", "0");
+        b.body(Body::empty())
+    };
+    app.send(req.unwrap()).await
+}
+
+fn received_bytes(sock: &UdpSocket, secs: f64) -> usize {
+    sock.set_read_timeout(Some(Duration::from_millis(200)))
+        .unwrap();
+    let end = Instant::now() + Duration::from_secs_f64(secs);
+    let mut buf = vec![0u8; 65_536];
+    let mut n = 0;
+    while Instant::now() < end {
+        if let Ok(k) = sock.recv(&mut buf) {
+            n += k;
+        }
+    }
+    n
+}
+
+fn kill(pid: u64) {
+    std::process::Command::new("kill")
+        .arg("-9")
+        .arg(pid.to_string())
+        .status()
+        .unwrap();
+}
+
+// ------------------------------------------------------------ cadastro (sem worker)
+
+#[tokio::test]
+async fn criar_canal_le_com_etag_e_nunca_devolve_o_segredo() {
+    let app = TestApp::new().await;
+    let admin = app.admin().await;
+    let mut body = channel("Programa", 0, port());
+    body["outputs"].as_array_mut().unwrap().push(json!({"name": "Parceiro", "kind": "srt",
+        "srt": {"mode": "caller", "address": "200.1.2.3", "port": 9000, "passphrase": {"value": "senha-de-teste-9876"}}}));
+
+    let r = app.post("/api/v1/channels", body, &admin).await;
+
+    r.expect(201);
+    assert_eq!(r.headers["etag"], "\"1\"");
+    let id = r.json["id"].as_str().unwrap();
+    assert_eq!(r.json["status"]["state"], "stopped");
+    assert!(r.json["outputs"][1]["id"].is_string(), "saídas ganham id");
+    assert_eq!(
+        r.json["outputs"][1]["srt"]["passphrase"],
+        json!({"set": true, "last4": "9876"})
+    );
+    let got = app.get(&format!("/api/v1/channels/{id}"), &admin).await;
+    assert!(!got.text.contains("senha-de-teste"));
+    let dump: Vec<String> = sqlx::query_scalar("SELECT COALESCE(after,'') FROM audit_log")
+        .fetch_all(&app.st.db)
+        .await
+        .unwrap();
+    assert!(
+        dump.iter().all(|a| !a.contains("senha-de-teste")),
+        "segredo na auditoria"
+    );
+    let raw: Vec<Vec<u8>> = sqlx::query_scalar("SELECT ciphertext FROM secret")
+        .fetch_all(&app.st.db)
+        .await
+        .unwrap();
+    assert_eq!(raw.len(), 1);
+    assert!(
+        !raw[0].windows(5).any(|w| w == b"senha"),
+        "segredo em claro no banco"
+    );
+}
+
+#[tokio::test]
+async fn validacao_conflito_e_porta_inexistente() {
+    let app = TestApp::new().await;
+    let admin = app.admin().await;
+    let mut bad = channel("Ruim", 0, port());
+    bad["config"]["video"]["bitrate_kbps"] = json!(100);
+    let r = app.post("/api/v1/channels", bad, &admin).await;
+    r.expect(422);
+    assert_eq!(r.json["errors"][0]["field"], "video.bitrate_kbps");
+    assert_eq!(r.json["errors"][0]["min"], 150.0);
+
+    let first = create(&app, &admin, channel("Programa", 0, port())).await;
+    let r = app
+        .post("/api/v1/channels", channel("Outro", 0, port()), &admin)
+        .await;
+    r.expect(409);
+    assert_eq!(r.code(), "CONFLICT_SDI_PORT");
+    assert_eq!(r.json["conflicting_channel"], first);
+    assert_eq!(r.json["field"], "input.sdi_port_id");
+
+    let r = app
+        .post("/api/v1/channels", channel("Fantasma", 9, port()), &admin)
+        .await;
+    r.expect(422);
+    assert_eq!(r.json["errors"][0]["code"], "NOT_FOUND");
+
+    let dup = app
+        .post("/api/v1/channels", channel("Programa", 1, port()), &admin)
+        .await;
+    dup.expect(422);
+    assert!(dup.text.contains("DUPLICATE"));
+}
+
+#[tokio::test]
+async fn validate_nao_salva_e_avisa_capacidade() {
+    let app = TestApp::with(|c| c.cpu_cores = 0.5).await;
+    let admin = app.admin().await;
+    let r = app
+        .post("/api/v1/channels/validate", channel("X", 0, port()), &admin)
+        .await;
+    r.expect(200);
+    assert!(r.json["capacity_warning"]
+        .as_str()
+        .unwrap()
+        .starts_with("CPU insuficiente"));
+    assert_eq!(
+        app.get("/api/v1/channels", &admin).await.json["items"],
+        json!([])
+    );
+}
+
+#[tokio::test]
+async fn patch_com_if_match_mantem_ou_troca_o_segredo() {
+    let app = TestApp::new().await;
+    let admin = app.admin().await;
+    let mut body = channel("Programa", 0, port());
+    body["outputs"].as_array_mut().unwrap().push(json!({"name": "P", "kind": "srt",
+        "srt": {"mode": "caller", "address": "200.1.2.3", "port": 9000, "passphrase": {"value": "primeira-senha-1111"}}}));
+    let id = create(&app, &admin, body).await;
+    let path = format!("/api/v1/channels/{id}");
+    let cur = app.get(&path, &admin).await.json;
+
+    let r = with_if_match(
+        &app,
+        &admin,
+        Method::PATCH,
+        &path,
+        Some(json!({"name": "Programa 2"})),
+        "\"9\"",
+    )
+    .await;
+    r.expect(412);
+
+    // devolver o campo mascarado mantém o segredo salvo
+    let outs = cur["outputs"].clone();
+    let r = with_if_match(
+        &app,
+        &admin,
+        Method::PATCH,
+        &path,
+        Some(json!({"name": "Programa 2", "outputs": outs})),
+        "\"1\"",
+    )
+    .await;
+    r.expect(200);
+    assert_eq!(r.json["outputs"][1]["srt"]["passphrase"]["last4"], "1111");
+    assert_eq!(r.headers["etag"], "\"2\"");
+
+    let mut outs2 = r.json["outputs"].clone();
+    outs2[1]["srt"]["passphrase"] = json!({"value": "segunda-senha-2222"});
+    let r = with_if_match(
+        &app,
+        &admin,
+        Method::PATCH,
+        &path,
+        Some(json!({"outputs": outs2})),
+        "\"2\"",
+    )
+    .await;
+    r.expect(200);
+    assert_eq!(r.json["outputs"][1]["srt"]["passphrase"]["last4"], "2222");
+
+    let r = with_if_match(&app, &admin, Method::PATCH, &path, Some(json!({"outputs": [{"id": "inventado", "name": "x", "kind": "udp", "udp": {"address": "127.0.0.1", "port": 9}}]})), "\"3\"").await;
+    r.expect(422);
+}
+
+#[tokio::test]
+async fn perfis_somente_leitura_e_operador() {
+    let app = TestApp::new().await;
+    let admin = app.admin().await;
+    let viewer = app.user(&admin, "leitor", "viewer").await;
+    let id = create(&app, &admin, channel("Programa", 0, port())).await;
+
+    app.get("/api/v1/channels", &viewer).await.expect(200);
+    app.get(&format!("/api/v1/channels/{id}/status"), &viewer)
+        .await
+        .expect(200);
+    app.post("/api/v1/channels", channel("X", 1, port()), &viewer)
+        .await
+        .expect(403);
+    action(&app, &viewer, &id, "start", None).await.expect(403);
+    let thumb = app
+        .get(&format!("/api/v1/channels/{id}/thumbnail.jpg"), &viewer)
+        .await;
+    thumb.expect(404);
+}
+
+// ------------------------------------------------------------ no ar (com worker)
+
+#[tokio::test]
+async fn ciclo_iniciar_no_ar_parar_com_confirmacao_e_excluir() {
+    let _g = serial().await;
+    let app = TestApp::new().await;
+    let admin = app.admin().await;
+    let p = port();
+    let sock = UdpSocket::bind(("127.0.0.1", p)).unwrap();
+    let id = create(&app, &admin, channel("Programa", 0, p)).await;
+
+    let r = action(&app, &admin, &id, "start", None).await;
+    r.expect(200);
+    let s = wait_state(&app, &admin, &id, "on_air", 10).await;
+    assert!(s["pid"].as_u64().is_some());
+    assert!(
+        received_bytes(&sock, 1.5) > 200_000,
+        "TS não chegou pelo UDP"
+    );
+    action(&app, &admin, &id, "start", None).await.expect(200); // idempotente
+
+    let thumb = app
+        .get(&format!("/api/v1/channels/{id}/thumbnail.jpg"), &admin)
+        .await;
+    thumb.expect(200);
+    assert_eq!(thumb.headers["content-type"], "image/jpeg");
+
+    let path = format!("/api/v1/channels/{id}");
+    with_if_match(&app, &admin, Method::DELETE, &path, None, "\"1\"")
+        .await
+        .expect(409);
+    let no = action(&app, &admin, &id, "stop", None).await;
+    no.expect(422);
+    assert_eq!(no.json["errors"][0]["code"], "CONFIRMATION_REQUIRED");
+    let ok = action(
+        &app,
+        &admin,
+        &id,
+        "stop",
+        Some(json!({"confirm_name": "Programa"})),
+    )
+    .await;
+    ok.expect(200);
+    assert_eq!(ok.json["state"], "stopped");
+    action(&app, &admin, &id, "stop", None).await.expect(200); // idempotente
+
+    with_if_match(&app, &admin, Method::DELETE, &path, None, "\"1\"")
+        .await
+        .expect(204);
+    create(&app, &admin, channel("Reusa a porta", 0, port())).await; // porta SDI liberada
+    let actions = app.audit_actions().await;
+    for a in [
+        "channel.create",
+        "channel.start",
+        "channel.stop",
+        "channel.delete",
+    ] {
+        assert!(actions.contains(&a.to_string()), "{a}");
+    }
+}
+
+#[tokio::test]
+async fn canal_protegido_so_engenharia_para() {
+    let _g = serial().await;
+    let app = TestApp::new().await;
+    let admin = app.admin().await;
+    let op = app.user(&admin, "operador", "operator").await;
+    let eng = app.user(&admin, "engenharia", "engineering").await;
+    let mut body = channel("Principal", 0, port());
+    body["protected"] = json!(true);
+    let id = create(&app, &admin, body).await;
+    action(&app, &op, &id, "start", None).await.expect(200);
+    wait_state(&app, &admin, &id, "on_air", 10).await;
+
+    let r = action(
+        &app,
+        &op,
+        &id,
+        "stop",
+        Some(json!({"confirm_name": "Principal"})),
+    )
+    .await;
+    r.expect(403);
+    assert_eq!(r.code(), "CHANNEL_PROTECTED");
+    action(
+        &app,
+        &eng,
+        &id,
+        "stop",
+        Some(json!({"confirm_name": "Principal"})),
+    )
+    .await
+    .expect(200);
+}
+
+#[tokio::test]
+async fn watchdog_reinicia_o_worker_que_morre() {
+    let _g = serial().await;
+    let app = TestApp::new().await;
+    let admin = app.admin().await;
+    let id = create(&app, &admin, channel("Programa", 0, port())).await;
+    action(&app, &admin, &id, "start", None).await.expect(200);
+    let s = wait_state(&app, &admin, &id, "on_air", 10).await;
+    let pid = s["pid"].as_u64().unwrap();
+
+    kill(pid);
+
+    // espera um processo novo no ar (logo após o kill, a API ainda pode mostrar o antigo)
+    let end = Instant::now() + Duration::from_secs(10);
+    let back = loop {
+        let s = status(&app, &admin, &id).await;
+        if s["state"] == "on_air" && s["pid"].as_u64().is_some_and(|p| p != pid) {
+            break s;
+        }
+        assert!(Instant::now() < end, "não voltou: {s}");
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    };
+    assert_eq!(back["restarts"], 1);
+    action(
+        &app,
+        &admin,
+        &id,
+        "stop",
+        Some(json!({"confirm_name": "Programa"})),
+    )
+    .await
+    .expect(200);
+}
+
+#[tokio::test]
+async fn watchdog_desiste_apos_o_limite_de_falhas() {
+    let _g = serial().await;
+    let app = TestApp::with(|c| c.max_failures = 3).await;
+    let admin = app.admin().await;
+    let id = create(&app, &admin, channel("Programa", 0, port())).await;
+    action(&app, &admin, &id, "start", None).await.expect(200);
+
+    let mut last = 0;
+    for _ in 0..3 {
+        let end = Instant::now() + Duration::from_secs(10);
+        let pid = loop {
+            let s = status(&app, &admin, &id).await;
+            if let Some(p) = s["pid"]
+                .as_u64()
+                .filter(|p| *p != last && s["state"] == "on_air")
+            {
+                break p;
+            }
+            assert!(Instant::now() < end, "não voltou: {s}");
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        };
+        kill(pid);
+        last = pid;
+    }
+
+    let f = wait_state(&app, &admin, &id, "failed", 5).await;
+    assert!(
+        f["reason"].as_str().unwrap().contains("worker terminou"),
+        "{f}"
+    );
+}
+
+#[tokio::test]
+async fn falha_deterministica_vai_direto_para_failed_com_o_motivo() {
+    let _g = serial().await;
+    let app = TestApp::new().await;
+    let admin = app.admin().await;
+    let mut body = channel("HE-AAC", 0, port());
+    body["config"]["audio"][0]["codec"] = json!("he_aac_v1");
+    body["config"]["audio"][0]["bitrate_kbps"] = json!(64);
+    let id = create(&app, &admin, body).await;
+
+    action(&app, &admin, &id, "start", None).await.expect(200);
+
+    let f = wait_state(&app, &admin, &id, "failed", 10).await;
+    assert!(f["reason"].as_str().unwrap().contains("fdkaacenc"), "{f}");
+    assert_eq!(f["restarts"], 0, "erro de montagem não é repetido");
+}
+
+#[tokio::test]
+async fn apply_aplica_e_restart_required_some() {
+    let _g = serial().await;
+    let app = TestApp::new().await;
+    let admin = app.admin().await;
+    let id = create(&app, &admin, channel("Programa", 0, port())).await;
+    action(&app, &admin, &id, "start", None).await.expect(200);
+    wait_state(&app, &admin, &id, "on_air", 10).await;
+    let path = format!("/api/v1/channels/{id}");
+    tokio::time::sleep(Duration::from_millis(300)).await; // 'applied' é gravado após entrar no ar
+
+    let mut cfg = app.get(&path, &admin).await.json["config"].clone();
+    cfg["video"]["bitrate_kbps"] = json!(1200);
+    let r = with_if_match(
+        &app,
+        &admin,
+        Method::PATCH,
+        &path,
+        Some(json!({"config": cfg})),
+        "\"1\"",
+    )
+    .await;
+    r.expect(200);
+    assert_eq!(r.json["restart_required"], true);
+
+    action(&app, &admin, &id, "apply", None).await.expect(200);
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let after = app.get(&path, &admin).await;
+    assert_eq!(after.json["status"]["state"], "on_air");
+    assert_eq!(after.json["restart_required"], false);
+    action(
+        &app,
+        &admin,
+        &id,
+        "stop",
+        Some(json!({"confirm_name": "Programa"})),
+    )
+    .await
+    .expect(200);
+}
+
+#[tokio::test]
+async fn apply_rejeitado_volta_para_a_configuracao_anterior() {
+    let _g = serial().await;
+    let app = TestApp::new().await;
+    let admin = app.admin().await;
+    let id = create(&app, &admin, channel("Programa", 0, port())).await;
+    action(&app, &admin, &id, "start", None).await.expect(200);
+    wait_state(&app, &admin, &id, "on_air", 10).await;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let path = format!("/api/v1/channels/{id}");
+
+    let mut cfg = app.get(&path, &admin).await.json["config"].clone();
+    cfg["audio"][0]["codec"] = json!("he_aac_v1"); // passa na validação, falha no worker
+    cfg["audio"][0]["bitrate_kbps"] = json!(64);
+    with_if_match(
+        &app,
+        &admin,
+        Method::PATCH,
+        &path,
+        Some(json!({"config": cfg})),
+        "\"1\"",
+    )
+    .await
+    .expect(200);
+
+    let r = action(&app, &admin, &id, "apply", None).await;
+
+    r.expect(409);
+    assert_eq!(r.code(), "CONFIG_REJECTED");
+    assert!(
+        r.json["detail"].as_str().unwrap().contains("fdkaacenc"),
+        "{}",
+        r.text
+    );
+    let now = app.get(&path, &admin).await.json;
+    assert_eq!(
+        now["config"]["audio"][0]["codec"], "aac_lc",
+        "configuração anterior restaurada"
+    );
+    assert_eq!(now["status"]["state"], "on_air");
+    assert!(app
+        .audit_actions()
+        .await
+        .contains(&"channel.config_rejected".to_string()));
+    action(
+        &app,
+        &admin,
+        &id,
+        "stop",
+        Some(json!({"confirm_name": "Programa"})),
+    )
+    .await
+    .expect(200);
+}
+
+#[tokio::test]
+async fn retomada_no_boot_e_hardware_ausente() {
+    let _g = serial().await;
+    let app = TestApp::new().await;
+    let admin = app.admin().await;
+    sqlx::query("INSERT INTO sdi_port (id, device_index, port_index, model, present, last_seen_at) VALUES ('decklink:1:0', 1, 0, 'teste', 0, 'x')")
+        .execute(&app.st.db).await.unwrap();
+    let a = create(&app, &admin, channel("Programa", 0, port())).await;
+    let b = create(
+        &app,
+        &admin,
+        channel("Sem placa", 0, port()).tap_sdi("decklink:1:0"),
+    )
+    .await;
+    let c = create(&app, &admin, channel("Parado", 2, port())).await;
+    action(&app, &admin, &a, "start", None).await.expect(200);
+    wait_state(&app, &admin, &a, "on_air", 10).await;
+    sqlx::query("UPDATE channel SET desired_state = 'running' WHERE id = ?")
+        .bind(&b)
+        .execute(&app.st.db)
+        .await
+        .unwrap();
+
+    // "desliga" o servidor: os workers param, o estado desejado fica no banco
+    app.st.manager.stop_all().await;
+    assert_eq!(status(&app, &admin, &a).await["state"], "stopped");
+
+    let n = morfeu_api::routes::channels::resume_on_boot(&app.st)
+        .await
+        .unwrap();
+
+    assert_eq!(n, 1);
+    wait_state(&app, &admin, &a, "on_air", 10).await;
+    let sb = status(&app, &admin, &b).await;
+    assert_eq!(sb["state"], "failed");
+    assert!(sb["reason"]
+        .as_str()
+        .unwrap()
+        .starts_with("HARDWARE_AUSENTE"));
+    assert_eq!(status(&app, &admin, &c).await["state"], "stopped");
+    assert!(app
+        .audit_actions()
+        .await
+        .contains(&"system.boot_resume".to_string()));
+    app.st.manager.stop_all().await;
+}
+
+trait TapSdi {
+    fn tap_sdi(self, port: &str) -> Self;
+}
+impl TapSdi for Value {
+    fn tap_sdi(mut self, port: &str) -> Self {
+        self["input"]["sdi_port_id"] = json!(port);
+        self
+    }
+}
+
+#[tokio::test]
+async fn sem_capacidade_o_inicio_e_recusado() {
+    let app = TestApp::with(|c| c.cpu_cores = 0.5).await;
+    let admin = app.admin().await;
+    let id = create(&app, &admin, channel("Programa", 0, port())).await;
+    let r = action(&app, &admin, &id, "start", None).await;
+    r.expect(422);
+    assert_eq!(r.json["errors"][0]["code"], "CAPACITY_EXCEEDED");
+    assert_eq!(r.json["resource"], "cpu");
+}
+
+// ------------------------------------------------------------ slate
+
+fn multipart(name: Option<&str>, file: Option<(&str, &[u8])>) -> (String, Vec<u8>) {
+    let boundary = "----morfeu-teste";
+    let mut body = Vec::new();
+    if let Some(n) = name {
+        body.extend(
+            format!("--{boundary}\r\nContent-Disposition: form-data; name=\"name\"\r\n\r\n{n}\r\n")
+                .as_bytes(),
+        );
+    }
+    if let Some((fname, data)) = file {
+        body.extend(format!("--{boundary}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"{fname}\"\r\nContent-Type: application/octet-stream\r\n\r\n").as_bytes());
+        body.extend_from_slice(data);
+        body.extend(b"\r\n");
+    }
+    body.extend(format!("--{boundary}--\r\n").as_bytes());
+    (format!("multipart/form-data; boundary={boundary}"), body)
+}
+
+async fn upload(
+    app: &TestApp,
+    auth: &Auth,
+    name: Option<&str>,
+    file: Option<(&str, &[u8])>,
+) -> Resp {
+    let Auth::Session(s) = auth else { panic!() };
+    let (ct, body) = multipart(name, file);
+    let req = Request::builder()
+        .method(Method::POST)
+        .uri("/api/v1/slates")
+        .header("cookie", &s.cookie)
+        .header("x-morfeu-csrf", &s.csrf)
+        .header("content-type", ct)
+        .body(Body::from(body))
+        .unwrap();
+    app.send(req).await
+}
+
+fn png(w: u32, h: u32) -> Vec<u8> {
+    let img = image::RgbImage::from_fn(w, h, |x, _| {
+        image::Rgb([u8::try_from(x % 256).unwrap(), 40, 160])
+    });
+    let mut out = std::io::Cursor::new(Vec::new());
+    img.write_to(&mut out, image::ImageFormat::Png).unwrap();
+    out.into_inner()
+}
+
+#[tokio::test]
+async fn slate_recodificado_tipos_recusados_e_em_uso() {
+    let _g = serial().await;
+    let app = TestApp::new().await;
+    let admin = app.admin().await;
+
+    let r = upload(
+        &app,
+        &admin,
+        Some("Logo"),
+        Some(("logo.png", &png(640, 360))),
+    )
+    .await;
+    r.expect(201);
+    let slate = r.json["id"].as_str().unwrap().to_string();
+    assert_eq!(
+        (r.json["width"].as_u64(), r.json["height"].as_u64()),
+        (Some(640), Some(360))
+    );
+
+    let fake = upload(
+        &app,
+        &admin,
+        Some("Falso"),
+        Some(("x.png", b"isto nao e uma imagem")),
+    )
+    .await;
+    fake.expect(415);
+    let broken = upload(
+        &app,
+        &admin,
+        Some("Quebrado"),
+        Some(("x.png", &[0x89, b'P', b'N', b'G', 1, 2, 3])),
+    )
+    .await;
+    broken.expect(415);
+    upload(&app, &admin, None, Some(("x.png", &png(8, 8))))
+        .await
+        .expect(422);
+    let big = vec![0u8; 11 * 1024 * 1024];
+    let r = upload(&app, &admin, Some("Grande"), Some(("g.png", &big))).await;
+    assert_eq!(r.status, 413, "{}", r.text);
+
+    let mut body = channel("Com slate", 0, port());
+    body["slate_id"] = json!(slate);
+    let id = create(&app, &admin, body).await;
+    action(&app, &admin, &id, "start", None).await.expect(200);
+    wait_state(&app, &admin, &id, "on_air", 10).await;
+    let del = app
+        .call(
+            Method::DELETE,
+            &format!("/api/v1/slates/{slate}"),
+            None,
+            &admin,
+        )
+        .await;
+    del.expect(409);
+    assert_eq!(del.code(), "SLATE_IN_USE");
+    action(
+        &app,
+        &admin,
+        &id,
+        "stop",
+        Some(json!({"confirm_name": "Com slate"})),
+    )
+    .await
+    .expect(200);
+}
+
+// ------------------------------------------------------------ WebSocket
+
+#[tokio::test]
+async fn websocket_entrega_o_estado_ao_vivo() {
+    use futures_util::{SinkExt, StreamExt};
+    use tokio_tungstenite::tungstenite::{client::IntoClientRequest, Message};
+
+    let _g = serial().await;
+    let app = TestApp::new().await;
+    let admin = app.admin().await;
+    let id = create(&app, &admin, channel("Programa", 0, port())).await;
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let router = app.router();
+    tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+
+    let Auth::Session(s) = &admin else { panic!() };
+    let mut req = format!("ws://{addr}/api/v1/ws")
+        .into_client_request()
+        .unwrap();
+    req.headers_mut()
+        .insert("cookie", s.cookie.parse().unwrap());
+    let (mut ws, _) = tokio_tungstenite::connect_async(req).await.unwrap();
+    ws.send(Message::Text(
+        json!({"type": "subscribe", "topics": [format!("channel:{id}")]})
+            .to_string()
+            .into(),
+    ))
+    .await
+    .unwrap();
+
+    action(&app, &admin, &id, "start", None).await.expect(200);
+
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let mut saw_on_air = false;
+    let mut saw_metrics = false;
+    while Instant::now() < deadline && !(saw_on_air && saw_metrics) {
+        let Ok(Some(Ok(Message::Text(t)))) =
+            tokio::time::timeout(Duration::from_secs(2), ws.next()).await
+        else {
+            continue;
+        };
+        let v: Value = serde_json::from_str(&t).unwrap();
+        if v["type"] == "ping" {
+            continue;
+        }
+        assert_eq!(v["type"], "channel.status");
+        assert_eq!(v["channel_id"], id);
+        saw_on_air |= v["state"] == "on_air";
+        saw_metrics |= v["metrics"]["fps"].as_f64().is_some_and(|f| f > 20.0);
+    }
+    assert!(
+        saw_on_air && saw_metrics,
+        "on_air={saw_on_air} metrics={saw_metrics}"
+    );
+    action(
+        &app,
+        &admin,
+        &id,
+        "stop",
+        Some(json!({"confirm_name": "Programa"})),
+    )
+    .await
+    .expect(200);
+
+    // sem login, o WebSocket é recusado
+    let anon = tokio_tungstenite::connect_async(format!("ws://{addr}/api/v1/ws")).await;
+    assert!(anon.is_err());
+}

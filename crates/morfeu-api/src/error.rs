@@ -10,7 +10,7 @@ use serde_json::{Map, Value};
 pub const PROBLEM_JSON: &str = "application/problem+json";
 
 /// Problema num campo (mesmo formato de `morfeu_core::validation::FieldIssue`).
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Default, Serialize)]
 pub struct FieldError {
     /// Campo.
     pub field: String,
@@ -18,6 +18,12 @@ pub struct FieldError {
     pub code: String,
     /// Mensagem.
     pub message: String,
+    /// Limite inferior.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub min: Option<f64>,
+    /// Limite superior.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub max: Option<f64>,
 }
 
 /// Erro da API. O conteúdo fica numa `Box` para o `Result` das rotas continuar pequeno.
@@ -120,6 +126,36 @@ impl ApiError {
         )
         .detail("Envie o cabeçalho X-Morfeu-CSRF recebido no login")
     }
+    /// 403: canal protegido.
+    #[must_use]
+    pub fn channel_protected() -> Self {
+        Self::new(
+            StatusCode::FORBIDDEN,
+            "CHANNEL_PROTECTED",
+            "Canal protegido",
+        )
+        .detail("Este canal está protegido: só Engenharia ou Admin pode pará-lo")
+    }
+    /// 413.
+    #[must_use]
+    pub fn payload_too_large(d: impl Into<String>) -> Self {
+        Self::new(
+            StatusCode::PAYLOAD_TOO_LARGE,
+            "PAYLOAD_TOO_LARGE",
+            "Arquivo grande demais",
+        )
+        .detail(d)
+    }
+    /// 415.
+    #[must_use]
+    pub fn unsupported_media(d: impl Into<String>) -> Self {
+        Self::new(
+            StatusCode::UNSUPPORTED_MEDIA_TYPE,
+            "UNSUPPORTED_MEDIA_TYPE",
+            "Tipo de conteúdo não aceito",
+        )
+        .detail(d)
+    }
     /// 404.
     #[must_use]
     pub fn not_found() -> Self {
@@ -178,6 +214,7 @@ impl ApiError {
             field: field.into(),
             code: code.into(),
             message: message.into(),
+            ..FieldError::default()
         }])
     }
     /// 423.

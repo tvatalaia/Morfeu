@@ -69,6 +69,7 @@ pub async fn create(
             field: f.into(),
             code: c.into(),
             message: m,
+            ..FieldError::default()
         });
     };
     if b.name.trim().is_empty() || b.name.chars().count() > 64 {
