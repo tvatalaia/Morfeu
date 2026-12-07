@@ -276,11 +276,11 @@ export default function Mpts() {
                 <div className="row">
                   {m.status.state === "stopped" ? (
                     <button className="btn primary" onClick={() => void act(m, "start")}>
-                      Pôr no ar
+                      Iniciar
                     </button>
                   ) : (
                     <button className="btn danger" onClick={() => setStopping(m)}>
-                      Tirar do ar
+                      Parar
                     </button>
                   )}
                   {canWrite && (
@@ -333,8 +333,8 @@ export default function Mpts() {
         <Confirm
           open
           onOpenChange={(v) => !v && setStopping(null)}
-          title={`Tirar ${stopping.name} do ar?`}
-          actionLabel="Tirar do ar"
+          title={`Parar ${stopping.name}?`}
+          actionLabel="Parar MPTS"
           danger
           onConfirm={async () => {
             await act(stopping, "stop");

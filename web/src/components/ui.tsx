@@ -75,15 +75,21 @@ export function TextField(
 export function ErrorNotice({ error }: { error: unknown }) {
   if (!error) return null;
   const fieldErrors = error instanceof ApiError ? error.errors : [];
+  // um problema só: a mensagem dele é mais útil que o resumo ("1 campo inválido")
+  if (fieldErrors.length === 1) {
+    return (
+      <div className="notice error" role="alert">
+        <strong>{fieldErrors[0].message}</strong>
+      </div>
+    );
+  }
   return (
     <div className="notice error" role="alert">
       <strong>{errorText(error)}</strong>
       {fieldErrors.length > 1 && (
         <ul>
           {fieldErrors.map((e) => (
-            <li key={e.field + e.code}>
-              {e.field}: {e.message}
-            </li>
+            <li key={e.field + e.code}>{e.message}</li>
           ))}
         </ul>
       )}
@@ -238,7 +244,8 @@ export function Meter({ dbfs, label }: { dbfs: number; label: string }) {
       aria-valuemax={0}
       aria-valuenow={Math.round(clamped)}
     >
-      <div className="meter-fill" style={{ height: `${pct}%` }} />
+      {/* a escala de cores fica fixa no medidor; a capa esconde o que está acima do nível */}
+      <div className="meter-cover" style={{ height: `${100 - pct}%` }} />
       <div className="meter-ref" aria-hidden="true" />
       <span className="meter-label num">{label}</span>
     </div>

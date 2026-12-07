@@ -600,6 +600,773 @@ export interface paths {
                     content: {
                         "application/json": {
                             items: components["schemas"]["Alarm"][];
+                            unacknowledged: number;
+                        };
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/alarms/history": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Histórico de alarmes, mais recentes primeiro */
+        get: {
+            parameters: {
+                query?: {
+                    channel_id?: string;
+                    code?: string;
+                    severity?: components["schemas"]["Severity"];
+                    from?: string;
+                    to?: string;
+                    limit?: number;
+                    cursor?: string;
+                };
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Página do histórico */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            items: components["schemas"]["Alarm"][];
+                            next_cursor: string | null;
+                        };
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/alarms/{alarm_id}/actions/ack": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                alarm_id: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Reconhecer um alarme (idempotente) */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    alarm_id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Alarme reconhecido */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Alarm"];
+                    };
+                };
+                404: components["responses"]["Problem"];
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/alarm-definitions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Regras dos alarmes */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Regras */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            items: components["schemas"]["AlarmDefinition"][];
+                        };
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/alarm-definitions/{code}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                code: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** Alterar severidade, limite, persistência ou ativação (vale na hora) */
+        patch: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    code: string;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": {
+                        severity?: components["schemas"]["Severity"];
+                        threshold?: number | null;
+                        persistence_ms?: number;
+                        clear_persistence_ms?: number;
+                        enabled?: boolean;
+                    };
+                };
+            };
+            responses: {
+                /** @description Regra alterada */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["AlarmDefinition"];
+                    };
+                };
+                422: components["responses"]["Problem"];
+            };
+        };
+        trace?: never;
+    };
+    "/notification-targets": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Destinos de notificação */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Destinos */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            items: components["schemas"]["NotificationTarget"][];
+                        };
+                    };
+                };
+            };
+        };
+        put?: never;
+        /** Criar destino (webhook ou trap SNMP) */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["NotificationTargetWrite"];
+                };
+            };
+            responses: {
+                /** @description Destino criado */
+                201: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["NotificationTarget"];
+                    };
+                };
+                422: components["responses"]["Problem"];
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/notification-targets/{target_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                target_id: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Remover destino */
+        delete: {
+            parameters: {
+                query?: never;
+                header: {
+                    "If-Match": components["parameters"]["IfMatch"];
+                };
+                path: {
+                    target_id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Removido */
+                204: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        options?: never;
+        head?: never;
+        /** Alterar destino (secret null apaga o segredo do webhook) */
+        patch: {
+            parameters: {
+                query?: never;
+                header: {
+                    "If-Match": components["parameters"]["IfMatch"];
+                };
+                path: {
+                    target_id: string;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["NotificationTargetWrite"];
+                };
+            };
+            responses: {
+                /** @description Destino alterado */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["NotificationTarget"];
+                    };
+                };
+            };
+        };
+        trace?: never;
+    };
+    "/notification-targets/{target_id}/actions/test": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                target_id: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Enviar uma notificação TESTE agora */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    target_id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Resultado do envio */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            ok: boolean;
+                            detail?: string;
+                            error?: string;
+                            delivery_id: string;
+                        };
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/presets": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Presets */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Presets */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            items: components["schemas"]["Preset"][];
+                        };
+                    };
+                };
+            };
+        };
+        put?: never;
+        /** Criar preset */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": {
+                        name: string;
+                        type: components["schemas"]["ChannelType"];
+                        body: components["schemas"]["PresetBody"];
+                    };
+                };
+            };
+            responses: {
+                /** @description Preset criado */
+                201: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Preset"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/channels/{channel_id}/actions/save-as-preset": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                channel_id: components["parameters"]["ChannelId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Criar preset a partir do canal (sem segredos e sem entrada) */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    channel_id: components["parameters"]["ChannelId"];
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": {
+                        name: string;
+                    };
+                };
+            };
+            responses: {
+                /** @description Preset criado */
+                201: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Preset"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/config/export": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Exportar canais, presets e MPTS (sem segredos) */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Documento de configuração */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            schema_version: number;
+                            channels?: Record<string, never>[];
+                            presets?: Record<string, never>[];
+                            muxes?: Record<string, never>[];
+                        };
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/config/import": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Importar a configuração exportada (dry_run=true simula) */
+        post: {
+            parameters: {
+                query?: {
+                    dry_run?: boolean;
+                };
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": Record<string, never>;
+                };
+            };
+            responses: {
+                /** @description Plano (ou resultado) da importação */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            dry_run: boolean;
+                            created: number;
+                            items: {
+                                /** @enum {string} */
+                                type: "channel" | "preset" | "mux";
+                                name: string;
+                                /** @enum {string} */
+                                action: "create" | "skip" | "error" | "manual";
+                                messages: string[];
+                            }[];
+                        };
+                    };
+                };
+                422: components["responses"]["Problem"];
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/muxes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** MPTS */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description MPTS */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            items: components["schemas"]["Mux"][];
+                        };
+                    };
+                };
+            };
+        };
+        put?: never;
+        /** Criar MPTS (409 MPTS_REMAP_REQUIRED traz a proposta de remapeamento) */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": {
+                        name: string;
+                        tsid?: number;
+                        onid?: number;
+                        mux_rate_kbps: number;
+                        output: components["schemas"]["UdpTarget"];
+                        members: {
+                            channel_id: string;
+                            service_id?: number;
+                            pid_offset?: number;
+                        }[];
+                        accept_remap?: boolean;
+                    };
+                };
+            };
+            responses: {
+                /** @description MPTS criado */
+                201: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Mux"];
+                    };
+                };
+                409: components["responses"]["Problem"];
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/muxes/{mux_id}/actions/{action}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                mux_id: string;
+                action: "start" | "stop";
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Iniciar ou parar o MPTS */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    mux_id: string;
+                    action: "start" | "stop";
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Estado novo */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Mux"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/system/health": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Saúde do servidor (leitura a cada 5 s) */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Leitura atual */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["HealthSnapshot"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/system/health/history": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Série por minuto de uma métrica (padrão 24 h) */
+        get: {
+            parameters: {
+                query: {
+                    metric: string;
+                    scope?: string;
+                    from?: string;
+                    to?: string;
+                };
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Série */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            scope: string;
+                            metric: string;
+                            from?: string;
+                            to?: string;
+                            points: {
+                                minute: string;
+                                avg: number;
+                                min: number;
+                                max: number;
+                            }[];
+                            available: string[];
                         };
                     };
                 };
@@ -623,7 +1390,7 @@ export interface components {
             title: string;
             status: number;
             /** @enum {string} */
-            code: "BAD_REQUEST" | "UNAUTHENTICATED" | "PASSWORD_CHANGE_REQUIRED" | "FORBIDDEN" | "CSRF_INVALID" | "CHANNEL_PROTECTED" | "SETUP_REQUIRED" | "LAST_ADMIN" | "CONFIG_REJECTED" | "SLATE_IN_USE" | "OUTPUT_REJECTED" | "WORKER_UNAVAILABLE" | "NOT_FOUND" | "CONFLICT_BINDING" | "CONFLICT_SDI_PORT" | "INVALID_STATE" | "SETUP_ALREADY_DONE" | "VERSION_MISMATCH" | "PAYLOAD_TOO_LARGE" | "UNSUPPORTED_MEDIA_TYPE" | "VALIDATION_FAILED" | "CAPACITY_EXCEEDED" | "ACCOUNT_LOCKED" | "PRECONDITION_REQUIRED" | "RATE_LIMITED" | "INTERNAL" | "WORKER_UNAVAILABLE";
+            code: "BAD_REQUEST" | "UNAUTHENTICATED" | "PASSWORD_CHANGE_REQUIRED" | "FORBIDDEN" | "CSRF_INVALID" | "CHANNEL_PROTECTED" | "SETUP_REQUIRED" | "LAST_ADMIN" | "CONFIG_REJECTED" | "SLATE_IN_USE" | "OUTPUT_REJECTED" | "WORKER_UNAVAILABLE" | "NOT_FOUND" | "CONFLICT_BINDING" | "CONFLICT_SDI_PORT" | "INVALID_STATE" | "SETUP_ALREADY_DONE" | "VERSION_MISMATCH" | "PAYLOAD_TOO_LARGE" | "UNSUPPORTED_MEDIA_TYPE" | "VALIDATION_FAILED" | "CAPACITY_EXCEEDED" | "ACCOUNT_LOCKED" | "PRECONDITION_REQUIRED" | "RATE_LIMITED" | "INTERNAL" | "MPTS_REMAP_REQUIRED" | "MPTS_NO_PORTS" | "CHANNEL_IN_MPTS" | "OUTPUT_IN_MPTS" | "IN_USE" | "SCHEMA_TOO_NEW";
             detail?: string;
             request_id: string;
             errors?: {
@@ -948,8 +1715,7 @@ export interface components {
              * @example CC_AUSENTE
              */
             code: string;
-            /** @enum {string} */
-            severity: "critical" | "major" | "minor" | "warning" | "info";
+            severity: components["schemas"]["Severity"];
             /** Format: uuid */
             channel_id?: string | null;
             /** Format: uuid */
@@ -959,7 +1725,149 @@ export interface components {
             /** Format: date-time */
             cleared_at?: string | null;
             value?: number | null;
+            message?: string;
+            channel_name?: string | null;
+            duration_s?: number | null;
             acked_by?: string | null;
+            /** Format: date-time */
+            acked_at?: string | null;
+        };
+        /** @enum {string} */
+        Severity: "critical" | "major" | "minor" | "warning" | "info";
+        AlarmDefinition: {
+            code: string;
+            severity: components["schemas"]["Severity"];
+            threshold?: number | null;
+            persistence_ms: number;
+            clear_persistence_ms: number;
+            enabled: boolean;
+            /** @enum {string} */
+            scope: "channel" | "system";
+            description: string;
+            updated_at?: string | null;
+            updated_by?: string | null;
+        };
+        NotificationTargetConfig: {
+            /** Format: uri */
+            url?: string;
+            host?: string;
+            port?: number;
+            user?: string;
+            /** @enum {string} */
+            auth_protocol?: "SHA" | "SHA-256" | "SHA-512";
+            /** @enum {string} */
+            priv_protocol?: "AES" | "AES-256";
+            engine_id?: string;
+        };
+        NotificationTargetWrite: {
+            /** @enum {string} */
+            kind?: "webhook" | "snmp_v2c" | "snmp_v3";
+            name?: string;
+            config?: components["schemas"]["NotificationTargetConfig"];
+            /** @description Texto (webhook, community v2c) ou {auth, priv} no v3 */
+            secret?: string | {
+                auth: string;
+                priv: string;
+            } | null;
+            min_severity?: components["schemas"]["Severity"];
+            enabled?: boolean;
+        };
+        NotificationTarget: {
+            id: string;
+            /** @enum {string} */
+            kind: "webhook" | "snmp_v2c" | "snmp_v3";
+            name: string;
+            config: components["schemas"]["NotificationTargetConfig"];
+            secret: {
+                set?: boolean;
+                last4?: string | null;
+            };
+            min_severity: components["schemas"]["Severity"];
+            enabled: boolean;
+            version: number;
+            last_delivery?: {
+                ok?: boolean;
+                at?: string | null;
+                error?: string | null;
+            } | null;
+        };
+        PresetBody: {
+            config?: components["schemas"]["ChannelConfig"];
+            outputs?: Record<string, never>[];
+            protected?: boolean;
+            autostart?: boolean;
+        };
+        Preset: {
+            id: string;
+            name: string;
+            type: components["schemas"]["ChannelType"];
+            is_template: boolean;
+            body: components["schemas"]["PresetBody"];
+            version: number;
+            updated_at?: string;
+        };
+        UdpTarget: {
+            address: string;
+            port: number;
+            interface?: string;
+        };
+        Mux: {
+            id: string;
+            name: string;
+            tsid: number;
+            onid: number;
+            mux_rate_kbps: number;
+            output: components["schemas"]["UdpTarget"];
+            /** @enum {string} */
+            desired_state: "running" | "stopped";
+            members: {
+                channel_id?: string;
+                channel_name?: string | null;
+                service_id?: number;
+                pid_offset?: number;
+                port?: number;
+                output_id?: string;
+            }[];
+            status: {
+                /** @enum {string} */
+                state: "running" | "restarting" | "stopped";
+                restarts: number;
+                last_error?: string;
+                stats?: {
+                    out_kbps?: number;
+                    members?: {
+                        channel_id?: string;
+                        in_kbps?: number;
+                        receiving?: boolean;
+                    }[];
+                };
+            };
+            version: number;
+        };
+        HealthSnapshot: {
+            at: string;
+            cpu_pct?: number | null;
+            cpu_cores: number;
+            load_1m?: number | null;
+            mem_pct?: number | null;
+            mem_total_bytes?: number | null;
+            disk_pct?: number | null;
+            temp_c?: number | null;
+            gpus: {
+                index?: number;
+                name?: string;
+                util_pct?: number;
+                encoder_pct?: number;
+                mem_used_mib?: number;
+                mem_total_mib?: number;
+                temp_c?: number | null;
+            }[];
+            net: {
+                [key: string]: {
+                    rx_mbps?: number;
+                    tx_mbps?: number;
+                };
+            };
         };
     };
     responses: {

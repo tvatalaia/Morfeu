@@ -132,7 +132,7 @@ export default function ChannelDetail() {
           {can("preset.write") && <SaveAsPreset id={id} />}
           {!running && can("channel.write") && (
             <button className="btn ghost" onClick={() => setDeleteOpen(true)}>
-              Excluir
+              Remover
             </button>
           )}
         </div>
@@ -299,8 +299,8 @@ export default function ChannelDetail() {
       <Confirm
         open={deleteOpen}
         onOpenChange={setDeleteOpen}
-        title="Excluir o canal"
-        actionLabel="Excluir canal"
+        title="Remover o canal"
+        actionLabel="Remover canal"
         danger
         onConfirm={async () => {
           await del(`channels/${id}`, c.version);
