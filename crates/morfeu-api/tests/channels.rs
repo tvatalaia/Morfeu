@@ -1305,6 +1305,28 @@ async fn break_scte35_pela_api_idempotente_com_volta_e_registro() {
     assert!(acts.iter().any(|a| a == "channel.splice_out"), "{acts:?}");
     assert!(acts.iter().any(|a| a == "channel.splice_in"), "{acts:?}");
 
+    // volta automática do worker encerra o break também na API
+    let r = splice_req(
+        &app,
+        &op,
+        &id,
+        json!({"type": "out", "duration_ms": 2000, "preroll_ms": 0}),
+        None,
+    )
+    .await;
+    r.expect(201);
+    let end = Instant::now() + Duration::from_secs(8);
+    loop {
+        let cur = app
+            .get(&format!("/api/v1/channels/{id}/splices/current"), &admin)
+            .await;
+        if cur.json["break"].is_null() {
+            break;
+        }
+        assert!(Instant::now() < end, "break seguiu aberto: {}", cur.json);
+        tokio::time::sleep(Duration::from_millis(200)).await;
+    }
+
     // limite: 10 pedidos por minuto por canal
     let mut last = 0;
     for _ in 0..8 {

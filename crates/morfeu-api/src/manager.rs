@@ -414,6 +414,18 @@ impl Manager {
                         .retain(|a| a.code != code || a.output_id != output_id);
                 });
             }
+            // volta (automática, pela API ou do playout): o break acabou
+            ("scte35_in", _) => self.set(id, live, |l| l.current_break = None),
+            // break que não veio da API (SCTE-104 do playout): passa a ser o atual
+            ("scte35_out", _) => {
+                let mut b = data.clone();
+                b["since"] = serde_json::json!(at);
+                self.set(id, live, |l| {
+                    if l.current_break.is_none() {
+                        l.current_break = Some(b);
+                    }
+                });
+            }
             _ => {}
         }
         self.publish(LiveEvent::ChannelEvent {
