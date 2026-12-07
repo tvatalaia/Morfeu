@@ -264,7 +264,7 @@ fn configuracoes_ainda_nao_suportadas_dao_erro_claro() {
     let _g = serial();
     // o transcoder entrou no M14; segue sem suporte o PCR em PID próprio
     let (pcr, _) = config("pcr-proprio", |v| {
-        v["spec"]["config"]["ts"]["pcr_pid"] = json!(300)
+        v["spec"]["config"]["ts"]["pcr_pid"] = json!(300);
     });
     assert!(runtime::start(&pcr)
         .unwrap_err()
