@@ -618,6 +618,7 @@ fn audio_track(
     level.set_property("post-messages", true);
     let conv = make("audioconvert", &n("conv"))?;
     let resample = make("audioresample", &n("resample"))?;
+    let mut he_caps: Option<gst::Element> = None;
     let (enc, parse) = match t.codec {
         AudioCodec::AacLc => (
             make("avenc_aac", &n("enc"))?,
@@ -628,8 +629,28 @@ fn audio_track(
             make("mpegaudioparse", &n("parse"))?,
         ),
         AudioCodec::HeAacV1 | AudioCodec::HeAacV2 => {
-            // fdkaacenc não vem nos pacotes do Ubuntu (achado A8)
-            return Err(BuildError::Missing("fdkaacenc".into()));
+            // fdkaacenc: plugin compilado no pacote (packaging/fdkaac, achado A8). O
+            // perfil sai das caps pedidas logo depois do codificador.
+            let enc = make("fdkaacenc", &n("enc"))?;
+            let profile = if t.codec == AudioCodec::HeAacV1 {
+                "he-aac-v1"
+            } else {
+                "he-aac-v2"
+            };
+            let caps = make("capsfilter", &n("enc_caps"))?;
+            caps.set_property(
+                "caps",
+                gst::Caps::builder("audio/mpeg")
+                    .field("mpegversion", 4i32)
+                    .field("profile", profile)
+                    // sem ADTS a negociação com o aacparse/mux falha
+                    .field("stream-format", "adts")
+                    .build(),
+            );
+            let parse = make("aacparse", &n("parse"))?;
+            pipeline.add(&caps)?;
+            he_caps = Some(caps);
+            (enc, parse)
         }
         AudioCodec::Passthrough => {
             return Err(BuildError::Unsupported(
@@ -645,7 +666,12 @@ fn audio_track(
     let qenc = make("queue", &n("q_enc"))?;
     pipeline.add_many([&level, &rawtee, &qenc, &conv, &resample, &enc, &parse, &q])?;
     link(&aswitch, &level)?;
-    gst::Element::link_many([&level, &rawtee, &qenc, &conv, &resample, &enc, &parse, &q])?;
+    gst::Element::link_many([&level, &rawtee, &qenc, &conv, &resample, &enc])?;
+    match &he_caps {
+        Some(c) => gst::Element::link_many([&enc, c, &parse])?,
+        None => link(&enc, &parse)?,
+    }
+    link(&parse, &q)?;
     let pad = mux
         .request_pad_simple(&format!("sink_{}", t.pid))
         .ok_or_else(|| BuildError::Gst("pad de áudio do mux".into()))?;

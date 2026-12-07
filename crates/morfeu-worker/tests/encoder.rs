@@ -205,15 +205,63 @@ fn miniatura_jpeg_e_gerada_e_atualizada() {
 }
 
 #[test]
+fn he_aac_v1_e_v2_no_ar_com_o_plugin_fdkaac() {
+    let _g = serial();
+    for (codec, kbps, profile) in [("he_aac_v1", 64, "HE-AAC"), ("he_aac_v2", 32, "HE-AACv2")] {
+        let (he, port) = config(&format!("heaac-{codec}"), |v| {
+            v["spec"]["config"]["audio"][0]["codec"] = json!(codec);
+            v["spec"]["config"]["audio"][0]["bitrate_kbps"] = json!(kbps);
+        });
+        gstreamer::init().unwrap();
+        if gstreamer::ElementFactory::find("fdkaacenc").is_none() {
+            // sem o plugin (packaging/fdkaac/build.sh), o erro diz o que falta
+            let err = runtime::start(&he).unwrap_err();
+            assert!(matches!(err, StartError::Build(_)));
+            assert!(err.to_string().contains("fdkaacenc"), "{err}");
+            continue;
+        }
+        let rx = capture(port, 4.0);
+        let h = runtime::start(&he).unwrap();
+        let ts = rx.join().unwrap();
+        h.request_shutdown();
+        assert_eq!(h.wait(), Exit::Stopped);
+        let r = tr101290(&ts, codec);
+        assert_eq!(r["ok"], true, "{r:#}");
+        match ffprobe_audio_profile(&ts, codec) {
+            Some(got) => assert_eq!(got, profile, "{codec}"),
+            None => eprintln!("ffprobe ausente: perfil {profile} não conferido"),
+        }
+    }
+}
+
+/// Perfil do primeiro fluxo de áudio segundo o ffprobe (`None` se o ffprobe faltar).
+fn ffprobe_audio_profile(ts: &[u8], tag: &str) -> Option<String> {
+    let f = std::env::temp_dir().join(format!("morfeu-{}-{tag}-a.ts", std::process::id()));
+    std::fs::write(&f, ts).unwrap();
+    let out = std::process::Command::new("ffprobe")
+        .args([
+            "-v",
+            "error",
+            "-select_streams",
+            "a:0",
+            "-show_entries",
+            "stream=profile",
+            "-of",
+            "csv=p=0",
+        ])
+        .arg(&f)
+        .output()
+        .ok()?;
+    String::from_utf8_lossy(&out.stdout)
+        .lines()
+        .map(str::trim)
+        .find(|l| !l.is_empty())
+        .map(str::to_string)
+}
+
+#[test]
 fn configuracoes_ainda_nao_suportadas_dao_erro_claro() {
     let _g = serial();
-    let (he, _) = config("heaac", |v| {
-        v["spec"]["config"]["audio"][0]["codec"] = json!("he_aac_v1");
-    });
-    let err = runtime::start(&he).unwrap_err();
-    assert!(matches!(err, StartError::Build(_)));
-    assert!(err.to_string().contains("fdkaacenc"), "{err}");
-
     let (tc, _) = config("transcoder", |v| v["spec"]["type"] = json!("transcoder"));
     assert!(runtime::start(&tc).unwrap_err().to_string().contains("M14"));
 }
@@ -221,7 +269,7 @@ fn configuracoes_ainda_nao_suportadas_dao_erro_claro() {
 #[test]
 fn saida_ainda_nao_suportada_fica_em_erro_sem_derrubar_o_canal() {
     let _g = serial();
-    // BISS na saída só chega no marco M11
+    // saída BISS sem a chave no worker: só ela fica em erro
     let (cfg, port) = config("biss", |v| {
         v["spec"]["outputs"].as_array_mut().unwrap().push(json!(
             {"id": "biss1", "name": "BISS", "kind": "udp", "udp": {"address": "127.0.0.1", "port": 9999},
