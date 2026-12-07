@@ -36,6 +36,10 @@ use crate::shared::{lock, Shared};
 
 /// Uma tentativa que falha antes disso foi recusada pelo outro lado (A11).
 const FAST_REFUSAL: Duration = Duration::from_millis(1500);
+/// Caller da entrada sem mandar dados por este tempo é considerado caído.
+const STALE_CALLER: Duration = Duration::from_secs(1);
+/// Intervalo mínimo entre dois registros da mesma recusa no log de eventos.
+const REFUSAL_LOG_EVERY: Duration = Duration::from_secs(10);
 /// Recusas rápidas seguidas para abrir `SRT_FALHA_AUTENTICACAO`.
 const REFUSALS_FOR_AUTH_ALARM: u32 = 3;
 
@@ -207,6 +211,9 @@ struct State {
     flaps: FlapDetector,
     peer: Option<String>,
     peers: usize,
+    last_refusal: Option<(String, Instant)>,
+    last_bytes: u64,
+    data_at: Instant,
 }
 
 /// Uma ponta SRT do canal (entrada ou saída).
@@ -222,6 +229,8 @@ pub struct Link {
     pub sender: bool,
     t0: Instant,
     st: Mutex<State>,
+    /// Entrada listener: a escuta deve ser reaberta (caller antigo preso, sem dados).
+    pub restart: AtomicBool,
 }
 
 impl Link {
@@ -235,6 +244,7 @@ impl Link {
             mode,
             sender,
             t0: now,
+            restart: AtomicBool::new(false),
             st: Mutex::new(State {
                 connected: false,
                 ever: false,
@@ -247,6 +257,9 @@ impl Link {
                 flaps: FlapDetector::default(),
                 peer: None,
                 peers: 0,
+                last_refusal: None,
+                last_bytes: 0,
+                data_at: now,
             }),
         })
     }
@@ -265,9 +278,12 @@ impl Link {
         sh.alarm(code, self.output_id.as_deref(), change, message);
     }
 
-    /// Elemento SRT em uso.
+    /// Elemento SRT em uso. As conexões pertencem ao elemento: um novo começa vazio
+    /// (o `srtsrc` que encerrou nem sempre avisa a saída do caller).
     pub fn set_element(&self, el: Option<gst::Element>) {
         *lock(&self.element) = el;
+        lock(&self.st).peers = 0;
+        self.restart.store(false, Ordering::SeqCst);
     }
 
     /// Este é o elemento da ponta? (avisos do barramento)
@@ -319,6 +335,20 @@ impl Link {
     /// Listener: conexão recusada (lista de origens, Stream ID ou já ocupado).
     pub fn refused(&self, sh: &Shared, ip: Option<IpAddr>, reason: &str, stream_id: Option<&str>) {
         let ip_s = ip.map(|i| i.to_string());
+        // um caller insistindo gera dezenas de tentativas por segundo: 1 registro a cada 10 s
+        let key = format!("{ip_s:?}|{reason}|{stream_id:?}");
+        {
+            let mut st = lock(&self.st);
+            let now = Instant::now();
+            if st
+                .last_refusal
+                .as_ref()
+                .is_some_and(|(k, t)| *k == key && now.duration_since(*t) < REFUSAL_LOG_EVERY)
+            {
+                return;
+            }
+            st.last_refusal = Some((key, now));
+        }
         sh.channel_event(
             "srt_peer_rejected",
             json!({"output_id": self.output_id, "ip": ip_s, "stream_id": stream_id, "reason": reason}),
@@ -355,6 +385,11 @@ impl Link {
             "srt_peer_connected",
             json!({"output_id": self.output_id, "ip": ip_s}),
         );
+    }
+
+    /// A sessão de recepção terminou: se havia conexão, registra a queda.
+    pub fn closed(&self, sh: &Shared) {
+        self.disconnected(sh, Instant::now());
     }
 
     /// A conexão caiu: eventos e alarmes (uma vez por queda).
@@ -405,6 +440,17 @@ impl Link {
 
     fn busy(&self) -> bool {
         lock(&self.st).peers > 0
+    }
+
+    /// Entrada: quanto tempo sem chegar dado (medido pelo contador de bytes do canal).
+    fn silent_for(&self, sh: &Shared, now: Instant) -> Duration {
+        let bytes = sh.input_bytes.load(Ordering::Relaxed);
+        let mut st = lock(&self.st);
+        if bytes != st.last_bytes {
+            st.last_bytes = bytes;
+            st.data_at = now;
+        }
+        now.duration_since(st.data_at)
     }
 
     /// Leitura de 1 segundo: estado, estatísticas e alarmes.
@@ -524,7 +570,14 @@ pub fn watch_listener(link: &Arc<Link>, el: &gst::Element, s: &SrtSettings, sh: 
             Err(Refusal::StreamId) => Err("Stream ID diferente do configurado"),
             // US-3.1: segundo caller recusado, a menos que configurado
             Ok(()) if !cfg.allow_multiple_callers && l.busy() => {
-                Err("já existe um caller conectado")
+                // entrada: se o caller anterior caiu sem avisar (kit sem rede), a escuta
+                // é reaberta e o novo entra na próxima tentativa, sem esperar o timeout
+                if !l.sender && l.silent_for(&shc, std::time::Instant::now()) > STALE_CALLER {
+                    l.restart.store(true, Ordering::SeqCst);
+                    Err("já existe um caller conectado, mas sem dados; reabrindo a escuta")
+                } else {
+                    Err("já existe um caller conectado")
+                }
             }
             Ok(()) => Ok(()),
         };

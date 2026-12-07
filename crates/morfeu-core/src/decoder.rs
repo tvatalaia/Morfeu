@@ -172,6 +172,12 @@ impl Default for CcCounter {
 }
 
 impl CcCounter {
+    /// Nova conexão: os contadores de cada PID recomeçam (não é erro), o total fica.
+    pub fn new_stream(&mut self) {
+        self.last.fill(None);
+        self.rest.clear();
+    }
+
     /// Processa bytes de TS (podem chegar quebrados no meio de um pacote).
     pub fn feed(&mut self, data: &[u8]) {
         let mut buf = std::mem::take(&mut self.rest);
@@ -347,6 +353,10 @@ mod tests {
             pkt(257, 10, 1, false), // duplicado 2: erro
         ];
         c.feed(&ts(&v));
+        assert_eq!(c.errors, 3);
+        // reconexão: o fluxo recomeça de outro ponto sem contar erro, e o total fica
+        c.new_stream();
+        c.feed(&ts(&[pkt(257, 0, 1, false), pkt(258, 5, 1, false)]));
         assert_eq!(c.errors, 3);
     }
 }

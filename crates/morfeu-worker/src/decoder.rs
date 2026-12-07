@@ -302,6 +302,7 @@ impl Receiver {
         let cc = Arc::new(Mutex::new(CcCounter::default()));
         while !self.sh.shutdown.load(Ordering::SeqCst) {
             let t = Instant::now();
+            lock(&cc).new_stream();
             let session = match self.session(&cc) {
                 Ok(p) => p,
                 Err(e) => {
@@ -310,10 +311,11 @@ impl Receiver {
                 }
             };
             let ok = session.set_state(gst::State::Playing).is_ok();
-            let shutdown = ok && watch(&session, &self.sh);
+            let shutdown = ok && watch(&session, &self.sh, self.srt.as_deref());
             let _ = session.set_state(gst::State::Null);
             if let Some(l) = &self.srt {
                 l.set_element(None);
+                l.closed(&self.sh);
             }
             if shutdown {
                 break;
@@ -659,11 +661,14 @@ fn record_format(caps: &gst::Caps, sh: &Shared) {
 }
 
 /// Vigia a sessão; `true` = encerramento do canal, `false` = a sessão caiu.
-fn watch(p: &gst::Pipeline, sh: &Shared) -> bool {
+fn watch(p: &gst::Pipeline, sh: &Shared, srt: Option<&Link>) -> bool {
     let Some(bus) = p.bus() else { return false };
     loop {
         if sh.shutdown.load(Ordering::SeqCst) {
             return true;
+        }
+        if srt.is_some_and(|l| l.restart.load(Ordering::SeqCst)) {
+            return false;
         }
         if let Some(m) = bus.timed_pop(gst::ClockTime::from_mseconds(100)) {
             match m.view() {

@@ -407,3 +407,34 @@ fn decoder_gera_hls_junto_com_a_saida_sdi() {
     h.request_shutdown();
     assert_eq!(h.wait(), Exit::Stopped);
 }
+
+#[test]
+fn decoder_recebe_hls_a_quente() {
+    let _g = serial();
+    let udp_in = extra_port();
+    let (cfg, _) = config("dec-hls-quente", |v| {
+        v["spec"]["type"] = json!("decoder");
+        v["spec"]["input"] =
+            json!({"kind": "udp", "udp": {"address": "127.0.0.1", "port": udp_in}});
+        v["spec"]["outputs"] = json!([
+            {"id": "sdi1", "name": "Switcher", "kind": "sdi",
+             "sdi": {"sdi_port_id": "decklink:0:3", "format": "720p50"}}]);
+    });
+    let dir = cfg.hls_root().join("mon");
+    let h = runtime::start(&cfg).unwrap();
+    let mut c = Ipc::connect(&h.socket);
+    assert!(c.wait_state(ChannelState::NoInput, 10.0));
+    let t = Instant::now();
+    let r = cmd(
+        &mut c,
+        "add",
+        Command::AddOutput {
+            output: output(hls_output("mon")),
+        },
+    );
+    assert_eq!(r, Reply::Ok, "{:?}", t.elapsed());
+    assert!(t.elapsed() < Duration::from_secs(2), "{:?}", t.elapsed());
+    assert!(wait_segments(&dir, 2, 12));
+    h.request_shutdown();
+    assert_eq!(h.wait(), Exit::Stopped);
+}

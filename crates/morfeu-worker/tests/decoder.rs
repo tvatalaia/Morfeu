@@ -404,3 +404,54 @@ fn decodifica_hevc_e_mpeg2() {
         assert_eq!(h.wait(), Exit::Stopped);
     }
 }
+
+#[test]
+fn hls_a_quente_com_a_externa_no_ar() {
+    let _g = serial();
+    let port = net_port();
+    let (mut cfg, _) = config("dec-hls-ar", |v| {
+        v["spec"]["type"] = json!("decoder");
+        v["spec"]["input"] = srt_listener_input(port);
+        v["spec"]["outputs"] = json!([
+            {"id": "sdi1", "name": "Switcher", "kind": "sdi",
+             "sdi": {"sdi_port_id": "decklink:0:3", "format": "720p50"}},
+            {"id": "iris", "name": "Íris", "kind": "hls", "hls": {"segment_s": 2, "playlist_size": 4,
+             "renditions": [{"width": 640, "height": 360, "bitrate_kbps": 900},
+                            {"width": 320, "height": 180, "bitrate_kbps": 300}]}}]);
+    });
+    cfg.secrets
+        .insert("input.srt.passphrase".into(), PASS.into());
+    let h = runtime::start(&cfg).unwrap();
+    let mut c = Ipc::connect(&h.socket);
+    let _tx = Sender::start(&[(1, 320, 180)], "h264", Sender::srt(port, "externa1"));
+    assert!(c.wait_state(ChannelState::OnAir, 10.0));
+    std::thread::sleep(Duration::from_secs(3));
+    for round in 0..3 {
+        let id = format!("mon{round}");
+        let out: morfeu_proto::io::Output = serde_json::from_value(json!(
+            {"id": id, "name": id, "kind": "hls", "hls": {"segment_s": 2, "playlist_size": 3,
+             "renditions": [{"width": 320, "height": 180, "bitrate_kbps": 300}]}}))
+        .unwrap();
+        let t = Instant::now();
+        c.send(
+            &format!("a{round}"),
+            morfeu_proto::ipc::Command::AddOutput { output: out },
+        );
+        let r = c.until(10.0, |m| m.id.as_deref() == Some(&format!("a{round}")));
+        assert!(
+            r.is_some(),
+            "rodada {round}: sem resposta em {:?}",
+            t.elapsed()
+        );
+        std::thread::sleep(Duration::from_secs(2));
+        c.send(
+            &format!("r{round}"),
+            morfeu_proto::ipc::Command::RemoveOutput { output_id: id },
+        );
+        let r = c.until(10.0, |m| m.id.as_deref() == Some(&format!("r{round}")));
+        assert!(r.is_some(), "rodada {round}: remoção sem resposta");
+        eprintln!("rodada {round}: adição respondida, {:?}", t.elapsed());
+    }
+    h.request_shutdown();
+    assert_eq!(h.wait(), Exit::Stopped);
+}
