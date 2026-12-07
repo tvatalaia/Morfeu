@@ -116,6 +116,15 @@ Sondas em `poc/src/bin/probe_srt_*.rs` e `probe_srtsrc_listener.rs`.
 | **A12** | O `hlssink3` (gst-plugins-rs) não vem nos pacotes do Ubuntu 24.04 | HLS com o **`hlssink2`** (plugins-good), que atende: segmentos, playlist, retenção e `ENDLIST` no fim. Playlist master gravada pelo worker. Sem tags `CUE` nativas: o M9 (SCTE-35 no HLS) terá de reescrever a playlist ou compilar o `hlssink3` | T8.5, T9.5 |
 | **A13** | O `srtsrc` listener manda EOS quando o caller sai e **não volta a escutar**. Se o kit cai sem avisar (sem rede), o listener ainda considera o caller conectado até o tempo de inatividade do SRT | A recepção do decoder roda num pipeline próprio, remontado a cada queda; e, se um caller novo chega enquanto o antigo está mudo há mais de 1 s, a escuta é reaberta na hora | T6.4, T7.5 |
 
+### 3.0.2 Achados do Lote D (SCTE-35, closed caption, BISS e HE-AAC em emulação)
+
+| ID | Achado | Decisão / ação | Onde entra |
+|---|---|---|---|
+| **A12** *(resolvido)* | Sem `hlssink3`, o `hlssink2` não grava tags `CUE` | O `hlssink2` grava a playlist em `index.m3u8.raw`; o worker publica a `index.m3u8` com `CUE-OUT`/`CUE-IN` a cada segmento novo. O início de cada segmento vem do sinal `format-location-full` do `splitmuxsink` (as mensagens `splitmuxsink-fragment-*` não chegam ao barramento: o `hlssink2` as consome) | T9.5 |
+| **A14** | A libfdk-aac do Ubuntu 24.04 vem **sem SBR**: o HE-AAC falha com "Unable to set AOT 5". Só o AAC-LC funciona com ela | O pacote compila a fdk-aac 2.0.3 completa, estática, dentro do plugin `fdkaac` do GStreamer 1.24.2 (`packaging/fdkaac/build.sh`). Os caps de saída precisam de `stream-format=adts` para o `mpegtsmux` | T4.12 |
+| **A15** | O `mpegtsmux` entrega listas de buffers (`BUFFER_LIST`), não buffers soltos; uma sonda só de `BUFFER` nunca vê o TS. E ele soma uma base de 1 h aos PTS | A inserção do SCTE-35 trata os dois tipos, troca pacotes nulos pela seção (renumerando o contador de continuidade do PID) e calcula o PTS como tempo de execução × 90 kHz + 324 000 000. Um `splice_null` a cada 2 s evita erro de PID no TR 101 290 | T9.3 |
+| **A16** | O `x264enc` grava o `GstVideoCaptionMeta` como SEI A/53 sem configuração; o `avdec_h264` devolve a legenda como o mesmo meta, e ele sobrevive a escala, desentrelaçamento e cadência | O CC não precisa de elemento próprio na emulação. O congelado tira a legenda (não repete a última). No servidor falta confirmar o `output-cc` da `decklinkvideosrc` e o `cc-line` da `decklinkvideosink` (T10.5) | T10.1, T10.4 |
+
 ### 3.1 Efeito no plano
 
 - **Nenhum risco reprovou.** A arquitetura se mantém.

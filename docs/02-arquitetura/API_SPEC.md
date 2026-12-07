@@ -67,6 +67,7 @@ Formato **Problem Details (RFC 9457)**, `Content-Type: application/problem+json`
 | 409 | `LAST_ADMIN` | Excluir ou rebaixar o último administrador |
 | 409 | `CONFIG_REJECTED` | `actions/apply`: a nova configuração não entrou no ar; a anterior foi restaurada (inclui `status`) |
 | 409 | `SLATE_IN_USE` | Excluir slate usado por algum canal |
+| 409 | `SCTE_DISABLED` · `NO_ACTIVE_BREAK` · `SPLICE_REJECTED` | Breaks SCTE-35 (seção 5.6) |
 | 409 | `OUTPUT_REJECTED` | Saída alterada com o canal no ar que o worker não conseguiu montar (inclui `worker_code`); nada é gravado |
 | 503 | `WORKER_UNAVAILABLE` | O worker do canal não respondeu a uma alteração a quente; nada é gravado |
 | 412 | `VERSION_MISMATCH` | `If-Match` diferente da versão atual (inclui `current_version`, `updated_by`, `updated_at`) |
@@ -155,7 +156,7 @@ Perfis: **A** Admin · **E** Engenharia · **O** Operador · **V** Somente-leitu
 | `POST /channels/{id}/actions/restart` | Reinicia o pipeline | A E O | 10.3 |
 | `POST /channels/{id}/actions/apply` | Aplica alteração que exige reinício (com rollback automático) | A E | 10.2 |
 | `GET /channels/{id}/events?type=&from=&to=&limit=&cursor=` | Log de eventos, mais recentes primeiro (`srt_peer_connected`, `srt_peer_rejected`, `srt_disconnected`, `input_format_changed`, `alarm_raised`, `alarm_cleared`, `hls_disk_purge`…); cursor = `id` | A E O V | 3.1, 6.1 |
-| `POST /channels/{id}/secrets/{secret_field}/actions/reveal` | Revela uma chave (auditado) | A E | 8.1 |
+| `POST /channels/{id}/secrets/{secret_field}/actions/reveal` | Revela uma chave (auditado, com `Cache-Control: no-store`). `secret_field`: `input.srt.passphrase`, `input.biss.key`, `input.biss.id`, `output:{oid}.srt.passphrase`, `output:{oid}.biss.key` ou `output:{oid}.biss.id`. Resposta `{"field", "value"}`; o evento de auditoria nunca guarda o valor | A E | 8.1 |
 
 ### 5.5 Entradas e saídas
 
@@ -170,8 +171,10 @@ Perfis: **A** Admin · **E** Engenharia · **O** Operador · **V** Somente-leitu
 
 | Método e caminho | Descrição | Perfis |
 |---|---|---|
-| `POST /channels/{id}/splices` | Corpo `{"type": "out", "duration_ms": 120000, "event_id": 123}` ou `{"type": "in"}`. Com break em andamento, um novo `out` devolve 200 com o break atual (idempotente) | A E O · I com permissão |
-| `GET /channels/{id}/splices/current` | Break em andamento, se houver | A E O V I |
+| `POST /channels/{id}/splices` | Corpo `{"type": "out", "duration_ms": 120000, "event_id": 123, "preroll_ms": 4000, "auto_return": true}` ou `{"type": "in"}`. Resposta 201 `{"type", "channel_id", "break": {"event_id", "pts", "starts_in_ms", "duration_ms", "auto_return", "since"}, "created": true}`. Com break em andamento, um novo `out` devolve **200** com o break atual e `"created": false` (idempotente). Aceita `Idempotency-Key`. `preroll_ms` (0 a 10 000, padrão 4000) e `auto_return` (padrão do canal) são opcionais | A E O · I com permissão |
+| `GET /channels/{id}/splices/current` | Break em andamento (`{"break": {...}}` ou `{"break": null}`) | A E O V I |
+
+Códigos próprios: 409 `SCTE_DISABLED` (canal sem `ts.scte35_pid` ou sem `scte.manual`), 409 `NO_ACTIVE_BREAK` (`in` sem break), 409 `SPLICE_REJECTED` (o worker recusou), 409 `INVALID_STATE` (canal fora do ar), 503 se o worker não responder, 429 acima de 10 por minuto. Os eventos `scte35_out` e `scte35_in` entram no log de eventos do canal.
 
 ### 5.7 MPTS, presets e slates
 

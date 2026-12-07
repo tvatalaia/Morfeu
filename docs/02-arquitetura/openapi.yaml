@@ -257,6 +257,49 @@ paths:
             application/json:
               schema: {$ref: '#/components/schemas/Splice'}
         '409': {$ref: '#/components/responses/Problem'}
+        '429': {$ref: '#/components/responses/Problem'}
+
+  /channels/{channel_id}/splices/current:
+    parameters:
+      - $ref: '#/components/parameters/ChannelId'
+    get:
+      tags: [splices]
+      summary: Break em andamento
+      responses:
+        '200':
+          description: Break atual ou null
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [break]
+                properties:
+                  break: {$ref: '#/components/schemas/Break'}
+
+  /channels/{channel_id}/secrets/{secret_field}/actions/reveal:
+    parameters:
+      - $ref: '#/components/parameters/ChannelId'
+      - name: secret_field
+        in: path
+        required: true
+        description: "input.srt.passphrase, input.biss.key, input.biss.id, output:OID.srt.passphrase, output:OID.biss.key ou output:OID.biss.id"
+        schema: {type: string}
+    post:
+      tags: [channels]
+      summary: Revela uma chave (auditado, sem cache)
+      responses:
+        '200':
+          description: Valor em claro; Cache-Control no-store
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [field, value]
+                properties:
+                  field: {type: string}
+                  value: {type: string}
+        '403': {$ref: '#/components/responses/Problem'}
+        '404': {$ref: '#/components/responses/Problem'}
 
   /alarms/active:
     get:
@@ -671,18 +714,32 @@ components:
           maximum: 3600000
           description: Ausente = break sem duração definida
         event_id: {type: integer, minimum: 0, maximum: 4294967295}
-        auto_return: {type: boolean}
+        preroll_ms:
+          type: integer
+          minimum: 0
+          maximum: 10000
+          description: Antecedência do corte; padrão 4000
+        auto_return: {type: boolean, description: Padrão do canal (scte.auto_return)}
+      additionalProperties: false
 
     Splice:
       type: object
-      required: [event_id, type, at]
+      required: [type, channel_id, created]
+      properties:
+        type: {type: string, enum: [out, in]}
+        channel_id: {type: string, format: uuid}
+        created: {type: boolean, description: false quando devolveu o break que já estava em andamento}
+        break: {$ref: '#/components/schemas/Break'}
+
+    Break:
+      type: [object, 'null']
       properties:
         event_id: {type: integer}
-        type: {type: string, enum: [out, in]}
-        at: {type: string, format: date-time}
-        pts: {type: integer}
-        duration_ms: {type: integer}
-        source: {type: string, enum: [scte104, manual, api, auto_return]}
+        pts: {type: integer, description: PTS de 90 kHz do quadro IDR do corte}
+        starts_in_ms: {type: integer}
+        duration_ms: {type: [integer, 'null']}
+        auto_return: {type: boolean}
+        since: {type: string, format: date-time}
 
     Alarm:
       type: object

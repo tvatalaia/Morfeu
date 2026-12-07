@@ -2,9 +2,9 @@
 
 > Fonte única da verdade do projeto. Em um novo contexto, leia este arquivo e a pasta `/docs` antes de qualquer ação.
 
-**Última atualização:** 2026-12-07 (Fase 4 — Lote C completo em emulação)
-**Fase atual:** 4 — Desenvolvimento · **Lote C** (marcos M6 a M8)
-**Situação:** Lote A: 💻 T1.1–T1.5 concluídas · ⏸️ T1.6–T1.10 aguardando o servidor. Lotes B e C validados em emulação. Próximo: **Lote D** (M9 SCTE-35, M10 closed caption, M11 BISS/AES, mais T4.12 HE-AAC). Tarefas de servidor: T4.9, T4.10, T5.14, T6.8, T7.4 (Dolby), T7.6, T7.7.
+**Última atualização:** 2026-12-07 (Fase 4 — Lote D completo em emulação, aguardando validação)
+**Fase atual:** 4 — Desenvolvimento · **Lote D** (marcos M9 a M11 e T4.12)
+**Situação:** Lote A: 💻 T1.1–T1.5 concluídas · ⏸️ T1.6–T1.10 aguardando o servidor. Lotes B e C validados em emulação. **Lote D pronto em emulação, aguardando "APROVADO"** (demonstração em `docs/04-qa/DEMO_LOTE_D.md`). Tarefas de servidor: T4.9, T4.10, T5.14, T6.8, T7.4 (Dolby), T7.6, T7.7, T9.8, T10.5, T11.6.
 
 ---
 
@@ -32,7 +32,7 @@
 - [ ] Aprovar o ADR-006 (parâmetros fixos do mux TS), nascido da PoC — **já aplicado provisoriamente** na validação da taxa do TS (T2.5)
 - [ ] Engenharia: qual codec de áudio é o padrão de cada destino (Embratel, mux da emissora)? Não bloqueia: os dois ficam disponíveis por faixa
 - [ ] Jurídico: licenciamento de patentes AAC (LC e HE) para codificador próprio
-- [ ] Achado A12: SCTE-35 no HLS (M9) com `hlssink2` exige reescrever a playlist; alternativa é compilar o `hlssink3` no pacote
+- [ ] **Validar o Lote D** (responder "APROVADO" após a demonstração `DEMO_LOTE_D.md`)
 
 ## Lote A — prova de conceito (M1)
 
@@ -101,7 +101,7 @@ Decisões tomadas na implementação:
 |---|---|---|
 | T4.1 Configuração em `/run` e fonte | ✅ emulação | `WorkerConfig` no proto; fonte de teste ou DeckLink |
 | T4.2 Vídeo com 4:2:0 forçado | ✅ emulação | High 4:2:0 conferido no SPS; 480i com codificação por campos conferida |
-| T4.3 Áudio AAC/MP2 com medidores | ✅ emulação | HE-AAC pendente (A8 → T4.12) |
+| T4.3 Áudio AAC/MP2 com medidores | ✅ emulação | HE-AAC entrou no T4.12 (Lote D) |
 | T4.4 Mux TS CBR, PCR 35 ms, PIDs | ✅ emulação | 0 erros P1/P2; taxa dentro de 2%; matriz ADR-006 na CI. TSID/SDT pendentes (A7 → T4.11) |
 | T4.5 Saídas UDP e RTP | ✅ emulação | Filas com vazamento; saída não suportada fica em erro sem derrubar o canal |
 | T4.6 Servidor IPC | ✅ | Ping, estado, métricas por segundo, encerramento limpo |
@@ -188,6 +188,53 @@ Decisões e limites registrados:
 - Saídas de TS (UDP/SRT) num decoder ficam para o canal transcoder (M14).
 - Disco cheio: o worker limpa e avisa, mas ainda não desliga o HLS sozinho se a limpeza não bastar.
 
+## Lote D — SCTE-35, closed caption, BISS e HE-AAC
+
+### T4.12 HE-AAC
+
+| Tarefa | Situação | Resultado |
+|---|---|---|
+| T4.12 HE-AAC v1/v2 por faixa | ✅ emulação | Plugin `fdkaac` compilado com a fdk-aac 2.0.3 estática (A14: a do Ubuntu não tem SBR). Perfis HE-AAC e HE-AACv2 conferidos pelo ffprobe no TS; AAC-LC segue como padrão (`avenc_aac`). CI compila o plugin |
+
+### Marco M9 — SCTE-35
+
+| Tarefa | Situação | Resultado |
+|---|---|---|
+| T9.1 `splice_insert`, `time_signal` e `splice_null` | ✅ | Bytes iguais aos exemplos da norma, CRC conferido |
+| T9.2 Parser de SCTE-104 | ✅ | `splice_request_data` válido e malformado |
+| T9.3 Inserção no TS com PTS alinhado | ✅ emulação | Seção no PID configurado, no lugar de pacotes nulos; batimento a cada 2 s; 0 erros TR 101 290 (A15) |
+| T9.4 IDR no ponto de corte | ✅ emulação | O PTS do `splice_insert` é o de um quadro IDR, no principal e nos perfis ABR |
+| T9.5 `CUE-OUT`/`CUE-IN` no HLS | ✅ emulação | Playlist reescrita pelo worker (A12 resolvido); o segmento do corte começa em IDR |
+| T9.6 API `/splices` idempotente e `auto_return` | ✅ | `Idempotency-Key`, duplo clique devolve o break atual, 10 por minuto, token de integração. A volta automática fecha o break na API (defeito achado na demonstração) |
+| T9.7 Log de eventos SCTE | ✅ | `scte35_out` e `scte35_in` em `/events`, filtráveis por tipo; auditoria `channel.splice_out`/`_in` |
+| T9.8 SCTE-104 real do playout | ⏸️ servidor | — |
+
+### Marco M10 — Closed caption
+
+| Tarefa | Situação | Resultado |
+|---|---|---|
+| T10.1 CC 608/708 para SEI | ✅ emulação | `output-cc` na DeckLink; o `x264enc` grava SEI A/53 (A16); ffmpeg lê a legenda no TS. Sem repasse, a legenda é tirada; o congelado não repete a última |
+| T10.2 WebVTT no HLS | ✅ emulação | `subs/index.m3u8` e um `.vtt` por segmento, cortado com o vídeo; `X-TIMESTAMP-MAP` do PTS real do primeiro quadro; grupo `SUBTITLES` na master; `ENDLIST` ao parar. Teste com player de referência fica para a integração com a Íris |
+| T10.3 Presença e `CC_AUSENTE` | ✅ | Métrica `captions_present`; alarme após `absence_alarm_s`, só com sinal ao vivo |
+| T10.4 CC no decoder | ✅ emulação | A legenda sobrevive à decodificação e à conversão para 720p59.94; `cc-line` 9 na `decklinkvideosink` (validação no servidor) |
+| T10.5 Legenda real da emissora | ⏸️ servidor | — |
+
+### Marco M11 — BISS
+
+| Tarefa | Situação | Resultado |
+|---|---|---|
+| T11.1 libdvbcsa por FFI | ✅ | `csa.rs` é o único módulo com `unsafe`; vetor conhecido conferido |
+| T11.2 Cifra por PID, pacotes curtos (A4) | ✅ emulação | Saídas UDP, RTP e SRT; o TSDuck decifra BISS-1 e BISS-E |
+| T11.3 BISS-E | ✅ | Palavra de sessão decifrada com DES e o ID injetado; vetores conferidos; ID exige 14 dígitos hex |
+| T11.4 Decifra no decoder e `BISS_CHAVE_INVALIDA` | ✅ emulação | Chave certa: no ar; chave errada: alarme e slate |
+| T11.5 Revelação auditada | ✅ | Só administrador e engenharia; `no-store`; auditoria sem o valor |
+| T11.6 IRD comercial da emissora | ⏸️ servidor | — |
+| T11.7 Passphrase SRT fora de logs e respostas | ✅ | Testes procuram o segredo no log de eventos, nas respostas e na exportação (Lote C) e nas chaves BISS |
+
+Testes do Lote D: 22 novos no `morfeu-core` (SCTE-35, SCTE-104, BISS, CEA-608, HLS), 2 de unidade no worker, 11 de ponta a ponta no worker (SCTE, BISS, legenda, HE-AAC) e 4 na API (breaks, canal sem SCTE, segredos e revelação, SIGTERM). Total do projeto: **280 testes Rust + 1 web**, clippy sem avisos.
+
+Defeitos achados pela demonstração e corrigidos: break preso na API depois da volta automática; workers órfãos quando a API em emulação recebia SIGTERM (afetava também o roteiro do Lote C).
+
 ## Progresso por fase
 
 | Fase | Entregáveis | Estado |
@@ -195,7 +242,7 @@ Decisões e limites registrados:
 | 1 — Produto | `docs/01-produto/PRD.md`, `USER_STORIES.md`, `USER_FLOWS.md` | ✅ Aprovada em 2026-12-06 |
 | 2 — Arquitetura | `ARCHITECTURE.md`, `DATABASE_SCHEMA.md`, `API_SPEC.md` + `openapi.yaml`, `SECURITY_AND_COMPLIANCE.md`, `ADR/001–005` | ✅ Aprovada em 2026-12-06 |
 | 3 — Planejamento | `EXECUTION_PLAN.md`, `CONTRIBUTING.md`, `STYLE_GUIDE.md`, setup do repositório | ✅ Aprovada em 2026-12-06 |
-| 4 — Desenvolvimento | Milestones do plano de execução | 🔄 Lote A: 5 de 10 · Lote B: ✅ validado (42 de 47; 5 no servidor) · Lote C: ✅ validado (20 de 24; 4 no servidor) · Lote D: ⬜ |
+| 4 — Desenvolvimento | Milestones do plano de execução | 🔄 Lote A: 5 de 10 · Lote B: ✅ validado (42 de 47; 5 no servidor) · Lote C: ✅ validado (20 de 24; 4 no servidor) · Lote D: 🔶 pronto, aguardando validação (18 de 21; 3 no servidor) |
 | 5 — QA | `TEST_REPORT.md`, auditoria de segurança | ⬜ Não iniciada |
 | 6 — Operação | CI/CD, `DEPLOYMENT_GUIDE.md`, `OBSERVABILITY.md`, `RUNBOOK.md`, `USER_MANUAL.md` | ⬜ Não iniciada |
 
@@ -216,12 +263,13 @@ Decisões e limites registrados:
 
 - Fase 2: `openapi.yaml` validado; 16 diagramas Mermaid renderizados sem erro.
 - Fase 3: `make check` verde (fmt, clippy sem avisos, 9 testes Rust, lint/tipos/teste/build da web); `morfeu-api` respondeu `/healthz` rodando; diagrama do plano renderizado.
-- `morfeu-worker check` no ambiente de desenvolvimento: todos os elementos de emulação presentes (agora incluindo SRT, decodificadores e `hlssink2`); ausentes os de produção esperados (DeckLink, NVENC, `fdkaacenc`).
+- `morfeu-worker check` no ambiente de desenvolvimento: todos os elementos de emulação presentes (SRT, decodificadores, `hlssink2`, `cccombiner` e o `fdkaacenc` compilado pelo pacote); ausentes os de produção esperados (DeckLink, NVENC).
+- Lote D: TSDuck decifra as saídas BISS-1 e BISS-E; ffprobe confirma HE-AAC v1 e v2; ffmpeg lê a legenda no TS; `openapi.yaml` validado.
 
 ## Ambiente de desenvolvimento usado
 
-Ubuntu 24.04, GStreamer 1.24.2, Rust estável 1.97, Node 22, x264, libdvbcsa, TSDuck 3.45 (pacote oficial do GitHub).
+Ubuntu 24.04, GStreamer 1.24.2, Rust estável 1.97, Node 22, x264, libdvbcsa, TSDuck 3.45 (pacote oficial do GitHub), ffmpeg, plugin `fdkaac` compilado por `packaging/fdkaac/build.sh`.
 
 ## Próximo passo
 
-**Lote D**: M9 (SCTE-35, inclusive no HLS — ver achado A12), M10 (closed caption 608/708 e WebVTT), M11 (BISS-1/BISS-E e AES) e T4.12 (HE-AAC com `fdkaac`). Começa quando o usuário autorizar.
+Usuário valida o **Lote D** (resposta "APROVADO"). Depois, **Lote E**: M12 em diante, conforme o `EXECUTION_PLAN.md`.

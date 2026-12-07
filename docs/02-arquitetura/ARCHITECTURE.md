@@ -144,7 +144,7 @@ flowchart LR
     BISS --> TT{tee de TS}
     TT --> O1[srtsink]
     TT --> O2[udpsink / RTP]
-    ABR --> HLSS[hlssink2 por perfil<br/>(CUE e WebVTT: M9/M10)]
+    ABR --> HLSS[hlssink2 por perfil<br/>playlist com CUE<br/>e legendas WebVTT]
     AUD --> HLSS
 ```
 
@@ -153,6 +153,16 @@ flowchart LR
 - **Formato forçado em 4:2:0 (I420)** antes do codificador (achado A2); os testes conferem o perfil High e o `chroma_format_idc` no SPS.
 - Saídas são adicionadas e removidas **a quente** ligando e desligando ramos do `tee` (US-2.3, fluxo 9 dos User Flows).
 - O **preview** tem a menor prioridade e taxa limitada; se faltar recurso, ele é o primeiro a perder quadros.
+
+**SCTE-35 (M9):** a seção não passa por elemento próprio. Uma sonda no `src` do `mpegtsmux` troca pacotes nulos pela seção (o mux entrega listas de buffers, A15) e renumera o contador de continuidade do PID; um `splice_null` a cada 2 s mantém o PID vivo para o TR 101 290. No corte, o worker manda um evento `GstForceKeyUnit` a cada codificador (principal e perfis ABR) com o mesmo tempo de execução e pede ao `splitmuxsink` de cada perfil um segmento novo nesse instante. O PTS do `splice_insert` é o do quadro IDR (tempo de execução × 90 kHz + a base de 1 h do mux). SCTE-104 do playout entra pelo mesmo caminho quando a DeckLink entregar (T9.8).
+
+**Playlist do HLS com marcas (M9, A12):** o `hlssink2` grava `index.m3u8.raw`; a cada segmento novo (sinal `format-location-full`), o worker publica a `index.m3u8` com `EXT-X-CUE-OUT:DURATION` e `EXT-X-CUE-IN` no segmento que contém o corte, por gravação atômica.
+
+**Closed caption (M10):** a `decklinkvideosrc` com `output-cc` põe o CEA-608/708 do VANC no `GstVideoCaptionMeta`, que o `x264enc` grava como SEI A/53 (A16). Na emulação, um `cccombiner` injeta uma legenda de teste em roll-up. Sem repasse, a sonda da entrada tira o meta; o congelado também tira (não repete a última legenda). A mesma sonda alimenta a métrica `captions_present` e o alarme `CC_AUSENTE` (só com sinal ao vivo). Com `webvtt`, o HLS ganha `subs/index.m3u8` e um `.vtt` por segmento, cortado nos mesmos instantes do vídeo, com `X-TIMESTAMP-MAP` tirado do PTS real do primeiro quadro do segmento.
+
+**BISS (M11):** a cifra DVB-CSA usa a libdvbcsa por FFI no módulo `csa.rs`, o único do projeto com `unsafe` (lint liberado só nele). Cada saída de TS (UDP, RTP, SRT) com BISS cifra os PIDs escolhidos numa sonda na sua fila de entrada; a entrada do decoder decifra antes do demux e abre `BISS_CHAVE_INVALIDA` quando a chave não confere (o canal fica no slate). BISS-E: a palavra de sessão é decifrada com DES usando o ID injetado.
+
+**HE-AAC (T4.12, A14):** o pacote traz o plugin `fdkaac` do GStreamer 1.24.2 compilado com a fdk-aac 2.0.3 estática (`packaging/fdkaac/build.sh`), porque a biblioteca do Ubuntu não tem SBR. AAC-LC continua com o `avenc_aac`.
 
 ### 3.3 Pipeline do canal DECODER (IP → SDI)
 
@@ -165,7 +175,7 @@ flowchart LR
     VD --> CONV[Escala, desentrelaçamento<br/>e conversão de cadência]
     CONV --> FB[fallbackswitch<br/>congela e depois slate]
     AD --> FB
-    FB --> OUT[decklinkvideosink<br/>decklinkaudiosink<br/>com CC no VANC<br/>travado na referência]
+    FB --> OUT[decklinkvideosink<br/>decklinkaudiosink<br/>com CC no VANC cc-line 9<br/>travado na referência]
     DMX -.opcional.-> TT[Transcodificação<br/>para HLS ou SRT]
 ```
 
@@ -176,8 +186,8 @@ flowchart LR
 
 | Elemento | Função | Por que próprio |
 |---|---|---|
-| `morfeubiss` | Cifra e decifra BISS-1/BISS-E sobre pacotes TS de 188 bytes, por PID | Não existe elemento pronto; usa libdvbcsa |
-| `morfeuscte` | Converte SCTE-104 do VANC em SCTE-35, recebe splices manuais/API, força IDR e entrega a seção ao `mpegtsmux` e as tags ao HLS | A lógica de condicionamento é específica do produto |
+| `morfeubiss` | Cifra e decifra BISS-1/BISS-E sobre pacotes TS de 188 bytes, por PID | **Feito sem elemento registrado (M11):** sonda na fila de cada saída (e na recepção do decoder), em Rust com a libdvbcsa |
+| `morfeuscte` | Converte SCTE-104 do VANC em SCTE-35, recebe splices manuais/API, força IDR e entrega a seção ao `mpegtsmux` e as tags ao HLS | **Feito sem elemento registrado (M9):** sonda no mux e eventos de IDR, no módulo `scte.rs` |
 | `morfeuvanc` | Extrai pacotes VANC da DeckLink (SCTE-104 e o que o elemento padrão não entregar) | **Somente se** a PoC mostrar que o elemento DeckLink padrão não expõe esses dados |
 
 ### 3.5 Estratégia de codificação: NVENC + CPU
