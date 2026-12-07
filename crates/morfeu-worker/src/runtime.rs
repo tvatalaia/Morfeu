@@ -269,13 +269,7 @@ fn metrics_thread(cfg: &WorkerConfig, sh: &Arc<Shared>) -> JoinHandle<()> {
             last_in = in_bytes;
             let cc_errors = sh.cc_errors.load(Ordering::Relaxed);
             cc.update(&sh, cc_errors, now);
-            if let Some(s) = lock(&sh.scte).clone() {
-                s.tick(&sh);
-            }
-            if now.duration_since(disk_at) >= DISK_CHECK {
-                disk_at = now;
-                check_disk(&sh);
-            }
+            let captions = periodic_checks(&sh, now, &mut disk_at);
             let ids = lock(&sh.outputs)
                 .as_ref()
                 .map(crate::outputs::Outputs::ids)
@@ -320,13 +314,33 @@ fn metrics_thread(cfg: &WorkerConfig, sh: &Arc<Shared>) -> JoinHandle<()> {
                 cc_errors,
                 fps,
                 dropped_frames: 0,
-                captions_present: false,
+                captions_present: captions.as_ref().is_some_and(|p| p.present()),
                 audio_peak_dbfs: lock(&sh.audio_peaks).clone(),
                 outputs,
             };
             sh.broadcast(None, &WorkerMessage::Event(Event::Metrics(m)));
         }
     })
+}
+
+/// Verificações de 1 em 1 s: SCTE-35, closed caption e (a cada 10 s) disco do HLS.
+fn periodic_checks(
+    sh: &Shared,
+    now: Instant,
+    disk_at: &mut Instant,
+) -> Option<Arc<crate::captions::Presence>> {
+    if let Some(s) = lock(&sh.scte).clone() {
+        s.tick(sh);
+    }
+    let captions = lock(&sh.captions).clone();
+    if let Some(p) = &captions {
+        p.tick(sh);
+    }
+    if now.duration_since(*disk_at) >= DISK_CHECK {
+        *disk_at = now;
+        check_disk(sh);
+    }
+    captions
 }
 
 /// Intervalo da verificação do disco do HLS.
@@ -433,6 +447,8 @@ fn freeze_thread(
                 b.set_pts(gst::ClockTime::NONE);
                 b.set_dts(gst::ClockTime::NONE);
                 b.set_duration(gst::ClockTime::NONE);
+                // o congelado não repete a última legenda
+                crate::captions::strip(b);
             }
             if src.push_buffer(copy).is_err() {
                 break;

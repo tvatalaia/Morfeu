@@ -170,7 +170,10 @@ pub fn build(cfg: &WorkerConfig, sh: &Arc<Shared>) -> Result<Built, BuildError> 
     let caps = video_caps(&c.video);
     let frame_duration = std::time::Duration::from_secs_f64(1.0 / c.video.fps.as_f64());
 
-    let live_out = live_video_source(cfg, &pipeline, &caps)?;
+    *lock(&sh.captions) = Some(Arc::new(crate::captions::Presence::new(
+        c.captions.absence_alarm_s,
+    )));
+    let live_out = live_video_source(cfg, &pipeline, &caps, sh)?;
     let (vswitch, freeze_src) = video_sources(cfg, &pipeline, &live_out, &caps, sh)?;
 
     // ---------------------------------------------------------------- vídeo: tee → codificador + miniatura
@@ -278,7 +281,7 @@ pub(crate) fn video_sources(
     vswitch.set_property("immediate-fallback", true);
     pipeline.add(&vswitch)?;
 
-    install_live_probe(live_out, sh);
+    install_live_probe(live_out, sh, cfg.spec.config.captions.passthrough_608_708);
     connect_switch(pipeline, live_out, &vswitch, 0, "vq_live")?;
 
     let freeze_src = gst_app::AppSrc::builder()
@@ -370,14 +373,20 @@ fn live_video_source(
     cfg: &WorkerConfig,
     pipeline: &gst::Pipeline,
     caps: &gst::Caps,
+    sh: &Arc<Shared>,
 ) -> Result<gst::Element, BuildError> {
     let filter = make("capsfilter", "live_caps")?;
     filter.set_property("caps", caps);
+    let c = &cfg.spec.config;
     if cfg.emulation {
         let src = make("videotestsrc", "live_src")?;
         src.set_property("is-live", true);
         src.set_property_from_str("pattern", "ball");
         chain(pipeline, &[&src, &filter])?;
+        // a emulação "recebe" uma legenda de teste quando o canal repassa CC (T10.1)
+        if c.captions.passthrough_608_708 {
+            return crate::captions::emulated_source(pipeline, &filter, c.video.fps, sh);
+        }
         return Ok(filter);
     }
     let Input::Sdi { sdi_port_id } = &cfg.spec.input else {
@@ -389,6 +398,8 @@ fn live_video_source(
     src.set_property("device-number", device);
     src.set_property_from_str("connection", "sdi");
     src.set_property_from_str("mode", "auto");
+    // CEA-608/708 da VANC vira GstVideoCaptionMeta, que o x264enc grava como SEI A/53
+    src.set_property("output-cc", c.captions.passthrough_608_708);
     let conv = make("videoconvert", "live_conv")?;
     let scale = make("videoscale", "live_scale")?;
     chain(pipeline, &[&src, &conv, &scale, &filter])?;
@@ -404,12 +415,24 @@ pub(crate) fn parse_sdi_port(id: &str) -> Result<(i32, i32), BuildError> {
 
 /// Guarda o último quadro, marca a hora do último sinal e, na emulação, descarta
 /// os quadros enquanto a "entrada" estiver desligada.
-pub(crate) fn install_live_probe(el: &gst::Element, sh: &Arc<Shared>) {
+pub(crate) fn install_live_probe(el: &gst::Element, sh: &Arc<Shared>, passthrough: bool) {
     let sh = Arc::clone(sh);
     if let Some(pad) = el.static_pad("src") {
         pad.add_probe(gst::PadProbeType::BUFFER, move |_, info| {
             if sh.emulation && !sh.emulated_input.load(Ordering::SeqCst) {
                 return gst::PadProbeReturn::Drop;
+            }
+            if let Some(buf) = info.buffer_mut() {
+                if crate::captions::has_captions(buf) {
+                    let off = sh.emulation && !sh.emulated_captions.load(Ordering::SeqCst);
+                    if passthrough && !off {
+                        if let Some(p) = lock(&sh.captions).as_ref() {
+                            p.seen();
+                        }
+                    } else {
+                        crate::captions::strip(buf.make_mut());
+                    }
+                }
             }
             if let Some(buf) = info.buffer() {
                 *lock(&sh.last_frame) = Some(buf.clone());

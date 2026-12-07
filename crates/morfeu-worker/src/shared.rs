@@ -29,6 +29,8 @@ pub struct Shared {
     pub input_present: AtomicBool,
     /// Emulação: a entrada "existe" (testes de queda).
     pub emulated_input: AtomicBool,
+    /// Emulação: legenda de teste ligada.
+    pub emulated_captions: AtomicBool,
     /// Quadros que chegaram ao codificador.
     pub frames: AtomicU64,
     /// Pico do último período por faixa de áudio (dBFS).
@@ -59,6 +61,8 @@ pub struct Shared {
     pub cc_errors: AtomicU64,
     /// SCTE-35 (canal encoder com SCTE ligado).
     pub scte: Mutex<Option<Arc<crate::scte::Scte>>>,
+    /// Presença de closed caption no sinal ao vivo (T10.3).
+    pub captions: Mutex<Option<Arc<crate::captions::Presence>>>,
     /// Início (tempo de execução) de cada segmento HLS, pelo caminho do arquivo.
     pub hls_starts: Mutex<std::collections::HashMap<std::path::PathBuf, u64>>,
     /// Saídas do canal (adicionadas e removidas a quente).
@@ -78,6 +82,7 @@ impl Shared {
             state: Mutex::new(ChannelState::Starting),
             input_present: AtomicBool::new(false),
             emulated_input: AtomicBool::new(true),
+            emulated_captions: AtomicBool::new(true),
             frames: AtomicU64::new(0),
             audio_peaks: Mutex::new(vec![f64::NEG_INFINITY; audio_tracks]),
             output_bytes: Mutex::default(),
@@ -94,6 +99,7 @@ impl Shared {
             cc_errors: AtomicU64::new(0),
             outputs: Mutex::new(None),
             scte: Mutex::new(None),
+            captions: Mutex::new(None),
             hls_starts: Mutex::default(),
             side_threads: Mutex::default(),
             alarms: Mutex::default(),

@@ -101,9 +101,14 @@ fn handle(cmd: &Command, sh: &Arc<Shared>) -> Reply {
             sh.shutdown.store(true, Ordering::SeqCst);
             Reply::Ok
         }
-        Command::EmulateInput { present } => {
+        Command::EmulateInput { present } | Command::EmulateCaptions { present } => {
             if sh.emulation {
-                sh.emulated_input.store(*present, Ordering::SeqCst);
+                let flag = if matches!(cmd, Command::EmulateInput { .. }) {
+                    &sh.emulated_input
+                } else {
+                    &sh.emulated_captions
+                };
+                flag.store(*present, Ordering::SeqCst);
                 Reply::Ok
             } else {
                 Reply::Error {

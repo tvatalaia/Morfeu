@@ -11,7 +11,7 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 use std::time::Duration;
 
@@ -257,12 +257,17 @@ impl Outputs {
         }
     }
 
-    /// Encerramento: publica as playlists finais (com `ENDLIST`, gravado pelo hlssink2 no EOS).
+    /// Encerramento: publica as playlists finais (com `ENDLIST`, gravado pelo hlssink2 no
+    /// EOS), inclusive a das legendas.
     pub fn finalize_hls(&self, sh: &Shared) {
         for b in self.branches.values() {
             if let Some((dir, n)) = &b.hls {
                 for i in 0..*n {
                     publish_playlist(sh, &dir.join(rendition_dir(i)));
+                }
+                let subs = dir.join(morfeu_core::hls::SUBS_DIR);
+                if subs.exists() {
+                    end_subs(&subs);
                 }
             }
         }
@@ -501,6 +506,8 @@ impl Outputs {
         bin.add_many([&vq, &deint, &vtee])?;
         gst::Element::link_many([&vq, &deint, &vtee])?;
         let vpad = ghost(bin, "video", &vq)?;
+        // WebVTT (T10.2): decodifica o CC1 dos quadros que entram no HLS
+        let subs = self.hls_subs(h, dir, &vq);
 
         let atee = if self.taps.audio.is_some() {
             Some(hls_audio(bin, &n, self.taps.audio_kbps)?)
@@ -568,7 +575,8 @@ impl Outputs {
                 }
             }
             if let Some(split) = &split {
-                watch_fragments(split, &rdir, sh);
+                // as legendas seguem os cortes do primeiro perfil (todos cortam juntos)
+                watch_fragments(split, &rdir, sh, if i == 0 { subs.clone() } else { None });
             }
             if let Some((t, _)) = &atee {
                 let aq = mk("queue", &format!("hls_aq{i}_{n}"))?;
@@ -585,6 +593,7 @@ impl Outputs {
         let master = master_playlist(
             &h.renditions,
             self.taps.audio.is_some().then_some(self.taps.audio_kbps),
+            subs.is_some(),
         );
         write_atomic(&dir.join("master.m3u8"), master.as_bytes())
             .map_err(|e| BuildError::Gst(format!("playlist master: {e}")))?;
@@ -592,6 +601,20 @@ impl Outputs {
     }
 
     /// SDI: DeckLink em produção; na emulação, um consumidor no ritmo do relógio.
+    /// Legendas WebVTT da saída HLS, quando pedidas.
+    fn hls_subs(&self, h: &HlsSettings, dir: &Path, vq: &gst::Element) -> Option<Arc<Subs>> {
+        if !(h.webvtt || self.cfg.spec.config.captions.webvtt) {
+            return None;
+        }
+        let s = Arc::new(Subs::new(
+            dir.join(morfeu_core::hls::SUBS_DIR),
+            h.segment_s,
+            h.playlist_size,
+        ));
+        s.watch_frames(vq);
+        Some(s)
+    }
+
     fn sdi_bin(
         &self,
         bin: &gst::Bin,
@@ -615,6 +638,10 @@ impl Outputs {
             let v = mk("decklinkvideosink", &format!("sdi_{n}"))?;
             v.set_property("device-number", device);
             v.set_property_from_str("mode", "auto");
+            if self.cfg.spec.config.captions.passthrough_608_708 {
+                // CEA-708 na VANC, linha 9 (SMPTE RP 2016 para HD); validado só no servidor (T10.5)
+                v.set_property("cc-line", 9i32);
+            }
             let a = mk("decklinkaudiosink", &format!("sdia_{n}"))?;
             a.set_property("device-number", device);
             (v, a)
@@ -790,7 +817,7 @@ fn splitmux_of(hls: &gst::Element) -> Option<gst::Element> {
 /// A cada segmento aberto: guarda o tempo de execução do início dele e publica a
 /// playlist (o hlssink2 já gravou a crua com o segmento anterior). As mensagens
 /// `splitmuxsink-fragment-*` não chegam ao barramento: o hlssink2 as consome.
-fn watch_fragments(split: &gst::Element, rdir: &Path, sh: &Arc<Shared>) {
+fn watch_fragments(split: &gst::Element, rdir: &Path, sh: &Arc<Shared>, subs: Option<Arc<Subs>>) {
     let (sh, rdir) = (Arc::clone(sh), rdir.to_path_buf());
     split.connect("format-location-full", false, move |args| {
         let id = args.get(1).and_then(|v| v.get::<u32>().ok());
@@ -807,6 +834,9 @@ fn watch_fragments(split: &gst::Element, rdir: &Path, sh: &Arc<Shared>) {
                 });
             if let Some(rt) = rt {
                 lock(&sh.hls_starts).insert(rdir.join(format!("seg{id:05}.ts")), rt.nseconds());
+                if let Some(s) = &subs {
+                    s.fragment_opened(id, rt.nseconds(), &rdir);
+                }
             }
             publish_playlist(&sh, &rdir);
         }
@@ -848,6 +878,124 @@ pub fn publish_playlist(sh: &Shared, dir: &Path) {
     if let Some(oldest) = oldest {
         lock(&sh.hls_starts).retain(|p, rt| p.parent() != Some(dir) || *rt >= oldest);
     }
+}
+
+/// Legendas WebVTT de uma saída HLS (T10.2).
+#[derive(Debug)]
+struct Subs {
+    dir: PathBuf,
+    target_s: u32,
+    keep: usize,
+    track: Mutex<crate::captions::VttTrack>,
+    /// Segmento aberto: (número, início).
+    open: Mutex<Option<(u32, u64)>>,
+    /// Segmentos fechados: (número, duração em s).
+    done: Mutex<Vec<(u64, f64)>>,
+}
+
+impl Subs {
+    fn new(dir: PathBuf, target_s: u32, playlist_size: u32) -> Self {
+        let _ = std::fs::create_dir_all(&dir);
+        Self {
+            dir,
+            target_s,
+            keep: usize::try_from(playlist_size).unwrap_or(6),
+            track: Mutex::default(),
+            open: Mutex::new(None),
+            done: Mutex::default(),
+        }
+    }
+
+    /// Lê a legenda de cada quadro que entra no HLS.
+    fn watch_frames(self: &Arc<Self>, q: &gst::Element) {
+        let me = Arc::clone(self);
+        if let Some(pad) = q.static_pad("sink") {
+            pad.add_probe(gst::PadProbeType::BUFFER, move |pad, info| {
+                let Some(buf) = info.buffer() else {
+                    return gst::PadProbeReturn::Ok;
+                };
+                let cc = crate::captions::cc_data(buf);
+                let rt = buf.pts().and_then(|pts| {
+                    pad.sticky_event::<gst::event::Segment>(0)
+                        .and_then(|e| e.segment().downcast_ref::<gst::ClockTime>().cloned())
+                        .and_then(|s| s.to_running_time(pts))
+                });
+                if let (false, Some(rt)) = (cc.is_empty(), rt) {
+                    lock(&me.track).frame(rt.nseconds(), &cc);
+                }
+                gst::PadProbeReturn::Ok
+            });
+        }
+    }
+
+    /// Novo segmento de vídeo: grava o `.vtt` do anterior e a playlist de legendas.
+    fn fragment_opened(&self, id: u32, start: u64, rdir: &Path) {
+        let prev = lock(&self.open).replace((id, start));
+        if let Some((n, s)) = prev {
+            self.write_segment(n, s, start, rdir);
+        }
+    }
+
+    fn write_segment(&self, n: u32, start: u64, end: u64, rdir: &Path) {
+        // MPEGTS do X-TIMESTAMP-MAP: o PTS real do primeiro quadro do segmento de vídeo
+        let pts = first_video_pts(&rdir.join(format!("seg{n:05}.ts")))
+            .unwrap_or_else(|| morfeu_core::scte35::running_time_to_pts(start));
+        let cues = lock(&self.track).cues_until(start, end);
+        let vtt = morfeu_core::hls::vtt_segment(&cues, start, end, pts);
+        let _ = write_atomic(&self.dir.join(format!("seg{n:05}.vtt")), vtt.as_bytes());
+        #[allow(clippy::cast_precision_loss)]
+        let dur = end.saturating_sub(start) as f64 / 1e9;
+        let mut done = lock(&self.done);
+        done.push((u64::from(n), dur));
+        while done.len() > self.keep {
+            let (old, _) = done.remove(0);
+            let _ = std::fs::remove_file(self.dir.join(format!("seg{old:05}.vtt")));
+        }
+        let p = morfeu_core::hls::subs_playlist(&done, self.target_s, false);
+        let _ = write_atomic(&self.dir.join("index.m3u8"), p.as_bytes());
+    }
+}
+
+/// Fim do HLS: a playlist de legendas ganha `ENDLIST`.
+fn end_subs(dir: &Path) {
+    let p = dir.join("index.m3u8");
+    if let Ok(s) = std::fs::read_to_string(&p) {
+        if !s.contains("#EXT-X-ENDLIST") {
+            let _ = write_atomic(&p, format!("{s}#EXT-X-ENDLIST\n").as_bytes());
+        }
+    }
+}
+
+/// PTS do primeiro PES de vídeo de um segmento TS.
+fn first_video_pts(path: &Path) -> Option<u64> {
+    let data = std::fs::read(path).ok()?;
+    for p in data
+        .chunks_exact(188)
+        .filter(|p| p[0] == 0x47 && p[1] & 0x40 != 0)
+    {
+        let afc = (p[3] >> 4) & 3;
+        let start = if afc & 2 != 0 {
+            5 + usize::from(p[4])
+        } else {
+            4
+        };
+        let pl = p.get(start..)?;
+        if pl.len() >= 14
+            && pl[..3] == [0, 0, 1]
+            && (0xE0..=0xEF).contains(&pl[3])
+            && pl[7] & 0x80 != 0
+        {
+            let b = &pl[9..14];
+            return Some(
+                (u64::from(b[0] >> 1) & 0x07) << 30
+                    | u64::from(b[1]) << 22
+                    | (u64::from(b[2]) >> 1) << 15
+                    | u64::from(b[3]) << 7
+                    | u64::from(b[4]) >> 1,
+            );
+        }
+    }
+    None
 }
 
 /// Grava e renomeia: quem lê nunca vê o arquivo pela metade.

@@ -453,15 +453,15 @@ async fn falha_deterministica_vai_direto_para_failed_com_o_motivo() {
     let _g = serial().await;
     let app = TestApp::new().await;
     let admin = app.admin().await;
-    let mut body = channel("HE-AAC", 0, port());
-    body["config"]["audio"][0]["codec"] = json!("he_aac_v1");
-    body["config"]["audio"][0]["bitrate_kbps"] = json!(64);
+    let mut body = channel("PCR próprio", 0, port());
+    // passa na validação; o worker ainda não monta PCR em PID próprio
+    body["config"]["ts"]["pcr_pid"] = json!(300);
     let id = create(&app, &admin, body).await;
 
     action(&app, &admin, &id, "start", None).await.expect(200);
 
     let f = wait_state(&app, &admin, &id, "failed", 10).await;
-    assert!(f["reason"].as_str().unwrap().contains("fdkaacenc"), "{f}");
+    assert!(f["reason"].as_str().unwrap().contains("PCR em PID"), "{f}");
     assert_eq!(f["restarts"], 0, "erro de montagem não é repetido");
 }
 
@@ -518,8 +518,7 @@ async fn apply_rejeitado_volta_para_a_configuracao_anterior() {
     let path = format!("/api/v1/channels/{id}");
 
     let mut cfg = app.get(&path, &admin).await.json["config"].clone();
-    cfg["audio"][0]["codec"] = json!("he_aac_v1"); // passa na validação, falha no worker
-    cfg["audio"][0]["bitrate_kbps"] = json!(64);
+    cfg["ts"]["pcr_pid"] = json!(300); // passa na validação, falha no worker
     with_if_match(
         &app,
         &admin,
@@ -536,7 +535,7 @@ async fn apply_rejeitado_volta_para_a_configuracao_anterior() {
     r.expect(409);
     assert_eq!(r.code(), "CONFIG_REJECTED");
     assert!(
-        r.json["detail"].as_str().unwrap().contains("fdkaacenc"),
+        r.json["detail"].as_str().unwrap().contains("PCR em PID"),
         "{}",
         r.text
     );

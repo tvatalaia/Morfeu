@@ -90,6 +90,11 @@ pub enum Command {
         /// Entrada presente.
         present: bool,
     },
+    /// **Só em modo emulação:** liga ou desliga a legenda de teste (alarme `CC_AUSENTE`).
+    EmulateCaptions {
+        /// Legenda presente.
+        present: bool,
+    },
 }
 
 /// Direção do splice.

@@ -25,11 +25,25 @@ pub fn rendition_dir(i: usize) -> String {
     format!("r{i}")
 }
 
+/// Subpasta das legendas WebVTT.
+pub const SUBS_DIR: &str = "subs";
+
 /// Playlist master (RFC 8216 §4.3.4.2). `BANDWIDTH` é o pico: vídeo + áudio + 10%
-/// de sobrecarga do TS.
+/// de sobrecarga do TS. Com `subtitles`, declara o grupo de legendas WebVTT (T10.2).
 #[must_use]
-pub fn master_playlist(renditions: &[Rendition], audio_kbps: Option<u32>) -> String {
+pub fn master_playlist(
+    renditions: &[Rendition],
+    audio_kbps: Option<u32>,
+    subtitles: bool,
+) -> String {
     let mut s = String::from("#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-INDEPENDENT-SEGMENTS\n");
+    if subtitles {
+        let _ = writeln!(
+            s,
+            "#EXT-X-MEDIA:TYPE=SUBTITLES,GROUP-ID=\"subs\",NAME=\"Português\",LANGUAGE=\"por\",DEFAULT=YES,AUTOSELECT=YES,URI=\"{SUBS_DIR}/index.m3u8\""
+        );
+    }
+    let subs = if subtitles { ",SUBTITLES=\"subs\"" } else { "" };
     // do maior para o menor: alguns players começam pelo primeiro
     let mut idx: Vec<usize> = (0..renditions.len()).collect();
     idx.sort_by_key(|&i| std::cmp::Reverse(renditions[i].bitrate_kbps));
@@ -43,11 +57,68 @@ pub fn master_playlist(renditions: &[Rendition], audio_kbps: Option<u32>) -> Str
         };
         let _ = writeln!(
             s,
-            "#EXT-X-STREAM-INF:BANDWIDTH={total},RESOLUTION={}x{},CODECS=\"{codecs}\"\n{}/index.m3u8",
+            "#EXT-X-STREAM-INF:BANDWIDTH={total},RESOLUTION={}x{},CODECS=\"{codecs}\"{subs}\n{}/index.m3u8",
             r.width,
             r.height,
             rendition_dir(i)
         );
+    }
+    s
+}
+
+/// Deixa de legenda (tempos de execução em ns).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Cue {
+    /// Início.
+    pub start: u64,
+    /// Fim.
+    pub end: u64,
+    /// Texto (linhas separadas por `\n`).
+    pub text: String,
+}
+
+fn vtt_time(ns: u64) -> String {
+    let ms = ns / 1_000_000;
+    format!(
+        "{:02}:{:02}:{:02}.{:03}",
+        ms / 3_600_000,
+        ms / 60_000 % 60,
+        ms / 1000 % 60,
+        ms % 1000
+    )
+}
+
+/// Segmento WebVTT de `[start, end)` (RFC 8216 §3.5): `X-TIMESTAMP-MAP` liga o tempo
+/// local 0 ao PTS do início do segmento de vídeo, e as deixas vêm relativas a ele.
+#[must_use]
+pub fn vtt_segment(cues: &[Cue], start: u64, end: u64, start_pts: u64) -> String {
+    let mut s = format!("WEBVTT\nX-TIMESTAMP-MAP=MPEGTS:{start_pts},LOCAL:00:00:00.000\n");
+    for c in cues
+        .iter()
+        .filter(|c| c.start < end && c.end > start && !c.text.is_empty())
+    {
+        let a = c.start.max(start) - start;
+        let b = c.end.min(end) - start;
+        if b <= a {
+            continue;
+        }
+        let _ = write!(s, "\n{} --> {}\n{}\n", vtt_time(a), vtt_time(b), c.text);
+    }
+    s
+}
+
+/// Playlist de mídia das legendas: os mesmos cortes dos segmentos de vídeo.
+#[must_use]
+pub fn subs_playlist(segments: &[(u64, f64)], target_s: u32, ended: bool) -> String {
+    let first = segments.first().map_or(0, |s| s.0);
+    let mut s = format!(
+        "#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:{target_s}\n#EXT-X-MEDIA-SEQUENCE:{first}\n"
+    );
+    for (n, d) in segments {
+        let _ = write!(s, "#EXTINF:{d:.3},\nseg{n:05}.vtt\n");
+    }
+    if ended {
+        s.push_str("#EXT-X-ENDLIST\n");
     }
     s
 }
@@ -228,14 +299,17 @@ mod tests {
                 bitrate_kbps: 5000,
             },
         ];
-        let m = master_playlist(&r, Some(128));
+        let m = master_playlist(&r, Some(128), false);
         assert!(m.starts_with("#EXTM3U\n"));
         let first = m.find("RESOLUTION=1920x1080").unwrap();
         let second = m.find("RESOLUTION=640x360").unwrap();
         assert!(first < second);
         assert!(m.contains("BANDWIDTH=5640800,RESOLUTION=1920x1080,CODECS=\"avc1.4d4028,mp4a.40.2\"\nr1/index.m3u8\n"));
         assert!(m.contains("BANDWIDTH=1020800,RESOLUTION=640x360"));
-        assert!(!master_playlist(&r, None).contains("mp4a"));
+        assert!(!master_playlist(&r, None, false).contains("mp4a"));
+        let m = master_playlist(&r, None, true);
+        assert!(m.contains("#EXT-X-MEDIA:TYPE=SUBTITLES,GROUP-ID=\"subs\""));
+        assert!(m.contains("CODECS=\"avc1.4d4028\",SUBTITLES=\"subs\"\nr1/index.m3u8"));
     }
 
     #[test]
@@ -277,6 +351,38 @@ mod tests {
             "#EXT-X-CUE-OUT:DURATION=29.97"
         );
         assert_eq!(CueMark::out(0, None).tag, "#EXT-X-CUE-OUT");
+    }
+
+    #[test]
+    fn webvtt_do_segmento_e_playlist_de_legendas() {
+        let s = 1_000_000_000u64;
+        let cues = [
+            Cue {
+                start: 9 * s,
+                end: 11 * s,
+                text: "MORFEU OK".into(),
+            },
+            Cue {
+                start: 11 * s,
+                end: 15 * s,
+                text: "MORFEU OK\nSEGUNDA".into(),
+            },
+            Cue {
+                start: 30 * s,
+                end: 31 * s,
+                text: "fora".into(),
+            },
+        ];
+        let v = vtt_segment(&cues, 10 * s, 12 * s, 324_900_000);
+        assert_eq!(
+            v,
+            "WEBVTT\nX-TIMESTAMP-MAP=MPEGTS:324900000,LOCAL:00:00:00.000\n\n\
+             00:00:00.000 --> 00:00:01.000\nMORFEU OK\n\n\
+             00:00:01.000 --> 00:00:02.000\nMORFEU OK\nSEGUNDA\n"
+        );
+        assert_eq!(vtt_time(3_725_042_000_000), "01:02:05.042");
+        let p = subs_playlist(&[(7, 2.002), (8, 1.5)], 2, true);
+        assert!(p.contains("#EXT-X-MEDIA-SEQUENCE:7\n#EXTINF:2.002,\nseg00007.vtt\n#EXTINF:1.500,\nseg00008.vtt\n#EXT-X-ENDLIST"));
     }
 
     #[test]

@@ -6,6 +6,7 @@
 
 pub mod biss;
 pub mod capacity;
+pub mod cea608;
 pub mod conflicts;
 pub mod decoder;
 pub mod hls;

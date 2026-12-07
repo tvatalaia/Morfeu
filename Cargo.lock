@@ -1530,6 +1530,7 @@ dependencies = [
  "gst-plugin-fallbackswitch",
  "gstreamer",
  "gstreamer-app",
+ "gstreamer-video",
  "morfeu-core",
  "morfeu-proto",
  "nix",
@@ -1537,6 +1538,7 @@ dependencies = [
  "serde_json",
  "signal-hook",
  "thiserror",
+ "time",
 ]
 
 [[package]]

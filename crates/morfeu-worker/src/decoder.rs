@@ -96,6 +96,8 @@ pub fn build(cfg: &WorkerConfig, sh: &Arc<Shared>) -> Result<Built, BuildError> 
     let frame_duration = Duration::from_secs_f64(1.0 / fmt.fps.as_f64());
 
     // ---------------------------------------------------------------- vídeo
+    let c = &cfg.spec.config.captions;
+    *lock(&sh.captions) = Some(Arc::new(crate::captions::Presence::new(c.absence_alarm_s)));
     let (live_in, live_out) = conform_chain(&pipeline, &fmt)?;
     let (vswitch, freeze_src) = video_sources(cfg, &pipeline, &live_out, &caps, sh)?;
     let vtee = make("tee", "vtee")?;
