@@ -164,6 +164,7 @@ impl WorkerHandle {
         let _ = self.pipeline.set_state(gst::State::Null);
         sh.shutdown.store(true, Ordering::SeqCst);
         if let Some(o) = lock(&sh.outputs).as_mut() {
+            o.finalize_hls(sh);
             o.stop_all();
         }
         for t in self.threads {
@@ -268,6 +269,9 @@ fn metrics_thread(cfg: &WorkerConfig, sh: &Arc<Shared>) -> JoinHandle<()> {
             last_in = in_bytes;
             let cc_errors = sh.cc_errors.load(Ordering::Relaxed);
             cc.update(&sh, cc_errors, now);
+            if let Some(s) = lock(&sh.scte).clone() {
+                s.tick(&sh);
+            }
             if now.duration_since(disk_at) >= DISK_CHECK {
                 disk_at = now;
                 check_disk(&sh);

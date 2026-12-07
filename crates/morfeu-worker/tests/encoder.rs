@@ -130,11 +130,14 @@ fn ipc_responde_ping_e_publica_estado_e_metricas() {
             direction: morfeu_proto::ipc::SpliceDirection::Out,
             duration_ms: None,
             event_id: 1,
+            preroll_ms: None,
+            auto_return: None,
         },
     );
     let r = c.until(2.0, |m| m.id.as_deref() == Some("x")).unwrap();
+    // canal sem SCTE ligado
     assert!(
-        matches!(r.body, WorkerMessage::Reply(Reply::Error { ref code, .. }) if code == "NOT_IMPLEMENTED")
+        matches!(r.body, WorkerMessage::Reply(Reply::Error { ref code, .. }) if code == "SCTE_DISABLED")
     );
 
     c.send("s", Command::Shutdown);

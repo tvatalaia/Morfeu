@@ -1179,3 +1179,172 @@ async fn saidas_entram_e_saem_com_o_canal_no_ar_sem_reiniciar() {
     .await
     .expect(200);
 }
+
+async fn splice_req(app: &TestApp, auth: &Auth, id: &str, body: Value, key: Option<&str>) -> Resp {
+    let mut b = Request::builder()
+        .method(Method::POST)
+        .uri(format!("/api/v1/channels/{id}/splices"))
+        .header("content-type", "application/json");
+    match auth {
+        Auth::Session(s) => {
+            b = b
+                .header("cookie", &s.cookie)
+                .header("x-morfeu-csrf", &s.csrf);
+        }
+        Auth::Bearer(t) => b = b.header("authorization", format!("Bearer {t}")),
+        _ => {}
+    }
+    if let Some(k) = key {
+        b = b.header("idempotency-key", k);
+    }
+    app.send(b.body(Body::from(body.to_string())).unwrap())
+        .await
+}
+
+#[tokio::test]
+async fn break_scte35_pela_api_idempotente_com_volta_e_registro() {
+    let _g = serial().await;
+    let app = TestApp::new().await;
+    let admin = app.admin().await;
+    let mut body = channel("Programa", 0, port());
+    body["config"]["ts"]["scte35_pid"] = json!(500);
+    body["config"]["scte"] = json!({"manual": true, "auto_return": true});
+    let id = create(&app, &admin, body).await;
+    // fora do ar: não há a quem pedir
+    let r = splice_req(
+        &app,
+        &admin,
+        &id,
+        json!({"type": "out", "duration_ms": 30000}),
+        None,
+    )
+    .await;
+    r.expect(409);
+    action(&app, &admin, &id, "start", None).await.expect(200);
+    wait_state(&app, &admin, &id, "on_air", 15).await;
+
+    // automação com token de integração (só channel.splice) pede o break
+    let t = app
+        .post(
+            "/api/v1/tokens",
+            json!({"name": "playout", "role": "integration", "permissions": ["channel.read", "channel.splice"]}),
+            &admin,
+        )
+        .await;
+    t.expect(201);
+    let bot = Auth::Bearer(t.json["token"].as_str().unwrap().to_string());
+    let r = splice_req(
+        &app,
+        &bot,
+        &id,
+        json!({"type": "out", "duration_ms": 30000, "event_id": 4242}),
+        Some("k-1"),
+    )
+    .await;
+    r.expect(201);
+    assert_eq!(r.json["break"]["event_id"], 4242);
+    assert_eq!(r.json["break"]["auto_return"], true);
+    // a mesma chave devolve a mesma resposta, sem repetir
+    let again = splice_req(
+        &app,
+        &bot,
+        &id,
+        json!({"type": "out", "duration_ms": 30000, "event_id": 4242}),
+        Some("k-1"),
+    )
+    .await;
+    again.expect(201);
+    assert_eq!(again.json, r.json);
+    // duplo clique sem chave: devolve o break atual
+    let dup = splice_req(
+        &app,
+        &admin,
+        &id,
+        json!({"type": "out", "duration_ms": 60000}),
+        None,
+    )
+    .await;
+    dup.expect(200);
+    assert_eq!(dup.json["created"], false);
+    assert_eq!(dup.json["break"]["event_id"], 4242);
+    let cur = app
+        .get(&format!("/api/v1/channels/{id}/splices/current"), &admin)
+        .await;
+    assert_eq!(cur.json["break"]["event_id"], 4242);
+
+    // leitor não pede break; operador pede a volta
+    let viewer = app.user(&admin, "leitor", "viewer").await;
+    splice_req(&app, &viewer, &id, json!({"type": "in"}), None)
+        .await
+        .expect(403);
+    let op = app.user(&admin, "oper", "operator").await;
+    let r = splice_req(&app, &op, &id, json!({"type": "in", "preroll_ms": 0}), None).await;
+    r.expect(201);
+    let cur = app
+        .get(&format!("/api/v1/channels/{id}/splices/current"), &admin)
+        .await;
+    assert!(cur.json["break"].is_null());
+    let r = splice_req(&app, &op, &id, json!({"type": "in"}), None).await;
+    r.expect(409);
+    assert_eq!(r.code(), "NO_ACTIVE_BREAK");
+
+    // validação, log de eventos e auditoria
+    let r = splice_req(
+        &app,
+        &admin,
+        &id,
+        json!({"type": "out", "duration_ms": 0}),
+        None,
+    )
+    .await;
+    r.expect(422);
+    let ev = events(&app, &admin, &id, "scte35_out").await;
+    assert_eq!(ev.len(), 1);
+    assert_eq!(ev[0]["data"]["event_id"], 4242);
+    assert_eq!(events(&app, &admin, &id, "scte35_in").await.len(), 1);
+    let acts = app.audit_actions().await;
+    assert!(acts.iter().any(|a| a == "channel.splice_out"), "{acts:?}");
+    assert!(acts.iter().any(|a| a == "channel.splice_in"), "{acts:?}");
+
+    // limite: 10 pedidos por minuto por canal
+    let mut last = 0;
+    for _ in 0..8 {
+        last = splice_req(&app, &op, &id, json!({"type": "in"}), None)
+            .await
+            .status
+            .as_u16();
+    }
+    assert_eq!(last, 429);
+
+    action(
+        &app,
+        &admin,
+        &id,
+        "stop",
+        Some(json!({"confirm_name": "Programa"})),
+    )
+    .await
+    .expect(200);
+}
+
+#[tokio::test]
+async fn canal_sem_scte_recusa_break() {
+    let _g = serial().await;
+    let app = TestApp::new().await;
+    let admin = app.admin().await;
+    let id = create(&app, &admin, channel("Sem SCTE", 0, port())).await;
+    action(&app, &admin, &id, "start", None).await.expect(200);
+    wait_state(&app, &admin, &id, "on_air", 15).await;
+    let r = splice_req(&app, &admin, &id, json!({"type": "out"}), None).await;
+    r.expect(409);
+    assert_eq!(r.code(), "SCTE_DISABLED");
+    action(
+        &app,
+        &admin,
+        &id,
+        "stop",
+        Some(json!({"confirm_name": "Sem SCTE"})),
+    )
+    .await
+    .expect(200);
+}

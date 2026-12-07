@@ -257,6 +257,17 @@ impl Outputs {
         }
     }
 
+    /// Encerramento: publica as playlists finais (com `ENDLIST`, gravado pelo hlssink2 no EOS).
+    pub fn finalize_hls(&self, sh: &Shared) {
+        for b in self.branches.values() {
+            if let Some((dir, n)) = &b.hls {
+                for i in 0..*n {
+                    publish_playlist(sh, &dir.join(rendition_dir(i)));
+                }
+            }
+        }
+    }
+
     /// Encerramento do canal: para as threads das saídas SRT.
     pub fn stop_all(&mut self) {
         for b in self.branches.values_mut() {
@@ -389,12 +400,19 @@ impl Outputs {
         }
         let _ = b.bin.set_state(gst::State::Null);
         let _ = self.taps.pipeline.remove(&b.bin);
+        if let Some(s) = lock(&sh.scte).as_ref() {
+            lock(&s.encoders).retain(|e| !e.has_as_ancestor(&b.bin));
+            lock(&s.splitters).retain(|e| !e.has_as_ancestor(&b.bin));
+        }
         if let Some((link, stop, h)) = b.srt {
             stop.store(true, Ordering::SeqCst);
             let _ = h.join();
             lock(&sh.srt_links).retain(|l| !Arc::ptr_eq(l, &link));
         }
         if let Some((dir, n)) = b.hls {
+            for i in 0..n {
+                publish_playlist(sh, &dir.join(rendition_dir(i)));
+            }
             end_playlists(&dir, n);
         }
         lock(&sh.output_bytes).remove(id);
@@ -421,17 +439,7 @@ impl Outputs {
         let vpad = ghost(bin, "video", &vq)?;
 
         let atee = if self.taps.audio.is_some() {
-            let aq = leaky(&format!("hls_aq_{n}"), 32)?;
-            let conv = mk("audioconvert", &format!("hls_aconv_{n}"))?;
-            let res = mk("audioresample", &format!("hls_ares_{n}"))?;
-            let enc = mk("avenc_aac", &format!("hls_aenc_{n}"))?;
-            enc.set_property("bitrate", i32_of(self.taps.audio_kbps * 1000));
-            let parse = mk("aacparse", &format!("hls_aparse_{n}"))?;
-            let t = mk("tee", &format!("hls_atee_{n}"))?;
-            let els = [&aq, &conv, &res, &enc, &parse, &t];
-            bin.add_many(els)?;
-            gst::Element::link_many(els)?;
-            Some((t, ghost(bin, "audio", &aq)?))
+            Some(hls_audio(bin, &n, self.taps.audio_kbps)?)
         } else {
             None
         };
@@ -463,9 +471,11 @@ impl Outputs {
                 "location",
                 rdir.join("seg%05d.ts").to_string_lossy().to_string(),
             );
+            // o hlssink2 grava a playlist crua; o worker publica o `index.m3u8` com as
+            // marcas de break (T9.5) a cada segmento fechado
             sink.set_property(
                 "playlist-location",
-                rdir.join("index.m3u8").to_string_lossy().to_string(),
+                rdir.join(RAW_PLAYLIST).to_string_lossy().to_string(),
             );
             sink.set_property("target-duration", h.segment_s);
             sink.set_property("playlist-length", h.playlist_size);
@@ -486,6 +496,16 @@ impl Outputs {
                 .ok_or_else(|| BuildError::Gst("parser sem src".into()))?
                 .link(&vsink)?;
             count_bytes_src(&parse, id, sh);
+            let split = splitmux_of(&sink);
+            if let Some(s) = lock(&sh.scte).as_ref() {
+                lock(&s.encoders).push(enc.clone());
+                if let Some(split) = &split {
+                    lock(&s.splitters).push(split.clone());
+                }
+            }
+            if let Some(split) = &split {
+                watch_fragments(split, &rdir, sh);
+            }
             if let Some((t, _)) = &atee {
                 let aq = mk("queue", &format!("hls_aq{i}_{n}"))?;
                 bin.add(&aq)?;
@@ -614,6 +634,22 @@ fn srt_bin(
     Ok((ghost(bin, "ts", &q)?, (link, stop, thread)))
 }
 
+/// Áudio do HLS: AAC uma vez só, repartido entre os perfis por um `tee`.
+fn hls_audio(bin: &gst::Bin, n: &str, kbps: u32) -> Result<(gst::Element, gst::Pad), BuildError> {
+    let aq = leaky(&format!("hls_aq_{n}"), 32)?;
+    let conv = mk("audioconvert", &format!("hls_aconv_{n}"))?;
+    let res = mk("audioresample", &format!("hls_ares_{n}"))?;
+    let enc = mk("avenc_aac", &format!("hls_aenc_{n}"))?;
+    enc.set_property("bitrate", i32_of(kbps * 1000));
+    let parse = mk("aacparse", &format!("hls_aparse_{n}"))?;
+    let t = mk("tee", &format!("hls_atee_{n}"))?;
+    let els = [&aq, &conv, &res, &enc, &parse, &t];
+    bin.add_many(els)?;
+    gst::Element::link_many(els)?;
+    let pad = ghost(bin, "audio", &aq)?;
+    Ok((t, pad))
+}
+
 /// Codificador H.264 de um perfil HLS: NVENC no servidor, x264 na emulação.
 fn hls_encoder(
     name: &str,
@@ -673,6 +709,81 @@ fn add_byte_probe(pad: &gst::Pad, id: &str, sh: &Arc<Shared>) {
             gst::PadProbeReturn::Ok
         },
     );
+}
+
+/// Playlist crua gravada pelo hlssink2 (o nginx só serve `.m3u8` e `.ts`).
+const RAW_PLAYLIST: &str = "index.m3u8.raw";
+
+/// O `splitmuxsink` interno do hlssink2 (corte de segmento no ponto do break).
+fn splitmux_of(hls: &gst::Element) -> Option<gst::Element> {
+    let bin = hls.downcast_ref::<gst::Bin>()?;
+    bin.iterate_elements()
+        .into_iter()
+        .flatten()
+        .find(|e| e.factory().is_some_and(|f| f.name() == "splitmuxsink"))
+}
+
+/// A cada segmento aberto: guarda o tempo de execução do início dele e publica a
+/// playlist (o hlssink2 já gravou a crua com o segmento anterior). As mensagens
+/// `splitmuxsink-fragment-*` não chegam ao barramento: o hlssink2 as consome.
+fn watch_fragments(split: &gst::Element, rdir: &Path, sh: &Arc<Shared>) {
+    let (sh, rdir) = (Arc::clone(sh), rdir.to_path_buf());
+    split.connect("format-location-full", false, move |args| {
+        let id = args.get(1).and_then(|v| v.get::<u32>().ok());
+        let sample = args.get(2).and_then(|v| v.get::<gst::Sample>().ok());
+        if let (Some(id), Some(sample)) = (id, sample) {
+            let rt = sample
+                .buffer()
+                .and_then(gst::BufferRef::pts)
+                .and_then(|pts| {
+                    sample
+                        .segment()
+                        .and_then(|s| s.downcast_ref::<gst::ClockTime>())
+                        .and_then(|s| s.to_running_time(pts))
+                });
+            if let Some(rt) = rt {
+                lock(&sh.hls_starts).insert(rdir.join(format!("seg{id:05}.ts")), rt.nseconds());
+            }
+            publish_playlist(&sh, &rdir);
+        }
+        // nome do arquivo: fica com o hlssink2 (string nula = segue para `format-location`)
+        Some(None::<String>.to_value())
+    });
+}
+
+/// `index.m3u8` = playlist crua + marcas de break, gravada de forma atômica.
+pub fn publish_playlist(sh: &Shared, dir: &Path) {
+    let Ok(raw) = std::fs::read_to_string(dir.join(RAW_PLAYLIST)) else {
+        return;
+    };
+    let cues: Vec<morfeu_core::hls::CueMark> = lock(&sh.scte)
+        .as_ref()
+        .map(|s| {
+            lock(&s.cues)
+                .iter()
+                .map(|c| match &c.kind {
+                    crate::scte::CueKind::Out { duration_s } => {
+                        morfeu_core::hls::CueMark::out(c.rt, *duration_s)
+                    }
+                    crate::scte::CueKind::In => morfeu_core::hls::CueMark::back(c.rt),
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    let starts = lock(&sh.hls_starts).clone();
+    let text =
+        morfeu_core::hls::apply_cues(&raw, |name| starts.get(&dir.join(name)).copied(), &cues);
+    let _ = write_atomic(&dir.join("index.m3u8"), text.as_bytes());
+    // segmentos que já saíram da playlist não precisam mais do registro (o que acabou
+    // de abrir ainda não está nela e fica)
+    let listed = morfeu_core::hls::referenced_segments(&raw);
+    let oldest = listed
+        .iter()
+        .filter_map(|n| starts.get(&dir.join(n)).copied())
+        .min();
+    if let Some(oldest) = oldest {
+        lock(&sh.hls_starts).retain(|p, rt| p.parent() != Some(dir) || *rt >= oldest);
+    }
 }
 
 /// Grava e renomeia: quem lê nunca vê o arquivo pela metade.

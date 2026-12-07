@@ -64,6 +64,7 @@ pub async fn build_state(cfg: Config, clock: Arc<dyn Clock>) -> anyhow::Result<A
     std::fs::create_dir_all(cfg.data_dir.join("slates"))?;
     tokio::spawn(persist_events(db.clone(), manager.subscribe()));
     Ok(AppState {
+        idempotency: Arc::default(),
         db,
         cfg: Arc::new(cfg),
         clock,
@@ -161,6 +162,11 @@ pub fn router(st: AppState) -> Router {
         )
         .route("/channels/{id}/status", get(ch::status))
         .route("/channels/{id}/events", get(ch::events))
+        .route("/channels/{id}/splices", post(routes::splices::create))
+        .route(
+            "/channels/{id}/splices/current",
+            get(routes::splices::current),
+        )
         .route("/channels/{id}/outputs", get(outs::list).post(outs::create))
         .route(
             "/channels/{id}/outputs/{oid}",

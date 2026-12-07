@@ -50,6 +50,9 @@ pub struct Live {
     /// Alarmes abertos pelo worker em execução.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub alarms: Vec<ActiveAlarm>,
+    /// Break SCTE-35 em andamento.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub current_break: Option<serde_json::Value>,
 }
 
 /// Alarme aberto (até o M12, mantido só em memória; o histórico fica no log de eventos).
@@ -77,7 +80,7 @@ pub enum LiveEvent {
         channel_id: String,
         /// Estado.
         #[serde(flatten)]
-        live: Live,
+        live: Box<Live>,
     },
     /// Evento operacional (conexão SRT, alarme).
     #[serde(rename = "channel.event")]
@@ -126,8 +129,8 @@ enum Ctl {
     Stop(oneshot::Sender<()>),
     Hot {
         cmd: Box<Command>,
-        wc: Box<WorkerConfig>,
-        reply: oneshot::Sender<Result<(), HotError>>,
+        wc: Option<Box<WorkerConfig>>,
+        reply: oneshot::Sender<Result<Option<serde_json::Value>, HotError>>,
     },
 }
 
@@ -229,7 +232,7 @@ impl Manager {
         lock(&self.finished).insert(id.to_string(), live.clone());
         self.publish(LiveEvent::Status {
             channel_id: id.to_string(),
-            live,
+            live: Box::new(live),
         });
     }
 
@@ -242,6 +245,7 @@ impl Manager {
             pid: None,
             restarts: 0,
             alarms: Vec::new(),
+            current_break: None,
         }
     }
 
@@ -286,6 +290,41 @@ impl Manager {
     /// # Errors
     /// [`HotError`].
     pub async fn hot(&self, id: &str, cmd: Command, wc: WorkerConfig) -> Result<(), HotError> {
+        self.ask(id, cmd, Some(Box::new(wc))).await.map(|_| ())
+    }
+
+    /// Registra o break em andamento logo na resposta do worker (o evento chega depois).
+    pub async fn note_break(&self, id: &str, b: Option<serde_json::Value>) {
+        let at = iso(self.clock.now());
+        if let Some(s) = self.slots.lock().await.get(id) {
+            let live = Arc::clone(&s.live);
+            self.set(id, &live, |l| {
+                l.current_break = b.map(|mut v| {
+                    v["since"] = serde_json::json!(at);
+                    v
+                });
+            });
+        }
+    }
+
+    /// Manda um comando ao worker e devolve os dados da resposta (ex.: splice SCTE-35).
+    ///
+    /// # Errors
+    /// [`HotError`].
+    pub async fn command(
+        &self,
+        id: &str,
+        cmd: Command,
+    ) -> Result<Option<serde_json::Value>, HotError> {
+        self.ask(id, cmd, None).await
+    }
+
+    async fn ask(
+        &self,
+        id: &str,
+        cmd: Command,
+        wc: Option<Box<WorkerConfig>>,
+    ) -> Result<Option<serde_json::Value>, HotError> {
         let ctl = self.slots.lock().await.get(id).map(|s| s.ctl.clone());
         let Some(ctl) = ctl else {
             return Err(HotError::NotRunning);
@@ -293,7 +332,7 @@ impl Manager {
         let (tx, rx) = oneshot::channel();
         ctl.send(Ctl::Hot {
             cmd: Box::new(cmd),
-            wc: Box::new(wc),
+            wc,
             reply: tx,
         })
         .await
@@ -338,7 +377,7 @@ impl Manager {
         };
         self.publish(LiveEvent::Status {
             channel_id: id.to_string(),
-            live: snapshot,
+            live: Box::new(snapshot),
         });
     }
 
@@ -429,6 +468,7 @@ impl Manager {
                 l.reason = None;
                 // alarmes são do processo: um worker novo começa sem nenhum
                 l.alarms.clear();
+                l.current_break = None;
             });
             let stderr_tail = Arc::new(StdMutex::new(VecDeque::<String>::new()));
             if let Some(err) = child.stderr.take() {
@@ -533,9 +573,13 @@ impl Manager {
                                     break 'outer;
                                 }
                                 // entre dois processos: a alteração vale para o próximo
-                                Ctl::Hot { wc: new_wc, reply, .. } => {
+                                Ctl::Hot { wc: Some(new_wc), reply, .. } => {
                                     wc = *new_wc;
-                                    let _ = reply.send(Ok(()));
+                                    let _ = reply.send(Ok(None));
+                                }
+                                // comandos de operação (splice) precisam do worker no ar
+                                Ctl::Hot { wc: None, reply, .. } => {
+                                    let _ = reply.send(Err(HotError::Unavailable));
                                 }
                             },
                         }
@@ -659,7 +703,10 @@ impl Manager {
 }
 
 /// Alteração a quente esperando resposta: quem pediu e a configuração que passa a valer.
-type Pending = (oneshot::Sender<Result<(), HotError>>, Box<WorkerConfig>);
+type Pending = (
+    oneshot::Sender<Result<Option<serde_json::Value>, HotError>>,
+    Option<Box<WorkerConfig>>,
+);
 
 /// Resposta do worker a uma alteração a quente; `true` se era uma.
 fn resolve_hot(
@@ -674,9 +721,14 @@ fn resolve_hot(
         return false;
     };
     let res = match r {
-        Reply::Ok => {
-            *wc = *new_wc;
-            Ok(())
+        Reply::Ok | Reply::Data { .. } => {
+            if let Some(n) = new_wc {
+                *wc = *n;
+            }
+            Ok(match r {
+                Reply::Data { data } => Some(data.clone()),
+                _ => None,
+            })
         }
         Reply::Error { code, message } => Err(HotError::Rejected {
             code: code.clone(),

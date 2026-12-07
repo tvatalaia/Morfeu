@@ -118,10 +118,35 @@ fn handle(cmd: &Command, sh: &Arc<Shared>) -> Reply {
         Command::SetOutputEnabled { output_id, enabled } => {
             with_outputs(sh, |o| o.set_enabled(output_id, *enabled, sh))
         }
-        Command::Splice { .. } => Reply::Error {
-            code: "NOT_IMPLEMENTED".into(),
-            message: "SCTE-35 entra no marco M9".into(),
-        },
+        Command::Splice {
+            direction,
+            duration_ms,
+            event_id,
+            preroll_ms,
+            auto_return,
+        } => {
+            let scte = lock(&sh.scte).clone();
+            match scte {
+                None => Reply::Error {
+                    code: "SCTE_DISABLED".into(),
+                    message: "SCTE-35 não está ligado neste canal".into(),
+                },
+                Some(s) => match s.splice(
+                    sh,
+                    *direction,
+                    *event_id,
+                    *duration_ms,
+                    *preroll_ms,
+                    *auto_return,
+                ) {
+                    Ok(data) => Reply::Data { data },
+                    Err(e) => Reply::Error {
+                        code: e.code.into(),
+                        message: e.message,
+                    },
+                },
+            }
+        }
     }
 }
 

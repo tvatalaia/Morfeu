@@ -76,6 +76,12 @@ pub enum Command {
         duration_ms: Option<u32>,
         /// `splice_event_id`.
         event_id: u32,
+        /// Antecedência do corte em ms (0 = imediato). Padrão do worker: 4000.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        preroll_ms: Option<u32>,
+        /// Volta automática ao fim da duração. Padrão: `scte.auto_return` do canal.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        auto_return: Option<bool>,
     },
     /// Encerra o pipeline de forma limpa.
     Shutdown,
@@ -104,6 +110,11 @@ pub enum Reply {
     Pong,
     /// Comando aplicado.
     Ok,
+    /// Comando aplicado, com dados (ex.: o break inserido).
+    Data {
+        /// Dados.
+        data: serde_json::Value,
+    },
     /// Comando recusado.
     Error {
         /// Código estável (ex.: `OUTPUT_NOT_FOUND`).
@@ -327,6 +338,8 @@ mod tests {
             direction: SpliceDirection::Out,
             duration_ms: Some(120_000),
             event_id: 42,
+            preroll_ms: Some(4000),
+            auto_return: None,
         };
         let line = encode_line(&Envelope::new(Some("c2".into()), cmd.clone())).unwrap();
 

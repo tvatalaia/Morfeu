@@ -4,6 +4,7 @@ use std::collections::BTreeMap;
 use std::io::Write;
 use std::os::unix::net::UnixStream;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::Arc;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::Instant;
 
@@ -56,6 +57,10 @@ pub struct Shared {
     pub input_format: Mutex<Option<String>>,
     /// Erros de continuidade do TS de entrada (acumulado).
     pub cc_errors: AtomicU64,
+    /// SCTE-35 (canal encoder com SCTE ligado).
+    pub scte: Mutex<Option<Arc<crate::scte::Scte>>>,
+    /// Início (tempo de execução) de cada segmento HLS, pelo caminho do arquivo.
+    pub hls_starts: Mutex<std::collections::HashMap<std::path::PathBuf, u64>>,
     /// Saídas do canal (adicionadas e removidas a quente).
     pub outputs: Mutex<Option<crate::outputs::Outputs>>,
     /// Threads auxiliares (recepção), aguardadas no encerramento.
@@ -88,6 +93,8 @@ impl Shared {
             input_format: Mutex::new(None),
             cc_errors: AtomicU64::new(0),
             outputs: Mutex::new(None),
+            scte: Mutex::new(None),
+            hls_starts: Mutex::default(),
             side_threads: Mutex::default(),
             alarms: Mutex::default(),
         }

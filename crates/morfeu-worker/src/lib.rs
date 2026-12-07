@@ -15,6 +15,7 @@ pub mod ipc;
 pub mod outputs;
 pub mod pipeline;
 pub mod runtime;
+pub mod scte;
 pub mod shared;
 pub mod srt;
 

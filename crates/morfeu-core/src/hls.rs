@@ -63,6 +63,104 @@ pub fn referenced_segments(playlist: &str) -> Vec<String> {
         .collect()
 }
 
+/// Marca de break para a playlist, num tempo de execução (ns).
+#[derive(Debug, Clone, PartialEq)]
+pub struct CueMark {
+    /// Tempo de execução do corte.
+    pub rt: u64,
+    /// Linha a inserir antes do segmento (`#EXT-X-CUE-OUT:DURATION=30` ou `#EXT-X-CUE-IN`).
+    pub tag: String,
+}
+
+impl CueMark {
+    /// Início de break.
+    #[must_use]
+    pub fn out(rt: u64, duration_s: Option<f64>) -> Self {
+        let tag = match duration_s {
+            Some(d) => format!("#EXT-X-CUE-OUT:DURATION={}", trim_float(d)),
+            None => "#EXT-X-CUE-OUT".to_string(),
+        };
+        Self { rt, tag }
+    }
+
+    /// Volta ao programa.
+    #[must_use]
+    pub fn back(rt: u64) -> Self {
+        Self {
+            rt,
+            tag: "#EXT-X-CUE-IN".to_string(),
+        }
+    }
+}
+
+fn trim_float(v: f64) -> String {
+    let s = format!("{v:.3}");
+    s.trim_end_matches('0').trim_end_matches('.').to_string()
+}
+
+/// Tolerância entre o corte e o início do segmento (o segmento começa no IDR do corte).
+pub const CUE_TOLERANCE_NS: u64 = 50_000_000;
+
+/// Insere as marcas de break na playlist (T9.5): cada marca vai antes do primeiro
+/// segmento que começa no corte ou depois dele. `start_of` dá o tempo de execução do
+/// início de cada segmento pelo nome do arquivo.
+#[must_use]
+pub fn apply_cues(raw: &str, start_of: impl Fn(&str) -> Option<u64>, cues: &[CueMark]) -> String {
+    let lines: Vec<&str> = raw.lines().collect();
+    // (índice da linha #EXTINF, início e fim do segmento)
+    let mut segs: Vec<(usize, u64, u64)> = Vec::new();
+    for (i, l) in lines.iter().enumerate() {
+        let Some(dur) = l.strip_prefix("#EXTINF:") else {
+            continue;
+        };
+        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+        let dur_ns = (dur
+            .trim_end_matches(',')
+            .split(',')
+            .next()
+            .unwrap_or("0")
+            .parse::<f64>()
+            .unwrap_or(0.0)
+            * 1e9) as u64;
+        if let Some(uri) = lines[i + 1..]
+            .iter()
+            .find(|x| !x.is_empty() && !x.starts_with('#'))
+        {
+            let name = uri.rsplit('/').next().unwrap_or(uri);
+            if let Some(rt) = start_of(name) {
+                segs.push((i, rt, rt + dur_ns));
+            }
+        }
+    }
+    let mut before: std::collections::BTreeMap<usize, Vec<&str>> =
+        std::collections::BTreeMap::new();
+    for c in cues {
+        // o segmento que contém o corte (normalmente começa nele, no IDR forçado)
+        let hit = segs
+            .iter()
+            .filter(|(_, start, end)| {
+                *start <= c.rt + CUE_TOLERANCE_NS
+                    && c.rt + CUE_TOLERANCE_NS < *end + CUE_TOLERANCE_NS
+            })
+            .max_by_key(|(_, start, _)| *start);
+        if let Some((i, _, _)) = hit {
+            before.entry(*i).or_default().push(&c.tag);
+        }
+    }
+    let mut out = String::with_capacity(raw.len() + 64);
+    for (i, l) in lines.iter().enumerate() {
+        if let Some(tags) = before.get(&i) {
+            for t in tags {
+                out.push_str(t);
+                out.push('\n');
+            }
+        }
+        out.push_str(l);
+        out.push('\n');
+    }
+    out
+}
+
 /// O que fazer com o disco do HLS.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DiskAction {
@@ -144,6 +242,41 @@ mod tests {
     fn segmentos_citados() {
         let p = "#EXTM3U\n#EXT-X-TARGETDURATION:4\n#EXTINF:4.0,\nseg00007.ts\n#EXTINF:4.0,\n/hls/a/r0/seg00008.ts\n#EXT-X-ENDLIST";
         assert_eq!(referenced_segments(p), ["seg00007.ts", "seg00008.ts"]);
+    }
+
+    #[test]
+    fn marcas_de_break_no_segmento_do_corte() {
+        let raw = "#EXTM3U\n#EXT-X-TARGETDURATION:2\n#EXTINF:2.000,\nseg00001.ts\n#EXTINF:1.200,\nseg00002.ts\n#EXTINF:2.000,\nseg00003.ts\n#EXTINF:2.000,\nseg00004.ts\n";
+        let s = 1_000_000_000u64;
+        let start = |n: &str| match n {
+            "seg00001.ts" => Some(10 * s),
+            "seg00002.ts" => Some(12 * s),
+            "seg00003.ts" => Some(13 * s + s / 5), // corte de break: segmento curto antes
+            "seg00004.ts" => Some(15 * s + s / 5),
+            _ => None,
+        };
+        let cues = [
+            CueMark::out(13 * s + s / 5 - 10_000_000, Some(30.0)),
+            CueMark::back(15 * s + s / 5),
+            CueMark::back(99 * s), // ainda no futuro: nada
+        ];
+        let p = apply_cues(raw, start, &cues);
+        assert!(
+            p.contains("seg00002.ts\n#EXT-X-CUE-OUT:DURATION=30\n#EXTINF:2.000,\nseg00003.ts"),
+            "{p}"
+        );
+        assert!(
+            p.contains("seg00003.ts\n#EXT-X-CUE-IN\n#EXTINF:2.000,\nseg00004.ts"),
+            "{p}"
+        );
+        assert_eq!(p.matches("CUE").count(), 2);
+        // sem marcas, a playlist sai igual
+        assert_eq!(apply_cues(raw, start, &[]), raw);
+        assert_eq!(
+            CueMark::out(0, Some(29.97)).tag,
+            "#EXT-X-CUE-OUT:DURATION=29.97"
+        );
+        assert_eq!(CueMark::out(0, None).tag, "#EXT-X-CUE-OUT");
     }
 
     #[test]

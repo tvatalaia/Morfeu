@@ -185,9 +185,21 @@ pub fn build(cfg: &WorkerConfig, sh: &Arc<Shared>) -> Result<Built, BuildError> 
     // ticks de 90 kHz (ADR-006); o mapa de programas precisa existir antes de pedir os pads
     mux.set_property("pcr-interval", PCR_INTERVAL_MS * 90);
     mux.set_property("prog-map", program_map(c));
+    // SCTE-35 (M9): o mux declara o PID na PMT (tipo 0x86, CUEI) e manda splice_null
+    if let (true, Some(pid)) = (c.scte.enabled(), c.ts.scte35_pid) {
+        mux.set_property("scte-35-pid", u32::from(pid));
+        // batimento (splice_null) a cada 2 s: o PID nunca fica mudo (TR 101 290 1.6)
+        mux.set_property("scte-35-null-interval", 2u32 * 90_000);
+        let scte = crate::scte::Scte::new(pid, c.ts.service_id, &pipeline, c.scte.auto_return);
+        scte.install(&mux);
+        *lock(&sh.scte) = Some(scte);
+    }
     pipeline.add(&mux)?;
 
     let enc_tail = video_encoder(cfg, &pipeline)?;
+    if let (Some(s), Some(venc)) = (lock(&sh.scte).as_ref(), pipeline.by_name("venc")) {
+        lock(&s.encoders).push(venc);
+    }
     let vq = make("queue", "vq_enc")?;
     pipeline.add(&vq)?;
     link(&vtee, &vq)?;

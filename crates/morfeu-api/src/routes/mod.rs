@@ -11,6 +11,7 @@ pub mod ops;
 pub mod outputs;
 pub mod setup;
 pub mod slates;
+pub mod splices;
 pub mod system;
 pub mod tokens;
 pub mod users;

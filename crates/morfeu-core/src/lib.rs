@@ -8,6 +8,8 @@ pub mod capacity;
 pub mod conflicts;
 pub mod decoder;
 pub mod hls;
+pub mod scte104;
+pub mod scte35;
 pub mod srt;
 pub mod state;
 pub mod validation;

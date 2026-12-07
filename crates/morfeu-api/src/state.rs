@@ -31,6 +31,8 @@ pub struct AppState {
     pub vault: Vault,
     /// Supervisor dos canais.
     pub manager: Arc<Manager>,
+    /// Respostas por `Idempotency-Key` (breaks SCTE-35).
+    pub idempotency: Arc<crate::routes::splices::IdempotencyStore>,
 }
 
 impl AppState {
