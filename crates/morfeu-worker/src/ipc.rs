@@ -94,8 +94,8 @@ fn read_loop(mut stream: UnixStream, sh: &Arc<Shared>) {
     }
 }
 
-fn handle(cmd: &Command, sh: &Shared) -> Reply {
-    match *cmd {
+fn handle(cmd: &Command, sh: &Arc<Shared>) -> Reply {
+    match cmd {
         Command::Ping => Reply::Pong,
         Command::Shutdown => {
             sh.shutdown.store(true, Ordering::SeqCst);
@@ -103,7 +103,7 @@ fn handle(cmd: &Command, sh: &Shared) -> Reply {
         }
         Command::EmulateInput { present } => {
             if sh.emulation {
-                sh.emulated_input.store(present, Ordering::SeqCst);
+                sh.emulated_input.store(*present, Ordering::SeqCst);
                 Reply::Ok
             } else {
                 Reply::Error {
@@ -112,16 +112,36 @@ fn handle(cmd: &Command, sh: &Shared) -> Reply {
                 }
             }
         }
-        Command::AddOutput { .. }
-        | Command::RemoveOutput { .. }
-        | Command::UpdateOutput { .. }
-        | Command::SetOutputEnabled { .. } => Reply::Error {
-            code: "NOT_IMPLEMENTED".into(),
-            message: "saídas a quente entram no marco M8".into(),
-        },
+        Command::AddOutput { output } => with_outputs(sh, |o| o.add(output, sh)),
+        Command::RemoveOutput { output_id } => with_outputs(sh, |o| o.remove(output_id, sh)),
+        Command::UpdateOutput { output } => with_outputs(sh, |o| o.update(output, sh)),
+        Command::SetOutputEnabled { output_id, enabled } => {
+            with_outputs(sh, |o| o.set_enabled(output_id, *enabled, sh))
+        }
         Command::Splice { .. } => Reply::Error {
             code: "NOT_IMPLEMENTED".into(),
             message: "SCTE-35 entra no marco M9".into(),
+        },
+    }
+}
+
+/// Saídas a quente (M8): aplica e responde `ok` ou o erro da saída.
+fn with_outputs(
+    sh: &Arc<Shared>,
+    f: impl FnOnce(&mut crate::outputs::Outputs) -> Result<(), crate::outputs::OutputError>,
+) -> Reply {
+    let mut guard = lock(&sh.outputs);
+    let Some(o) = guard.as_mut() else {
+        return Reply::Error {
+            code: "INVALID_STATE".into(),
+            message: "canal ainda montando".into(),
+        };
+    };
+    match f(o) {
+        Ok(()) => Reply::Ok,
+        Err(e) => Reply::Error {
+            code: e.code.into(),
+            message: e.message,
         },
     }
 }

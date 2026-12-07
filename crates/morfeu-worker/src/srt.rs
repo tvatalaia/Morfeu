@@ -15,7 +15,7 @@
 //!   Recusas rápidas seguidas viram `SRT_FALHA_AUTENTICACAO`.
 
 use std::net::IpAddr;
-use std::sync::atomic::Ordering;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
@@ -602,15 +602,15 @@ fn session(
 }
 
 /// Dorme até `d` ou até o encerramento; `false` = encerrando.
-fn nap(sh: &Shared, d: Duration) -> bool {
+fn nap(done: &dyn Fn() -> bool, d: Duration) -> bool {
     let end = Instant::now() + d;
     while Instant::now() < end {
-        if sh.shutdown.load(Ordering::SeqCst) {
+        if done() {
             return false;
         }
         std::thread::sleep(Duration::from_millis(50).min(end - Instant::now()));
     }
-    !sh.shutdown.load(Ordering::SeqCst)
+    !done()
 }
 
 /// Inicia a saída SRT: devolve quem recebe o TS e a thread de controle.
@@ -620,6 +620,7 @@ pub fn spawn_sender(
     s: &SrtSettings,
     passphrase: Option<String>,
     sh: &Arc<Shared>,
+    stop: Arc<AtomicBool>,
 ) -> (Arc<Sender>, JoinHandle<()>) {
     let sender = Arc::new(Sender {
         current: Mutex::new(None),
@@ -636,7 +637,8 @@ pub fn spawn_sender(
         .unwrap_or_default()
         .replace(|c: char| !c.is_ascii_alphanumeric(), "_");
     let h = std::thread::spawn(move || {
-        while !sh.shutdown.load(Ordering::SeqCst) {
+        let done = || sh.shutdown.load(Ordering::SeqCst) || stop.load(Ordering::SeqCst);
+        while !done() {
             let Ok((p, src, sink)) = session(&s, passphrase.as_deref(), &name) else {
                 eprintln!("morfeu-worker: falha ao montar a saída SRT {name}");
                 return;
@@ -650,7 +652,7 @@ pub fn spawn_sender(
                 Outcome::Failed
             } else {
                 *lock(&snd.current) = Some(src);
-                watch(&p, &sh)
+                watch(&p, &done)
             };
             *lock(&snd.current) = None;
             let _ = p.set_state(gst::State::Null);
@@ -659,7 +661,7 @@ pub fn spawn_sender(
                 Outcome::Shutdown => break,
                 Outcome::Failed => {
                     let wait = l.session_ended(&sh, t.elapsed(), Instant::now());
-                    if !nap(&sh, wait) {
+                    if !nap(&done, wait) {
                         break;
                     }
                 }
@@ -670,12 +672,12 @@ pub fn spawn_sender(
 }
 
 /// Vigia o barramento da sessão até um erro ou o encerramento.
-fn watch(p: &gst::Pipeline, sh: &Shared) -> Outcome {
+fn watch(p: &gst::Pipeline, done: &dyn Fn() -> bool) -> Outcome {
     let Some(bus) = p.bus() else {
         return Outcome::Failed;
     };
     loop {
-        if sh.shutdown.load(Ordering::SeqCst) {
+        if done() {
             return Outcome::Shutdown;
         }
         if let Some(m) = bus.timed_pop(gst::ClockTime::from_mseconds(100)) {

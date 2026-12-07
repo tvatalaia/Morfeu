@@ -76,6 +76,10 @@ pub struct Config {
     pub failure_window: Duration,
     /// Worker sem resposta por este tempo é considerado travado.
     pub hang_timeout: Duration,
+    /// Base pública das URLs HLS (o nginx serve `<data_dir>/hls` nesse caminho).
+    pub hls_public_base: String,
+    /// Nome ou IP público do servidor, para as URLs `srt://` das saídas listener.
+    pub public_host: Option<String>,
 }
 
 fn cores() -> f64 {
@@ -110,6 +114,8 @@ impl Config {
             max_failures: 5,
             failure_window: Duration::from_secs(10 * 60),
             hang_timeout: Duration::from_secs(6),
+            hls_public_base: "/hls".into(),
+            public_host: None,
         }
     }
 
@@ -140,6 +146,12 @@ impl Config {
         }
         if let Ok(v) = std::env::var("MORFEU_MASTER_KEY_PATH") {
             c.master_key_path = Some(v.into());
+        }
+        if let Ok(v) = std::env::var("MORFEU_HLS_PUBLIC_BASE") {
+            c.hls_public_base = v.trim_end_matches('/').to_string();
+        }
+        if let Ok(v) = std::env::var("MORFEU_PUBLIC_HOST") {
+            c.public_host = Some(v).filter(|s| !s.is_empty());
         }
         c
     }

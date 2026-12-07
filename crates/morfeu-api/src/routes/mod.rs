@@ -8,6 +8,7 @@ pub mod audit;
 pub mod auth;
 pub mod channels;
 pub mod ops;
+pub mod outputs;
 pub mod setup;
 pub mod slates;
 pub mod system;

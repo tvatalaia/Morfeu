@@ -36,6 +36,9 @@ pub struct WorkerConfig {
     pub slate_image: Option<PathBuf>,
     /// Diretório do canal em `/run` (socket de controle, miniatura).
     pub run_dir: PathBuf,
+    /// Diretório HLS do canal (`/var/lib/morfeu/hls/<canal>`); padrão: `<run_dir>/hls`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hls_dir: Option<PathBuf>,
 }
 
 impl WorkerConfig {
@@ -49,6 +52,14 @@ impl WorkerConfig {
     #[must_use]
     pub fn thumbnail_path(&self) -> PathBuf {
         self.run_dir.join("thumb.jpg")
+    }
+
+    /// Raiz HLS do canal (uma pasta por saída HLS).
+    #[must_use]
+    pub fn hls_root(&self) -> PathBuf {
+        self.hls_dir
+            .clone()
+            .unwrap_or_else(|| self.run_dir.join("hls"))
     }
 
     /// Caminho padrão do arquivo de configuração dentro de `run_dir`.

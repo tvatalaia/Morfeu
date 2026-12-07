@@ -56,7 +56,9 @@ pub struct Shared {
     pub input_format: Mutex<Option<String>>,
     /// Erros de continuidade do TS de entrada (acumulado).
     pub cc_errors: AtomicU64,
-    /// Threads auxiliares (saídas SRT), aguardadas no encerramento.
+    /// Saídas do canal (adicionadas e removidas a quente).
+    pub outputs: Mutex<Option<crate::outputs::Outputs>>,
+    /// Threads auxiliares (recepção), aguardadas no encerramento.
     pub side_threads: Mutex<Vec<std::thread::JoinHandle<()>>>,
     /// Alarmes abertos pelo worker (código, saída).
     pub alarms: Mutex<BTreeMap<(String, Option<String>), String>>,
@@ -85,6 +87,7 @@ impl Shared {
             input_bytes: AtomicU64::new(0),
             input_format: Mutex::new(None),
             cc_errors: AtomicU64::new(0),
+            outputs: Mutex::new(None),
             side_threads: Mutex::default(),
             alarms: Mutex::default(),
         }

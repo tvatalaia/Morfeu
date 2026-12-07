@@ -448,5 +448,6 @@ pub async fn worker_config(
         secrets,
         slate_image,
         run_dir,
+        hls_dir: None,
     })
 }

@@ -35,7 +35,8 @@ use crate::config::Config;
 use crate::error::ApiError;
 use crate::ratelimit::RateLimiter;
 use crate::routes::{
-    audit as audit_routes, auth, channels as ch, ops, setup, slates, system, tokens, users, ws,
+    audit as audit_routes, auth, channels as ch, ops, outputs as outs, setup, slates, system,
+    tokens, users, ws,
 };
 use crate::state::AppState;
 
@@ -160,6 +161,19 @@ pub fn router(st: AppState) -> Router {
         )
         .route("/channels/{id}/status", get(ch::status))
         .route("/channels/{id}/events", get(ch::events))
+        .route("/channels/{id}/outputs", get(outs::list).post(outs::create))
+        .route(
+            "/channels/{id}/outputs/{oid}",
+            axum::routing::patch(outs::patch).delete(outs::delete),
+        )
+        .route(
+            "/channels/{id}/outputs/{oid}/actions/enable",
+            post(outs::enable),
+        )
+        .route(
+            "/channels/{id}/outputs/{oid}/actions/disable",
+            post(outs::disable),
+        )
         .route("/channels/{id}/thumbnail.jpg", get(ch::thumbnail))
         .route("/channels/{id}/actions/start", post(ch::start))
         .route("/channels/{id}/actions/stop", post(ch::stop))

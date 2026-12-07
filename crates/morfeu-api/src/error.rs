@@ -166,6 +166,16 @@ impl ApiError {
     pub fn conflict(code: &'static str, d: impl Into<String>) -> Self {
         Self::new(StatusCode::CONFLICT, code, "Conflito").detail(d)
     }
+    /// 503: o worker do canal não respondeu.
+    #[must_use]
+    pub fn service_unavailable(d: impl Into<String>) -> Self {
+        Self::new(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "WORKER_UNAVAILABLE",
+            "Worker indisponível",
+        )
+        .detail(d)
+    }
     /// 409: configuração inicial pendente.
     #[must_use]
     pub fn setup_required() -> Self {

@@ -4,12 +4,15 @@
 //! - [`decoder`]: canal decoder/IRD (TS por rede → SDI).
 //! - [`runtime`]: ciclo de vida, métricas, congelamento e encerramento limpo.
 //! - [`ipc`]: socket Unix de controle.
+//! - [`outputs`]: saídas como blocos que entram e saem com o canal no ar.
 //! - [`srt`]: conexões SRT, estatísticas, reconexão e alarmes.
 //!
 //! O worker escreve diagnósticos no stderr, que o systemd leva ao journald.
 
 pub mod decoder;
+pub mod disk;
 pub mod ipc;
+pub mod outputs;
 pub mod pipeline;
 pub mod runtime;
 pub mod shared;
@@ -40,6 +43,7 @@ pub const REQUIRED_EMULATION: &[&str] = &[
     "deinterlace",
     "interlace",
     "fallbackswitch",
+    "hlssink2",
     "jpegenc",
     "level",
 ];
@@ -49,7 +53,6 @@ pub const REQUIRED_PRODUCTION: &[&str] = &[
     "decklinkvideosrc",
     "decklinkvideosink",
     "nvh264enc",
-    "hlssink3",
     "fdkaacenc",
 ];
 

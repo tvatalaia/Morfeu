@@ -32,8 +32,8 @@ use morfeu_proto::io::{Input, OutputKind, SrtMode};
 use morfeu_proto::worker::WorkerConfig;
 
 use crate::pipeline::{
-    audio_caps, chain, connect_switch, i32_of, link, make, parse_sdi_port, thumbnail_branch,
-    video_sources, BuildError, Built, SWITCH_TIMEOUT_MS,
+    audio_caps, chain, connect_switch, i32_of, link, make, thumbnail_branch, video_sources,
+    BuildError, Built, SWITCH_TIMEOUT_MS,
 };
 use crate::shared::{lock, Shared};
 use crate::srt::{configure, watch_listener, Link};
@@ -117,20 +117,18 @@ pub fn build(cfg: &WorkerConfig, sh: &Arc<Shared>) -> Result<Built, BuildError> 
     // ---------------------------------------------------------------- áudio
     let (audio_in, atee) = audio_chain(&pipeline, sh)?;
 
-    // ---------------------------------------------------------------- saídas SDI
-    for (i, o) in cfg.spec.outputs.iter().enumerate() {
-        let id = o.id.clone().unwrap_or_else(|| format!("o{i}"));
-        match &o.kind {
-            OutputKind::Sdi { sdi } if o.enabled => {
-                sdi_output(cfg, &pipeline, &vtee, &atee, &id, &sdi.sdi_port_id)?;
-            }
-            OutputKind::Sdi { .. } => {}
-            _ => {
-                lock(&sh.output_errors)
-                    .insert(id, "no decoder, saídas IP e HLS entram no marco M8".into());
-            }
-        }
-    }
+    // ---------------------------------------------------------------- saídas (SDI, HLS)
+    let taps = crate::outputs::Taps {
+        pipeline: pipeline.clone(),
+        ts: None,
+        video: vtee.clone(),
+        audio: Some(atee),
+        fps: fmt.fps,
+        audio_kbps: 128,
+    };
+    let mut outs = crate::outputs::Outputs::new(taps, cfg);
+    outs.build_all(sh);
+    *lock(&sh.outputs) = Some(outs);
 
     // ---------------------------------------------------------------- recepção
     let receiver = Receiver::new(cfg, live_in, audio_in, sh);
@@ -259,42 +257,6 @@ fn audio_chain(
     link(&aswitch, &level)?;
     link(&level, &atee)?;
     Ok((src, atee))
-}
-
-/// Saída SDI: DeckLink em produção; na emulação, um consumidor no ritmo do relógio.
-fn sdi_output(
-    cfg: &WorkerConfig,
-    pipeline: &gst::Pipeline,
-    vtee: &gst::Element,
-    atee: &gst::Element,
-    id: &str,
-    port: &str,
-) -> Result<(), BuildError> {
-    let safe = id.replace(|c: char| !c.is_ascii_alphanumeric(), "_");
-    let vq = make("queue", &format!("q_sdi_{safe}"))?;
-    let aq = make("queue", &format!("q_sdia_{safe}"))?;
-    let (vsink, asink) = if cfg.emulation {
-        let v = make("fakesink", &format!("sdi_{safe}"))?;
-        let a = make("fakesink", &format!("sdia_{safe}"))?;
-        for s in [&v, &a] {
-            s.set_property("sync", true);
-            s.set_property("async", false);
-        }
-        (v, a)
-    } else {
-        // ⚠️ caminho de produção: validado só no servidor (T7.6)
-        let (device, _) = parse_sdi_port(port)?;
-        let v = make("decklinkvideosink", &format!("sdi_{safe}"))?;
-        v.set_property("device-number", device);
-        v.set_property_from_str("mode", "auto");
-        let a = make("decklinkaudiosink", &format!("sdia_{safe}"))?;
-        a.set_property("device-number", device);
-        (v, a)
-    };
-    chain(pipeline, &[&vq, &vsink])?;
-    chain(pipeline, &[&aq, &asink])?;
-    link(vtee, &vq)?;
-    link(atee, &aq)
 }
 
 // ===================================================================== recepção

@@ -29,10 +29,13 @@ fn srt_port() -> u16 {
     SRT_PORT.fetch_add(1, Ordering::SeqCst)
 }
 
-/// Receptor (ou transmissor de teste) SRT com captura dos bytes recebidos.
+/// Receptor SRT de teste com captura dos bytes recebidos. Como o `srtsrc` listener
+/// encerra quando o caller sai (A13), o receptor se remonta sozinho nesse caso.
 struct Peer {
     pipeline: gst::Pipeline,
     bytes: Arc<Mutex<Vec<u8>>>,
+    stop: Arc<std::sync::atomic::AtomicBool>,
+    watcher: Option<std::thread::JoinHandle<()>>,
 }
 
 impl Peer {
@@ -71,7 +74,25 @@ impl Peer {
         p.add_many([&src, sink.upcast_ref()]).unwrap();
         src.link(&sink).unwrap();
         p.set_state(gst::State::Playing).unwrap();
-        Self { pipeline: p, bytes }
+        let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let (pw, st) = (p.clone(), Arc::clone(&stop));
+        let watcher = std::thread::spawn(move || {
+            let bus = pw.bus().unwrap();
+            while !st.load(Ordering::SeqCst) {
+                if let Some(m) = bus.timed_pop(gst::ClockTime::from_mseconds(100)) {
+                    if let gst::MessageView::Eos(_) | gst::MessageView::Error(_) = m.view() {
+                        let _ = pw.set_state(gst::State::Null);
+                        let _ = pw.set_state(gst::State::Playing);
+                    }
+                }
+            }
+        });
+        Self {
+            pipeline: p,
+            bytes,
+            stop,
+            watcher: Some(watcher),
+        }
     }
 
     fn len(&self) -> usize {
@@ -85,6 +106,10 @@ impl Peer {
 
 impl Drop for Peer {
     fn drop(&mut self) {
+        self.stop.store(true, Ordering::SeqCst);
+        if let Some(w) = self.watcher.take() {
+            let _ = w.join();
+        }
         let _ = self.pipeline.set_state(gst::State::Null);
     }
 }

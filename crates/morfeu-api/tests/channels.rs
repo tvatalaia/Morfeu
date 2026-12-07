@@ -1,6 +1,6 @@
 //! Canais de ponta a ponta com workers reais em emulação (marco M5).
 //! Os testes que põem canais no ar rodam um de cada vez (trava global).
-#![allow(clippy::unwrap_used, clippy::expect_used)]
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::too_many_lines)]
 mod common;
 
 use std::net::UdpSocket;
@@ -1010,4 +1010,172 @@ impl Drop for KitSender {
         let _ = self.0.kill();
         let _ = self.0.wait();
     }
+}
+
+#[tokio::test]
+async fn saidas_entram_e_saem_com_o_canal_no_ar_sem_reiniciar() {
+    let _g = serial().await;
+    let app = TestApp::new().await;
+    let admin = app.admin().await;
+    let id = create(&app, &admin, channel("Programa", 0, port())).await;
+    action(&app, &admin, &id, "start", None).await.expect(200);
+    let s = wait_state(&app, &admin, &id, "on_air", 15).await;
+    let pid = s["pid"].as_u64().unwrap();
+
+    // HLS para a Íris, a quente
+    let r = app
+        .post(
+            &format!("/api/v1/channels/{id}/outputs"),
+            json!({"name": "Íris", "kind": "hls", "hls": {"segment_s": 2, "playlist_size": 3,
+                   "renditions": [{"width": 640, "height": 360, "bitrate_kbps": 800}]}}),
+            &admin,
+        )
+        .await;
+    r.expect(201);
+    let hls_id = r.json["id"].as_str().unwrap().to_string();
+    let url = r.json["url"].as_str().unwrap();
+    assert_eq!(url, format!("/hls/{id}/{hls_id}/master.m3u8"));
+    let master = app
+        .st
+        .cfg
+        .data_dir
+        .join("hls")
+        .join(&id)
+        .join(&hls_id)
+        .join("master.m3u8");
+    assert!(master.exists(), "{}", master.display());
+
+    // UDP a quente: chega pacote
+    let p2 = port();
+    let sock = UdpSocket::bind(("127.0.0.1", p2)).unwrap();
+    sock.set_read_timeout(Some(Duration::from_secs(3))).unwrap();
+    let r = app
+        .post(
+            &format!("/api/v1/channels/{id}/outputs"),
+            json!({"name": "Contribuição B", "kind": "udp", "udp": {"address": "127.0.0.1", "port": p2}}),
+            &admin,
+        )
+        .await;
+    r.expect(201);
+    let udp_id = r.json["id"].as_str().unwrap().to_string();
+    let mut buf = [0u8; 2048];
+    assert!(
+        sock.recv(&mut buf).is_ok(),
+        "a saída nova não mandou pacotes"
+    );
+
+    // nada reiniciou e a configuração no ar é a gravada
+    let ch = app.get(&format!("/api/v1/channels/{id}"), &admin).await;
+    assert_eq!(ch.json["status"]["pid"].as_u64(), Some(pid));
+    assert_eq!(ch.json["restart_required"], false);
+    assert_eq!(ch.json["outputs"][1]["url"], url);
+
+    // operador liga e desliga, mas não cria
+    let op = app.user(&admin, "oper", "operator").await;
+    let r = app
+        .post(
+            &format!("/api/v1/channels/{id}/outputs/{udp_id}/actions/disable"),
+            json!({}),
+            &op,
+        )
+        .await;
+    r.expect(200);
+    let end = Instant::now() + Duration::from_secs(5);
+    loop {
+        let l = app
+            .get(&format!("/api/v1/channels/{id}/outputs"), &admin)
+            .await;
+        let o = l.json["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|o| o["id"] == udp_id.as_str())
+            .cloned()
+            .unwrap();
+        if o["enabled"] == false && o["status"]["state"] == "disabled" {
+            break;
+        }
+        assert!(Instant::now() < end, "{o}");
+        tokio::time::sleep(Duration::from_millis(200)).await;
+    }
+    app.post(
+        &format!("/api/v1/channels/{id}/outputs"),
+        json!({"name": "x", "kind": "udp",
+        "udp": {"address": "127.0.0.1", "port": port()}}),
+        &op,
+    )
+    .await
+    .expect(403);
+
+    // saída que o worker não consegue montar: recusada e nada gravado
+    let before = app
+        .get(&format!("/api/v1/channels/{id}"), &admin)
+        .await
+        .json["version"]
+        .as_i64()
+        .unwrap();
+    let r = app
+        .post(
+            &format!("/api/v1/channels/{id}/outputs"),
+            json!({"name": "BISS", "kind": "udp", "udp": {"address": "127.0.0.1", "port": port()},
+                   "biss": {"mode": "1", "key": {"value": "0123456789ab"}}}),
+            &admin,
+        )
+        .await;
+    r.expect(409);
+    assert_eq!(r.code(), "OUTPUT_REJECTED");
+    let after = app.get(&format!("/api/v1/channels/{id}"), &admin).await;
+    assert_eq!(after.json["version"].as_i64(), Some(before));
+    assert_eq!(after.json["outputs"].as_array().unwrap().len(), 3);
+
+    // remove exige If-Match
+    let r = app
+        .call(
+            Method::DELETE,
+            &format!("/api/v1/channels/{id}/outputs/{udp_id}"),
+            None,
+            &admin,
+        )
+        .await;
+    r.expect(428);
+    let etag = format!("\"{before}\"");
+    let r = with_if_match(
+        &app,
+        &admin,
+        Method::DELETE,
+        &format!("/api/v1/channels/{id}/outputs/{udp_id}"),
+        None,
+        &etag,
+    )
+    .await;
+    r.expect(204);
+    let l = app
+        .get(&format!("/api/v1/channels/{id}/outputs"), &admin)
+        .await;
+    assert_eq!(l.json["items"].as_array().unwrap().len(), 2);
+    let acts = app.audit_actions().await;
+    for a in [
+        "channel.output_add",
+        "channel.output_disable",
+        "channel.output_remove",
+    ] {
+        assert!(
+            acts.iter().any(|x| x == a),
+            "{a} fora da auditoria: {acts:?}"
+        );
+    }
+    assert_eq!(
+        status(&app, &admin, &id).await["pid"].as_u64(),
+        Some(pid),
+        "o canal reiniciou"
+    );
+    action(
+        &app,
+        &admin,
+        &id,
+        "stop",
+        Some(json!({"confirm_name": "Programa"})),
+    )
+    .await
+    .expect(200);
 }

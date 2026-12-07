@@ -124,6 +124,27 @@ pub struct ManagerConfig {
 
 enum Ctl {
     Stop(oneshot::Sender<()>),
+    Hot {
+        cmd: Box<Command>,
+        wc: Box<WorkerConfig>,
+        reply: oneshot::Sender<Result<(), HotError>>,
+    },
+}
+
+/// Falha de uma alteração a quente (saídas, M8).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum HotError {
+    /// O canal não está no ar (aplicar só no banco).
+    NotRunning,
+    /// O worker não respondeu a tempo ou caiu no meio.
+    Unavailable,
+    /// O worker recusou.
+    Rejected {
+        /// Código do worker (ex.: `OUTPUT_FAILED`).
+        code: String,
+        /// Mensagem.
+        message: String,
+    },
 }
 
 struct Slot {
@@ -259,6 +280,30 @@ impl Manager {
         }
     }
 
+    /// Manda uma alteração a quente ao worker. Se o worker aceitar, `wc` passa a ser a
+    /// configuração usada nos reinícios automáticos.
+    ///
+    /// # Errors
+    /// [`HotError`].
+    pub async fn hot(&self, id: &str, cmd: Command, wc: WorkerConfig) -> Result<(), HotError> {
+        let ctl = self.slots.lock().await.get(id).map(|s| s.ctl.clone());
+        let Some(ctl) = ctl else {
+            return Err(HotError::NotRunning);
+        };
+        let (tx, rx) = oneshot::channel();
+        ctl.send(Ctl::Hot {
+            cmd: Box::new(cmd),
+            wc: Box::new(wc),
+            reply: tx,
+        })
+        .await
+        .map_err(|_| HotError::NotRunning)?;
+        match tokio::time::timeout(Duration::from_secs(8), rx).await {
+            Ok(Ok(r)) => r,
+            _ => Err(HotError::Unavailable),
+        }
+    }
+
     /// Para todos (encerramento da API em emulação).
     pub async fn stop_all(&self) {
         let ids: Vec<String> = self.slots.lock().await.keys().cloned().collect();
@@ -343,7 +388,7 @@ impl Manager {
     #[allow(clippy::too_many_lines)]
     async fn run(
         self: Arc<Self>,
-        wc: WorkerConfig,
+        mut wc: WorkerConfig,
         live: Arc<StdMutex<Live>>,
         mut ctl: mpsc::Receiver<Ctl>,
         on_up: OnUp,
@@ -418,8 +463,17 @@ impl Manager {
 
             let (exit, stopping) = match stream {
                 Some(s) => {
-                    self.session(&id, &live, s, &mut child, &mut ctl, &mut stop_ack, &on_up)
-                        .await
+                    self.session(
+                        &id,
+                        &live,
+                        s,
+                        &mut child,
+                        &mut ctl,
+                        &mut stop_ack,
+                        &on_up,
+                        &mut wc,
+                    )
+                    .await
                 }
                 None => (child.wait().await.ok().and_then(|s| s.code()), false),
             };
@@ -467,12 +521,23 @@ impl Manager {
                         l.pid = None;
                         l.restarts += 1;
                     });
-                    tokio::select! {
-                        () = tokio::time::sleep(self.cfg.restart_delay) => {}
-                        Some(Ctl::Stop(ack)) = ctl.recv() => {
-                            stop_ack = Some(ack);
-                            self.set(&id, &live, |l| l.state = ChannelState::Stopped);
-                            break 'outer;
+                    let wake = tokio::time::sleep(self.cfg.restart_delay);
+                    tokio::pin!(wake);
+                    loop {
+                        tokio::select! {
+                            () = &mut wake => break,
+                            Some(msg) = ctl.recv() => match msg {
+                                Ctl::Stop(ack) => {
+                                    stop_ack = Some(ack);
+                                    self.set(&id, &live, |l| l.state = ChannelState::Stopped);
+                                    break 'outer;
+                                }
+                                // entre dois processos: a alteração vale para o próximo
+                                Ctl::Hot { wc: new_wc, reply, .. } => {
+                                    wc = *new_wc;
+                                    let _ = reply.send(Ok(()));
+                                }
+                            },
                         }
                     }
                 }
@@ -498,7 +563,9 @@ impl Manager {
         ctl: &mut mpsc::Receiver<Ctl>,
         stop_ack: &mut Option<oneshot::Sender<()>>,
         on_up: &OnUp,
+        wc: &mut WorkerConfig,
     ) -> (Option<i32>, bool) {
+        let mut pending: HashMap<String, Pending> = HashMap::new();
         let (mut rd, mut wr) = stream.into_split();
         let mut lb = LineBuffer::default();
         let mut buf = vec![0u8; 16 * 1024];
@@ -528,6 +595,9 @@ impl Manager {
                     for frame in lb.push(&buf[..n]) {
                         let Ok(raw) = frame else { continue };
                         let Ok(env) = decode_line::<WorkerMessage>(&raw) else { continue };
+                        if resolve_hot(&mut pending, &env, wc) {
+                            continue;
+                        }
                         match env.body {
                             WorkerMessage::Reply(Reply::Pong) => last_pong = Instant::now(),
                             WorkerMessage::Event(Event::State { state, reason }) => {
@@ -563,18 +633,59 @@ impl Manager {
                         let _ = send(&mut wr, &format!("p{seq}"), Command::Ping).await;
                     }
                 }
-                Some(Ctl::Stop(ack)) = ctl.recv(), if !stopping => {
-                    stopping = true;
-                    *stop_ack = Some(ack);
-                    self.set(id, live, |l| l.state = ChannelState::Stopping);
-                    if send(&mut wr, "stop", Command::Shutdown).await.is_err() {
-                        let _ = child.start_kill();
+                Some(msg) = ctl.recv(), if !stopping => match msg {
+                    Ctl::Stop(ack) => {
+                        stopping = true;
+                        *stop_ack = Some(ack);
+                        self.set(id, live, |l| l.state = ChannelState::Stopping);
+                        if send(&mut wr, "stop", Command::Shutdown).await.is_err() {
+                            let _ = child.start_kill();
+                        }
+                        stop_deadline = Some(Instant::now() + Duration::from_secs(5));
                     }
-                    stop_deadline = Some(Instant::now() + Duration::from_secs(5));
-                }
+                    Ctl::Hot { cmd, wc: new_wc, reply } => {
+                        seq += 1;
+                        let rid = format!("h{seq}");
+                        if send(&mut wr, &rid, *cmd).await.is_err() {
+                            let _ = reply.send(Err(HotError::Unavailable));
+                        } else {
+                            pending.insert(rid, (reply, new_wc));
+                        }
+                    }
+                },
             }
         }
     }
+}
+
+/// Alteração a quente esperando resposta: quem pediu e a configuração que passa a valer.
+type Pending = (oneshot::Sender<Result<(), HotError>>, Box<WorkerConfig>);
+
+/// Resposta do worker a uma alteração a quente; `true` se era uma.
+fn resolve_hot(
+    pending: &mut HashMap<String, Pending>,
+    env: &Envelope<WorkerMessage>,
+    wc: &mut WorkerConfig,
+) -> bool {
+    let (Some(rid), WorkerMessage::Reply(r)) = (&env.id, &env.body) else {
+        return false;
+    };
+    let Some((reply, new_wc)) = pending.remove(rid) else {
+        return false;
+    };
+    let res = match r {
+        Reply::Ok => {
+            *wc = *new_wc;
+            Ok(())
+        }
+        Reply::Error { code, message } => Err(HotError::Rejected {
+            code: code.clone(),
+            message: message.clone(),
+        }),
+        Reply::Pong => Err(HotError::Unavailable),
+    };
+    let _ = reply.send(res);
+    true
 }
 
 async fn send(

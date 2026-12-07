@@ -115,7 +115,7 @@ async fn check_sdi_exist(st: &AppState, spec: &ChannelSpec) -> Result<(), ApiErr
     }
 }
 
-async fn check_slate(st: &AppState, slate_id: Option<&str>) -> Result<(), ApiError> {
+pub(crate) async fn check_slate(st: &AppState, slate_id: Option<&str>) -> Result<(), ApiError> {
     if let Some(s) = slate_id {
         let found: Option<String> =
             sqlx::query_scalar("SELECT id FROM slate WHERE id = ? AND deleted_at IS NULL")
@@ -134,7 +134,7 @@ async fn check_slate(st: &AppState, slate_id: Option<&str>) -> Result<(), ApiErr
 }
 
 /// Validação completa: regras, conflitos e aviso de capacidade.
-async fn full_check(
+pub(crate) async fn full_check(
     st: &AppState,
     self_id: Option<&str>,
     spec: &ChannelSpec,
@@ -166,7 +166,7 @@ async fn capacity_warning(
         .map(|e| e.message))
 }
 
-async fn view(st: &AppState, rec: &ChannelRecord) -> Value {
+pub(crate) async fn view(st: &AppState, rec: &ChannelRecord) -> Value {
     let live = st.manager.live(&rec.id).await;
     let mut v = serde_json::to_value(&rec.spec).unwrap_or_default();
     if let Value::Object(m) = &mut v {
@@ -182,6 +182,16 @@ async fn view(st: &AppState, rec: &ChannelRecord) -> Value {
             json!(restart_required(rec, &live)),
         );
         m.insert("status".into(), json!(live));
+        // URLs para quem consome (Íris, T8.8)
+        if let Some(Value::Array(outs)) = m.get_mut("outputs") {
+            for (o, spec_o) in outs.iter_mut().zip(&rec.spec.outputs) {
+                if let (Value::Object(om), Some(url)) =
+                    (o, super::outputs::public_url(st, &rec.id, spec_o))
+                {
+                    om.insert("url".into(), json!(url));
+                }
+            }
+        }
     }
     v
 }
@@ -196,14 +206,14 @@ fn restart_required(rec: &ChannelRecord, live: &Live) -> bool {
             != serde_json::to_value(&rec.spec).ok()
 }
 
-async fn find(st: &AppState, id: &str) -> Result<ChannelRecord, ApiError> {
+pub(crate) async fn find(st: &AppState, id: &str) -> Result<ChannelRecord, ApiError> {
     let mut conn = st.db.acquire().await?;
     channels::load(&mut conn, id)
         .await?
         .ok_or_else(ApiError::not_found)
 }
 
-fn audit_spec(spec: &ChannelSpec) -> Value {
+pub(crate) fn audit_spec(spec: &ChannelSpec) -> Value {
     serde_json::to_value(spec).unwrap_or_default()
 }
 
@@ -652,6 +662,32 @@ async fn set_desired(
     Ok(())
 }
 
+/// Configuração do worker de um canal.
+///
+/// # Errors
+/// Erro do banco ou do cofre.
+pub(crate) async fn build_wc(
+    st: &AppState,
+    rec: &ChannelRecord,
+    run_dir: std::path::PathBuf,
+    slate_image: Option<std::path::PathBuf>,
+) -> Result<morfeu_proto::worker::WorkerConfig, ApiError> {
+    let mut wc = {
+        let mut conn = st.db.acquire().await?;
+        channels::worker_config(
+            &mut conn,
+            &st.vault,
+            rec,
+            run_dir,
+            st.cfg.emulation,
+            slate_image,
+        )
+        .await?
+    };
+    wc.hls_dir = Some(st.cfg.data_dir.join("hls").join(&rec.id));
+    Ok(wc)
+}
+
 /// Põe o canal no ar com a especificação gravada (usado por `start`, `restart`, `apply` e boot).
 ///
 /// # Errors
@@ -690,18 +726,7 @@ pub async fn launch(
             run_dir.display()
         )));
     }
-    let wc = {
-        let mut conn = st.db.acquire().await?;
-        channels::worker_config(
-            &mut conn,
-            &st.vault,
-            rec,
-            run_dir,
-            st.cfg.emulation,
-            slate_image,
-        )
-        .await?
-    };
+    let wc = build_wc(st, rec, run_dir, slate_image).await?;
     let applied = serde_json::to_string(&rec.spec).unwrap_or_default();
     let db = st.db.clone();
     let id = rec.id.clone();
@@ -745,7 +770,7 @@ pub struct StopBody {
     confirm_name: Option<String>,
 }
 
-fn require_stop_permission(p: &Principal, rec: &ChannelRecord) -> Result<(), ApiError> {
+pub(crate) fn require_stop_permission(p: &Principal, rec: &ChannelRecord) -> Result<(), ApiError> {
     p.require(Permission::ChannelStartStop)?;
     if rec.spec.protected && !p.permissions.contains(&Permission::ChannelStopProtected) {
         return Err(ApiError::channel_protected());

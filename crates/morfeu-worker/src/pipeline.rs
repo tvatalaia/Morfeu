@@ -23,7 +23,7 @@ use morfeu_proto::config::{
     AfterFreeze, AudioCodec, AudioTrack, ChannelType, LatencyMode, RateControl, Scan, VideoCodec,
     VideoConfig, VideoProfile,
 };
-use morfeu_proto::io::{Input, OutputKind};
+use morfeu_proto::io::Input;
 use morfeu_proto::worker::WorkerConfig;
 
 use crate::shared::{lock, Shared};
@@ -175,6 +175,7 @@ pub fn build(cfg: &WorkerConfig, sh: &Arc<Shared>) -> Result<Built, BuildError> 
 
     // ---------------------------------------------------------------- vídeo: tee → codificador + miniatura
     let vtee = make("tee", "vtee")?;
+    vtee.set_property("allow-not-linked", true);
     pipeline.add(&vtee)?;
     link(&vswitch, &vtee)?;
 
@@ -232,7 +233,18 @@ pub fn build(cfg: &WorkerConfig, sh: &Arc<Shared>) -> Result<Built, BuildError> 
             },
         );
 
-    outputs(cfg, &pipeline, &mux, sh)?;
+    let ttee = ts_tee(&pipeline, &mux)?;
+    let taps = crate::outputs::Taps {
+        pipeline: pipeline.clone(),
+        ts: Some(ttee),
+        video: vtee.clone(),
+        audio: pipeline.by_name("a0_rawtee"),
+        fps: c.video.fps,
+        audio_kbps: c.audio.first().and_then(|a| a.bitrate_kbps).unwrap_or(128),
+    };
+    let mut outs = crate::outputs::Outputs::new(taps, cfg);
+    outs.build_all(sh);
+    *lock(&sh.outputs) = Some(outs);
 
     Ok(Built {
         pipeline,
@@ -292,39 +304,19 @@ pub(crate) fn video_sources(
     Ok((vswitch, freeze_src))
 }
 
-/// `tee` depois do mux e uma ramificação por saída ligada.
-fn outputs(
-    cfg: &WorkerConfig,
-    pipeline: &gst::Pipeline,
-    mux: &gst::Element,
-    sh: &Arc<Shared>,
-) -> Result<(), BuildError> {
+/// `tee` depois do mux (as saídas de TS se ligam nele) e um descarte que mantém o
+/// ritmo do canal mesmo sem saídas ligadas.
+fn ts_tee(pipeline: &gst::Pipeline, mux: &gst::Element) -> Result<gst::Element, BuildError> {
     let ttee = make("tee", "ttee")?;
     ttee.set_property("allow-not-linked", true);
     pipeline.add(&ttee)?;
     link(mux, &ttee)?;
-    let mut any = false;
-    for (i, o) in cfg.spec.outputs.iter().enumerate() {
-        let id = o.id.clone().unwrap_or_else(|| format!("o{i}"));
-        if !o.enabled {
-            continue;
-        }
-        match ts_output(cfg, pipeline, &ttee, &id, &o.kind, sh) {
-            Ok(()) => any = true,
-            Err(e) => {
-                lock(&sh.output_errors).insert(id, e.to_string());
-            }
-        }
-    }
-    if !any {
-        // sem saída ligada, o TS vai para um descarte (o canal continua medindo e com miniatura)
-        let q = leaky_queue("q_null", 64)?;
-        let sink = make("fakesink", "null_out")?;
-        sink.set_property("sync", true);
-        chain(pipeline, &[&q, &sink])?;
-        link(&ttee, &q)?;
-    }
-    Ok(())
+    let q = leaky_queue("q_null", 64)?;
+    let sink = make("fakesink", "null_out")?;
+    sink.set_property("sync", true);
+    chain(pipeline, &[&q, &sink])?;
+    link(&ttee, &q)?;
+    Ok(ttee)
 }
 
 /// Service ID, PID da PMT e PCR no vídeo (`mpegtsmux` prog-map).
@@ -635,9 +627,13 @@ fn audio_track(
     };
     enc.set_property("bitrate", i32_of(t.bitrate_kbps.unwrap_or(128) * 1000));
     let q = make("queue", &n("q_out"))?;
-    pipeline.add_many([&level, &conv, &resample, &enc, &parse, &q])?;
+    // áudio cru para as saídas que codificam de novo (HLS)
+    let rawtee = make("tee", &n("rawtee"))?;
+    rawtee.set_property("allow-not-linked", true);
+    let qenc = make("queue", &n("q_enc"))?;
+    pipeline.add_many([&level, &rawtee, &qenc, &conv, &resample, &enc, &parse, &q])?;
     link(&aswitch, &level)?;
-    gst::Element::link_many([&level, &conv, &resample, &enc, &parse, &q])?;
+    gst::Element::link_many([&level, &rawtee, &qenc, &conv, &resample, &enc, &parse, &q])?;
     let pad = mux
         .request_pad_simple(&format!("sink_{}", t.pid))
         .ok_or_else(|| BuildError::Gst("pad de áudio do mux".into()))?;
@@ -695,107 +691,4 @@ pub(crate) fn thumbnail_branch(
         &[&q, &rate, &scale, &caps, &jpeg, sink.upcast_ref()],
     )?;
     link(vtee, &q)
-}
-
-/// Saída de TS: UDP, RTP ou SRT. HLS chega no marco M8.
-fn ts_output(
-    cfg: &WorkerConfig,
-    pipeline: &gst::Pipeline,
-    ttee: &gst::Element,
-    id: &str,
-    kind: &OutputKind,
-    sh: &Arc<Shared>,
-) -> Result<(), BuildError> {
-    let safe = id.replace(|c: char| !c.is_ascii_alphanumeric(), "_");
-    // saída travada descarta os próprios pacotes e não segura as outras (US-2.3)
-    let q = leaky_queue(&format!("q_{safe}"), 256)?;
-    let sink = match kind {
-        OutputKind::Udp { udp, biss: None } | OutputKind::Rtp { udp, biss: None } => {
-            let sink = make("udpsink", &format!("out_{safe}"))?;
-            sink.set_property("host", udp.address.as_str());
-            sink.set_property("port", i32::from(udp.port));
-            sink.set_property("ttl-mc", i32::from(udp.ttl));
-            sink.set_property("ttl", i32::from(udp.ttl));
-            if let Some(iface) = &udp.interface {
-                sink.set_property("multicast-iface", iface.as_str());
-            }
-            sink.set_property("sync", true);
-            sink.set_property("async", false);
-            if matches!(kind, OutputKind::Rtp { .. }) {
-                let pay = make("rtpmp2tpay", &format!("pay_{safe}"))?;
-                chain(pipeline, &[&q, &pay, &sink])?;
-            } else {
-                chain(pipeline, &[&q, &sink])?;
-            }
-            sink
-        }
-        OutputKind::Srt { srt: s, biss: None } => {
-            let pass = cfg
-                .secrets
-                .get(&format!("output:{id}.srt.passphrase"))
-                .cloned();
-            if s.passphrase.is_set() && pass.is_none() {
-                return Err(BuildError::Unsupported(
-                    "passphrase SRT não chegou ao worker".into(),
-                ));
-            }
-            // A10: a conexão SRT roda num pipeline próprio, alimentado por este appsink
-            let srt_link = crate::srt::Link::new(Some(id.to_string()), s.mode, true);
-            let (sender, thread) = crate::srt::spawn_sender(&srt_link, s, pass, sh);
-            lock(&sh.srt_links).push(srt_link);
-            lock(&sh.side_threads).push(thread);
-            let (sh_c, id_c) = (Arc::clone(sh), id.to_string());
-            let sink = gst_app::AppSink::builder()
-                .name(format!("out_{safe}"))
-                .sync(false)
-                .max_buffers(64)
-                .drop(true)
-                .callbacks(
-                    gst_app::AppSinkCallbacks::builder()
-                        .new_sample(move |a| {
-                            let sample = a.pull_sample().map_err(|_| gst::FlowError::Eos)?;
-                            if let Some(buf) = sample.buffer_owned() {
-                                let n = u64::try_from(buf.size()).unwrap_or(0);
-                                if sender.push(buf) {
-                                    sh_c.add_output_bytes(&id_c, n);
-                                }
-                            }
-                            Ok(gst::FlowSuccess::Ok)
-                        })
-                        .build(),
-                )
-                .build();
-            sink.set_property("async", false);
-            chain(pipeline, &[&q, sink.upcast_ref()])?;
-            return link(ttee, &q);
-        }
-        OutputKind::Udp { .. } | OutputKind::Rtp { .. } | OutputKind::Srt { .. } => {
-            return Err(BuildError::Unsupported("BISS entra no marco M11".into()));
-        }
-        OutputKind::Hls { .. } => {
-            return Err(BuildError::Unsupported(
-                "saída HLS entra no marco M8".into(),
-            ))
-        }
-        OutputKind::Sdi { .. } => {
-            return Err(BuildError::Unsupported("encoder não tem saída SDI".into()))
-        }
-    };
-    let sh = Arc::clone(sh);
-    let id = id.to_string();
-    if let Some(pad) = sink.static_pad("sink") {
-        pad.add_probe(
-            gst::PadProbeType::BUFFER | gst::PadProbeType::BUFFER_LIST,
-            move |_, info| {
-                let n = match &info.data {
-                    Some(gst::PadProbeData::Buffer(b)) => b.size(),
-                    Some(gst::PadProbeData::BufferList(l)) => l.calculate_size(),
-                    _ => 0,
-                };
-                sh.add_output_bytes(&id, u64::try_from(n).unwrap_or(0));
-                gst::PadProbeReturn::Ok
-            },
-        );
-    }
-    link(ttee, &q)
 }

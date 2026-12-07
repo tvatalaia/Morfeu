@@ -163,6 +163,9 @@ impl WorkerHandle {
         }
         let _ = self.pipeline.set_state(gst::State::Null);
         sh.shutdown.store(true, Ordering::SeqCst);
+        if let Some(o) = lock(&sh.outputs).as_mut() {
+            o.stop_all();
+        }
         for t in self.threads {
             let _ = t.join();
         }
@@ -224,19 +227,12 @@ fn record_level(el: &gst::message::Element, sh: &Shared) {
 
 fn metrics_thread(cfg: &WorkerConfig, sh: &Arc<Shared>) -> JoinHandle<()> {
     let sh = Arc::clone(sh);
-    let ids: Vec<String> = cfg
-        .spec
-        .outputs
-        .iter()
-        .enumerate()
-        .map(|(i, o)| o.id.clone().unwrap_or_else(|| format!("o{i}")))
-        .collect();
-    let disabled: Vec<bool> = cfg.spec.outputs.iter().map(|o| !o.enabled).collect();
     let ip_input = !matches!(cfg.spec.input, morfeu_proto::io::Input::Sdi { .. });
     std::thread::spawn(move || {
         let mut last_frames = 0u64;
         let mut last_in = 0u64;
         let mut cc = CcAlarm::default();
+        let mut disk_at = Instant::now();
         let mut last_bytes: BTreeMap<String, u64> = BTreeMap::new();
         let mut last_t = Instant::now();
         while !sh.shutdown.load(Ordering::SeqCst) {
@@ -249,7 +245,7 @@ fn metrics_thread(cfg: &WorkerConfig, sh: &Arc<Shared>) -> JoinHandle<()> {
             let secs = dt.as_secs_f64();
             let frames = sh.frames.load(Ordering::Relaxed);
             #[allow(clippy::cast_precision_loss)]
-            let fps = (frames - last_frames) as f64 / secs;
+            let fps = frames.saturating_sub(last_frames) as f64 / secs;
             last_frames = frames;
 
             let links = lock(&sh.srt_links).clone();
@@ -268,20 +264,29 @@ fn metrics_thread(cfg: &WorkerConfig, sh: &Arc<Shared>) -> JoinHandle<()> {
             let in_bytes = sh.input_bytes.load(Ordering::Relaxed);
             #[allow(clippy::cast_precision_loss)]
             let input_bitrate_kbps =
-                ip_input.then(|| (in_bytes - last_in) as f64 * 8.0 / 1000.0 / secs);
+                ip_input.then(|| in_bytes.saturating_sub(last_in) as f64 * 8.0 / 1000.0 / secs);
             last_in = in_bytes;
             let cc_errors = sh.cc_errors.load(Ordering::Relaxed);
             cc.update(&sh, cc_errors, now);
+            if now.duration_since(disk_at) >= DISK_CHECK {
+                disk_at = now;
+                check_disk(&sh);
+            }
+            let ids = lock(&sh.outputs)
+                .as_ref()
+                .map(crate::outputs::Outputs::ids)
+                .unwrap_or_default();
             let bytes = lock(&sh.output_bytes).clone();
             let errors = lock(&sh.output_errors).clone();
             let mut outputs = BTreeMap::new();
-            for (id, off) in ids.iter().zip(&disabled) {
+            for (id, on) in &ids {
+                let off = !*on;
                 let now = bytes.get(id).copied().unwrap_or(0);
                 let before = last_bytes.get(id).copied().unwrap_or(0);
                 #[allow(clippy::cast_precision_loss)]
-                let kbps = (now - before) as f64 * 8.0 / 1000.0 / secs;
+                let kbps = now.saturating_sub(before) as f64 * 8.0 / 1000.0 / secs;
                 let link = srt.get(id);
-                let state = if *off {
+                let state = if off {
                     OutputState::Disabled
                 } else if errors.contains_key(id) {
                     OutputState::Error
@@ -318,6 +323,43 @@ fn metrics_thread(cfg: &WorkerConfig, sh: &Arc<Shared>) -> JoinHandle<()> {
             sh.broadcast(None, &WorkerMessage::Event(Event::Metrics(m)));
         }
     })
+}
+
+/// Intervalo da verificação do disco do HLS.
+const DISK_CHECK: Duration = Duration::from_secs(10);
+
+/// `DISCO_HLS_CHEIO` e limpeza de emergência (T8.6).
+fn check_disk(sh: &Shared) {
+    use morfeu_core::hls::{disk_action, DiskAction};
+    use morfeu_core::srt::AlarmChange;
+    let (root, active) = match lock(&sh.outputs).as_ref() {
+        Some(o) => (o.hls_root(), o.hls_ids()),
+        None => return,
+    };
+    if active.is_empty() {
+        return;
+    }
+    let Some(pct) = crate::disk::used_pct(&root) else {
+        return;
+    };
+    match disk_action(pct) {
+        DiskAction::Ok => sh.alarm("DISCO_HLS_CHEIO", None, AlarmChange::Cleared, ""),
+        action => {
+            sh.alarm(
+                "DISCO_HLS_CHEIO",
+                None,
+                AlarmChange::Raised(pct),
+                &format!("Disco do HLS com {pct:.0}% de ocupação"),
+            );
+            if action == DiskAction::Purge {
+                let n = crate::disk::purge_stale(&root, &active);
+                sh.channel_event(
+                    "hls_disk_purge",
+                    serde_json::json!({"used_pct": pct, "removed_files": n}),
+                );
+            }
+        }
+    }
 }
 
 /// `TS_ERROS_CC`: abre quando aparecem erros de continuidade e fecha depois de
