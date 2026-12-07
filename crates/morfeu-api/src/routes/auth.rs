@@ -273,8 +273,15 @@ pub async fn me(State(st): State<AppState>, p: Principal) -> ApiResult<Json<serd
             let u = users::find(&st.db, &p.id)
                 .await?
                 .ok_or_else(ApiError::unauthenticated)?;
+            // o painel recarregado recupera o token CSRF da sessão (o cookie é HttpOnly)
+            let csrf: Option<String> =
+                sqlx::query_scalar("SELECT csrf_token FROM session WHERE id = ?")
+                    .bind(p.session_id.as_deref())
+                    .fetch_optional(&st.db)
+                    .await?;
             Ok(Json(
-                json!({"kind": "user", "user": u.view(&st.now_iso()), "permissions": perms}),
+                json!({"kind": "user", "user": u.view(&st.now_iso()), "permissions": perms,
+                       "csrf_token": csrf}),
             ))
         }
         crate::principal::Via::Token => Ok(Json(

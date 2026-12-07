@@ -224,16 +224,23 @@ pub async fn list(State(st): State<AppState>, p: Principal) -> ApiResult<Json<Va
     p.require(Permission::ChannelRead)?;
     let mut conn = st.db.acquire().await?;
     let all = channels::load_all(&mut conn).await?;
+    let counts: Vec<(String, i64)> = sqlx::query_as(
+        "SELECT channel_id, COUNT(*) FROM alarm_event WHERE cleared_at IS NULL AND channel_id IS NOT NULL
+         GROUP BY channel_id",
+    )
+    .fetch_all(&mut *conn)
+    .await?;
     let mut items = Vec::with_capacity(all.len());
     for c in &all {
         let live = st.manager.live(&c.id).await;
+        let alarms = counts.iter().find(|(id, _)| *id == c.id).map_or(0, |(_, n)| *n);
         let bitrate: f64 = live
             .metrics
             .as_ref()
             .map_or(0.0, |m| m.outputs.values().map(|o| o.bitrate_kbps).sum());
         items.push(json!({
             "id": c.id, "name": c.spec.name, "type": c.spec.channel_type, "state": live.state,
-            "protected": c.spec.protected, "bitrate_kbps": bitrate, "active_alarms": 0,
+            "protected": c.spec.protected, "bitrate_kbps": bitrate, "active_alarms": alarms,
         }));
     }
     Ok(Json(json!({"items": items})))
