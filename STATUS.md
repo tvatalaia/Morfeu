@@ -2,9 +2,9 @@
 
 > Fonte única da verdade do projeto. Em um novo contexto, leia este arquivo e a pasta `/docs` antes de qualquer ação.
 
-**Última atualização:** 2026-12-07 (Fase 4 — Lote D completo em emulação, aguardando validação)
+**Última atualização:** 2026-12-07 (Fase 4 — Lote D validado; próximo: Lote E)
 **Fase atual:** 4 — Desenvolvimento · **Lote D** (marcos M9 a M11 e T4.12)
-**Situação:** Lote A: 💻 T1.1–T1.5 concluídas · ⏸️ T1.6–T1.10 aguardando o servidor. Lotes B e C validados em emulação. **Lote D pronto em emulação, aguardando "APROVADO"** (demonstração em `docs/04-qa/DEMO_LOTE_D.md`). Tarefas de servidor: T4.9, T4.10, T5.14, T6.8, T7.4 (Dolby), T7.6, T7.7, T9.8, T10.5, T11.6.
+**Situação:** Lote A: 💻 T1.1–T1.5 concluídas · ⏸️ T1.6–T1.10 aguardando o servidor. Lotes B, C e D validados em emulação. Próximo: **Lote E** (M12 a M15). Tarefas de servidor: T4.9, T4.10, T5.14, T6.8, T7.4 (Dolby), T7.6, T7.7, T9.8, T10.5, T11.6.
 
 ---
 
@@ -13,6 +13,7 @@
 | Data | Decisão |
 |---|---|
 | 2026-12-07 | **Lote C validado** em emulação ("Aprovado", após a demonstração `DEMO_LOTE_C.md`) |
+| 2026-12-07 | **Lote D validado** pelo usuário ("Aprovado") após a demonstração `DEMO_LOTE_D.md` |
 | 2026-12-07 | Áudio: **AAC-LC e HE-AAC disponíveis por faixa**; AAC-LC é o padrão. HE-AAC v1/v2 entra com o plugin `fdkaac` compilado no pacote (T4.12, Lote D); até lá a validação recusa HE-AAC com mensagem clara. Pendente: jurídico confirmar licenciamento de patentes AAC para codificador próprio |
 | 2026-12-06 | **Lote B validado** em emulação ("vamos seguir pro próximo", após a demonstração `DEMO_LOTE_B.md`) |
 | 2026-12-06 | Usos do MVP: contribuição, distribuição IP/TS, OTT/ABR, decoder/IRD, e entrada e saída SRT |
@@ -32,7 +33,6 @@
 - [ ] Aprovar o ADR-006 (parâmetros fixos do mux TS), nascido da PoC — **já aplicado provisoriamente** na validação da taxa do TS (T2.5)
 - [ ] Engenharia: qual codec de áudio é o padrão de cada destino (Embratel, mux da emissora)? Não bloqueia: os dois ficam disponíveis por faixa
 - [ ] Jurídico: licenciamento de patentes AAC (LC e HE) para codificador próprio
-- [ ] **Validar o Lote D** (responder "APROVADO" após a demonstração `DEMO_LOTE_D.md`)
 
 ## Lote A — prova de conceito (M1)
 
@@ -242,7 +242,7 @@ Defeitos achados pela demonstração e corrigidos: break preso na API depois da 
 | 1 — Produto | `docs/01-produto/PRD.md`, `USER_STORIES.md`, `USER_FLOWS.md` | ✅ Aprovada em 2026-12-06 |
 | 2 — Arquitetura | `ARCHITECTURE.md`, `DATABASE_SCHEMA.md`, `API_SPEC.md` + `openapi.yaml`, `SECURITY_AND_COMPLIANCE.md`, `ADR/001–005` | ✅ Aprovada em 2026-12-06 |
 | 3 — Planejamento | `EXECUTION_PLAN.md`, `CONTRIBUTING.md`, `STYLE_GUIDE.md`, setup do repositório | ✅ Aprovada em 2026-12-06 |
-| 4 — Desenvolvimento | Milestones do plano de execução | 🔄 Lote A: 5 de 10 · Lote B: ✅ validado (42 de 47; 5 no servidor) · Lote C: ✅ validado (20 de 24; 4 no servidor) · Lote D: 🔶 pronto, aguardando validação (18 de 21; 3 no servidor) |
+| 4 — Desenvolvimento | Milestones do plano de execução | 🔄 Lote A: 5 de 10 · Lote B: ✅ validado (42 de 47; 5 no servidor) · Lote C: ✅ validado (20 de 24; 4 no servidor) · Lote D: ✅ validado (18 de 21; 3 no servidor) · Lote E: ⬜ |
 | 5 — QA | `TEST_REPORT.md`, auditoria de segurança | ⬜ Não iniciada |
 | 6 — Operação | CI/CD, `DEPLOYMENT_GUIDE.md`, `OBSERVABILITY.md`, `RUNBOOK.md`, `USER_MANUAL.md` | ⬜ Não iniciada |
 
@@ -272,4 +272,4 @@ Ubuntu 24.04, GStreamer 1.24.2, Rust estável 1.97, Node 22, x264, libdvbcsa, TS
 
 ## Próximo passo
 
-Usuário valida o **Lote D** (resposta "APROVADO"). Depois, **Lote E**: M12 em diante, conforme o `EXECUTION_PLAN.md`.
+**Lote E** (M12 alarmes e notificações, M13 interface web, M14 presets/MPTS/transcoder, M15 pacote `.deb` e endurecimento), conforme o `EXECUTION_PLAN.md`.
