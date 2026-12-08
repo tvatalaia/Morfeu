@@ -358,6 +358,8 @@ Semeada pela migration com os tipos do produto; o usuário só altera limites e 
 
 > **Como ficou no M12 (migration 0004):** mais `scope` (`channel`/`system`), `description` e `updated_at`/`updated_by`; cerca de 25 tipos semeados. Em `ALARME_INTERMITENTE`, `threshold` é o número de aberturas, `persistence_ms` a janela e `clear_persistence_ms` a calma para fechar.
 
+> **Fase 5 (migration 0006):** dois tipos novos, ambos `major` e por canal: `AUDIO_SILENCIO` (faixa abaixo de −60 dBFS com a entrada presente; abre em 10 s, fecha em 2 s) e `SAIDA_FALHOU` (uma saída parou com erro e o canal seguiu no ar; `output_id` diz qual; fecha quando a nova tentativa, a cada 30 s, dá certo). Nenhuma coluna mudou.
+
 #### `alarm_event`
 | Coluna | Tipo | Regras |
 |---|---|---|

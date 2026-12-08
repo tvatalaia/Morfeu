@@ -75,7 +75,7 @@ Formato **Problem Details (RFC 9457)**, `Content-Type: application/problem+json`
 | 409 | `IN_USE` | Preset modelo ou slate em uso |
 | 503 | `WORKER_UNAVAILABLE` | O worker do canal não respondeu a uma alteração a quente; nada é gravado |
 | 412 | `VERSION_MISMATCH` | `If-Match` diferente da versão atual (inclui `current_version`, `updated_by`, `updated_at`) |
-| 413 | `PAYLOAD_TOO_LARGE` | Upload acima do limite (slate: 10 MB) |
+| 413 | `PAYLOAD_TOO_LARGE` | Corpo acima do limite (JSON: 2 MB; slate: 10 MB) |
 | 415 | `UNSUPPORTED_MEDIA_TYPE` | Formato de arquivo não aceito |
 | 422 | `VALIDATION_FAILED` | Regras de negócio (lista em `errors`) |
 | 422 | `SCHEMA_TOO_NEW` | `POST /config/import` com `schema_version` maior que o deste servidor (em `errors[0].code`) |
