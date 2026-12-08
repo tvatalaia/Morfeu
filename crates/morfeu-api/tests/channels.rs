@@ -450,10 +450,13 @@ async fn watchdog_desiste_apos_o_limite_de_falhas() {
     }
 
     let f = wait_state(&app, &admin, &id, "failed", 5).await;
+    let reason = f["reason"].as_str().unwrap();
+    // morto por SIGKILL: o motivo diz o sinal, não a última linha do log do worker
     assert!(
-        f["reason"].as_str().unwrap().contains("worker terminou"),
+        reason.contains("worker terminou pelo sinal 9 (SIGKILL)"),
         "{f}"
     );
+    assert!(!reason.contains("iniciando"), "{f}");
 }
 
 #[tokio::test]

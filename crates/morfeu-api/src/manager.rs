@@ -548,7 +548,7 @@ impl Manager {
                     )
                     .await
                 }
-                None => (child.wait().await.ok().and_then(|s| s.code()), false),
+                None => (child.wait().await.ok(), false),
             };
 
             if stopping {
@@ -563,14 +563,10 @@ impl Manager {
 
             // falha inesperada
             let tail: Vec<String> = lock(&stderr_tail).iter().cloned().collect();
-            let reason = format!(
-                "worker terminou (código {}){}",
-                exit.map_or_else(|| "sinal".to_string(), |c| c.to_string()),
-                tail.last().map(|l| format!(": {l}")).unwrap_or_default()
-            );
+            let reason = exit_reason(exit, tail.last().map(String::as_str));
             tracing::warn!(channel_id = %id, %reason, "falha do canal");
             // 2 = configuração inválida, 5 = não monta: repetir não adianta
-            let deterministic = matches!(exit, Some(2 | 5));
+            let deterministic = matches!(exit.and_then(|s| s.code()), Some(2 | 5));
             let now_ms = u64::try_from(t0.elapsed().as_millis()).unwrap_or(u64::MAX);
             let decision = if deterministic {
                 WatchdogDecision::GiveUp
@@ -641,7 +637,7 @@ impl Manager {
         stop_ack: &mut Option<oneshot::Sender<()>>,
         on_up: &OnUp,
         wc: &mut WorkerConfig,
-    ) -> (Option<i32>, bool) {
+    ) -> (Option<std::process::ExitStatus>, bool) {
         let mut pending: HashMap<String, Pending> = HashMap::new();
         let (mut rd, mut wr) = stream.into_split();
         let mut lb = LineBuffer::default();
@@ -656,7 +652,7 @@ impl Manager {
         loop {
             tokio::select! {
                 status = child.wait() => {
-                    return (status.ok().and_then(|s| s.code()), stopping);
+                    return (status.ok(), stopping);
                 }
                 n = rd.read(&mut buf) => {
                     let Ok(n) = n else { continue };
@@ -666,7 +662,7 @@ impl Manager {
                         if status.is_err() {
                             let _ = child.start_kill();
                         }
-                        let code = match status { Ok(Ok(s)) => s.code(), _ => None };
+                        let code = match status { Ok(Ok(s)) => Some(s), _ => None };
                         return (code, stopping);
                     }
                     for frame in lb.push(&buf[..n]) {
@@ -823,4 +819,34 @@ fn spawn_worker(bin: &Path, config: &Path) -> std::io::Result<Child> {
         .stderr(Stdio::piped())
         .kill_on_drop(true)
         .spawn()
+}
+
+/// Motivo legível do fim inesperado do worker. Morto por sinal: diz qual (a última linha
+/// do log não explica nada). Saiu com código: junta a última linha de erro.
+fn exit_reason(exit: Option<std::process::ExitStatus>, last_line: Option<&str>) -> String {
+    use std::os::unix::process::ExitStatusExt;
+    let line = last_line.map(|l| format!(": {l}")).unwrap_or_default();
+    match exit {
+        Some(s) if s.code().is_some() => {
+            format!(
+                "worker terminou (código {}){line}",
+                s.code().unwrap_or_default()
+            )
+        }
+        Some(s) => match s.signal() {
+            Some(n) => format!("worker terminou pelo sinal {n} ({})", signal_name(n)),
+            None => format!("worker terminou{line}"),
+        },
+        None => format!("worker terminou sem status{line}"),
+    }
+}
+
+fn signal_name(n: i32) -> &'static str {
+    match n {
+        6 => "SIGABRT",
+        9 => "SIGKILL",
+        11 => "SIGSEGV",
+        15 => "SIGTERM",
+        _ => "sinal",
+    }
 }
