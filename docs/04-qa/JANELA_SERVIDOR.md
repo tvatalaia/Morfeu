@@ -52,6 +52,7 @@
 1. **T6.8:** kit de externa por 4G/5G → SRT listener com passphrase AES-256: no ar em ≤ 3 s depois da conexão, **estável por 30 min**; derrubar o 4G: slate em ≤ 1 s e volta sozinho em ≤ 5 s depois da rede voltar.
 2. **T1.10:** **4 canais HD** com todas as saídas (UDP, SRT, HLS de 3 perfis) por **1 hora**: GPU < 80 %, CPU < 70 %, 0 erros P1/P2, memória estável. O roteiro `scripts/qa/soak.py` serve de base (troque os canais pelos reais).
 3. Reiniciar o servidor com os 4 canais no ar: todos voltam em **≤ 60 s** do boot.
+4. **Memória do decoder (observação O1 do `TEST_REPORT.md`):** deixar o decoder recebendo a externa durante a noite (do dia 4 para o 5) com o kit caindo e voltando pelo menos 20 vezes. Anotar a memória (`ps -o rss`) de hora em hora: depois da primeira hora ela tem de se firmar (crescer menos de 20 MB nas horas seguintes). Se crescer em linha reta a cada queda, é vazamento: abrir defeito antes da aceitação.
 
 ## Dia 5 — Operação e aceitação (T15.5, T15.7)
 

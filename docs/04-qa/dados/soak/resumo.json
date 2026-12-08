@@ -1,0 +1,147 @@
+{
+  "duracao_s": 3611,
+  "amostras": 231,
+  "memoria": {
+    "api": {
+      "inicio_mb": 32.1,
+      "fim_mb": 33.5,
+      "max_mb": 33.7
+    },
+    "enc": {
+      "inicio_mb": 85.2,
+      "fim_mb": 85.4,
+      "max_mb": 87.3
+    },
+    "dec": {
+      "inicio_mb": 112.8,
+      "fim_mb": 144.3,
+      "max_mb": 147.5
+    }
+  },
+  "descritores": {
+    "api": {
+      "min": 23,
+      "max": 31,
+      "fim": 23
+    },
+    "enc": {
+      "min": 24,
+      "max": 24,
+      "fim": 24
+    },
+    "dec": {
+      "min": 26,
+      "max": 28,
+      "fim": 26
+    }
+  },
+  "api_get_channels_ms": {
+    "p50": 5.9,
+    "p99": 11.8,
+    "falhas": 0
+  },
+  "websocket": {
+    "msgs": 43557,
+    "reconnects": 0,
+    "alarm_msgs": 34
+  },
+  "falhas_provocadas": [
+    {
+      "tipo": "queda_srt",
+      "t": 301,
+      "decoder_sem_entrada_em_s": 1.65,
+      "estado_do_decoder_sem_entrada": "no_input",
+      "entrada_de_volta_em_s": 2.88
+    },
+    {
+      "tipo": "kill_worker",
+      "t": 626,
+      "pid": 20325,
+      "encoder_no_ar_de_novo_em_s": 1.22,
+      "entrada_do_decoder_de_volta_em_s": 0.0
+    },
+    {
+      "tipo": "queda_srt",
+      "t": 927,
+      "decoder_sem_entrada_em_s": 2.06,
+      "estado_do_decoder_sem_entrada": "no_input",
+      "entrada_de_volta_em_s": 3.08
+    },
+    {
+      "tipo": "kill_worker",
+      "t": 1253,
+      "pid": 20722,
+      "encoder_no_ar_de_novo_em_s": 1.23,
+      "entrada_do_decoder_de_volta_em_s": 0.0
+    },
+    {
+      "tipo": "queda_srt",
+      "t": 1555,
+      "decoder_sem_entrada_em_s": 2.06,
+      "estado_do_decoder_sem_entrada": "no_input",
+      "entrada_de_volta_em_s": 2.89
+    },
+    {
+      "tipo": "kill_worker",
+      "t": 1880,
+      "pid": 20928,
+      "encoder_no_ar_de_novo_em_s": 1.22,
+      "entrada_do_decoder_de_volta_em_s": 0.0
+    },
+    {
+      "tipo": "queda_srt",
+      "t": 2182,
+      "decoder_sem_entrada_em_s": 2.27,
+      "estado_do_decoder_sem_entrada": "no_input",
+      "entrada_de_volta_em_s": 1.86
+    },
+    {
+      "tipo": "kill_worker",
+      "t": 2507,
+      "pid": 21152,
+      "encoder_no_ar_de_novo_em_s": 1.23,
+      "entrada_do_decoder_de_volta_em_s": 1.23
+    },
+    {
+      "tipo": "queda_srt",
+      "t": 2808,
+      "decoder_sem_entrada_em_s": 2.06,
+      "estado_do_decoder_sem_entrada": "no_input",
+      "entrada_de_volta_em_s": 3.09
+    },
+    {
+      "tipo": "kill_worker",
+      "t": 3134,
+      "pid": 21360,
+      "encoder_no_ar_de_novo_em_s": 1.22,
+      "entrada_do_decoder_de_volta_em_s": 0.0
+    },
+    {
+      "tipo": "queda_srt",
+      "t": 3436,
+      "decoder_sem_entrada_em_s": 1.86,
+      "estado_do_decoder_sem_entrada": "no_input",
+      "entrada_de_volta_em_s": 3.08
+    }
+  ],
+  "alarmes": [
+    [
+      "CANAL_REINICIADO",
+      "Programa"
+    ],
+    [
+      "ENTRADA_PERDIDA",
+      "Retorno"
+    ],
+    [
+      "SRT_DESCONECTADO",
+      "Programa"
+    ]
+  ],
+  "alarmes_abertos_no_fim": 1,
+  "estado_final": {
+    "Programa": "on_air",
+    "Retorno": "on_air"
+  },
+  "api_viva": true
+}

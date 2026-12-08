@@ -1,0 +1,13 @@
+00:01:44 dois canais no ar
+00:07:09 queda do SRT: decoder sem entrada em 1.65 s (estado no_input); entrada de volta 2.88 s depois do SRT voltar
+00:12:11 SIGKILL no worker 20325: encoder no ar de novo em 1.22 s; decoder recebendo de novo
+00:17:37 queda do SRT: decoder sem entrada em 2.06 s (estado no_input); entrada de volta 3.08 s depois do SRT voltar
+00:22:38 SIGKILL no worker 20722: encoder no ar de novo em 1.23 s; decoder recebendo de novo
+00:28:04 queda do SRT: decoder sem entrada em 2.06 s (estado no_input); entrada de volta 2.89 s depois do SRT voltar
+00:33:06 SIGKILL no worker 20928: encoder no ar de novo em 1.22 s; decoder recebendo de novo
+00:38:30 queda do SRT: decoder sem entrada em 2.27 s (estado no_input); entrada de volta 1.86 s depois do SRT voltar
+00:43:32 SIGKILL no worker 21152: encoder no ar de novo em 1.23 s; decoder recebendo de novo
+00:48:58 queda do SRT: decoder sem entrada em 2.06 s (estado no_input); entrada de volta 3.09 s depois do SRT voltar
+00:53:59 SIGKILL no worker 21360: encoder no ar de novo em 1.22 s; decoder recebendo de novo
+00:59:25 queda do SRT: decoder sem entrada em 1.86 s (estado no_input); entrada de volta 3.08 s depois do SRT voltar
+01:02:05 fim; resultados em /tmp/soak-2

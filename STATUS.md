@@ -2,9 +2,9 @@
 
 > Fonte única da verdade do projeto. Em um novo contexto, leia este arquivo e a pasta `/docs` antes de qualquer ação.
 
-**Última atualização:** 2026-12-07 (Fase 4 — Lote E validado; próximo: Fase 5)
-**Fase atual:** 4 — Desenvolvimento concluída em emulação (Lotes B a E validados) · próxima: **5 — QA**
-**Situação:** Lote A: 💻 T1.1–T1.5 concluídas · ⏸️ T1.6–T1.10 aguardando o servidor. Lotes B, C, D e E validados em emulação. Próximo: **Fase 5 — QA**. Tarefas de servidor: T4.9, T4.10, T5.14, T6.8, T7.4 (Dolby), T7.6, T7.7, T9.8, T10.5, T11.6, T12.6, T15.5, T15.7.
+**Última atualização:** 2026-12-08 (Fase 5 — QA concluída em emulação; aguardando aprovação)
+**Fase atual:** 5 — QA concluída em emulação, **aguardando aprovação** · próxima: **6 — Operação**
+**Situação:** Lote A: 💻 T1.1–T1.5 concluídas · ⏸️ T1.6–T1.10 aguardando o servidor. Lotes B, C, D e E validados em emulação. Fase 5 (QA) entregue: `TEST_REPORT.md`, `SECURITY_AUDIT.md`, `JANELA_SERVIDOR.md`. Tarefas de servidor: T4.9, T4.10, T5.14, T6.8, T7.4 (Dolby), T7.6, T7.7, T9.8, T10.5, T11.6, T12.6, T15.5, T15.7.
 
 ---
 
@@ -12,6 +12,7 @@
 
 | Data | Decisão |
 |---|---|
+| 2026-12-07 | Fase 5 autorizada ("Pode"): relatório de testes com rastreabilidade, carga e longa duração; auditoria de segurança; roteiro da janela no servidor |
 | 2026-12-07 | **Lote C validado** em emulação ("Aprovado", após a demonstração `DEMO_LOTE_C.md`) |
 | 2026-12-07 | **Lote D validado** pelo usuário ("Aprovado") após a demonstração `DEMO_LOTE_D.md` |
 | 2026-12-07 | **Lote E validado** pelo usuário ("aprovado") após a demonstração `DEMO_LOTE_E.md`; Fase 4 concluída em emulação |
@@ -37,6 +38,8 @@
 - [ ] Jurídico: licenciamento de patentes AAC (LC e HE) para codificador próprio (o pacote sai **sem** o plugin HE-AAC até lá; `MORFEU_DEB_FDKAAC=1` inclui)
 - [ ] TI: registrar um PEN (Private Enterprise Number) na IANA para a MIB, ou manter a raiz de teste `1.3.6.1.4.1.8072.9999.9999.2026` (troca em `snmp.enterprise_oid`)
 - [ ] TI: e-mail da engenharia para o campo mantenedor do pacote (hoje `engenharia@tvatalaia.local`) e o certificado da CA interna para `morfeuctl tls-instalar`
+- [ ] **Aprovar a Fase 5** (`TEST_REPORT.md`, `SECURITY_AUDIT.md`, `JANELA_SERVIDOR.md`)
+- [ ] Decidir as lacunas da Fase 5 (`TEST_REPORT.md` §7): papéis de rede (US-1.2), alerta sonoro, Salvar desabilitado com campo inválido, hardware no assistente
 - [ ] Revisar as redes de administração e de mídia e as faixas de portas em `/etc/morfeu/nftables.nft` antes de aplicar o firewall no servidor
 
 ## Lote A — prova de conceito (M1)
@@ -307,6 +310,40 @@ Defeitos achados e corrigidos neste lote:
 - Aviso de erro com um problema só mostrava "1 campo inválido" em vez da mensagem.
 - Medidor de áudio repetia a escala de cores em células altas.
 
+## Fase 5 — QA (em emulação)
+
+Entregáveis em `docs/04-qa/`:
+- `TEST_REPORT.md`: os 95 critérios de aceite. 73 estão cobertos por teste automatizado, 9 em emulação com conferência no servidor e 8 só no servidor. 4 atendem em parte e 1 não atende (US-1.2). O relatório traz também as métricas do PRD, os testes de longa duração e de carga e os defeitos.
+- `SECURITY_AUDIT.md`: 16 achados, nenhum acesso indevido.
+  - Corrigidos: 1 alto, 2 médios, 5 baixos e 2 informativos.
+  - Aceitos com justificativa: 6.
+  - Matriz de permissões: 413 chamadas.
+  - `security_probe.py`: 31 de 31.
+  - RustSec: 2 avisos informativos.
+  - npm: 0.
+- `JANELA_SERVIDOR.md`: roteiro de 5 dias para as tarefas de servidor, com a lista de aceitação.
+- `dados/soak/`: dados brutos da longa duração.
+- Scripts em `scripts/qa/`: `soak.py`, `load.py`, `rbac_matrix.py`, `security_probe.py` e `rustsec_check.py`.
+
+Resultados:
+- **Longa duração:** 60 min com 11 falhas provocadas, todas recuperadas sozinhas.
+  - Encoder de volta em 1,2 s depois do SIGKILL.
+  - Decoder de volta 1,9 a 3,1 s depois do SRT voltar.
+  - 0 erros da API.
+- **Carga:** 733 requisições/s com 20 painéis, p95 68 ms, 0 erros; canais firmes a 30 fps.
+- **Testes:** 335 Rust e 25 web; clippy e oxlint sem avisos.
+
+Defeitos achados e corrigidos (13 funcionais e 7 de segurança; lista em `TEST_REPORT.md` §6):
+- Erro numa saída derrubava o canal inteiro. A limpeza do HLS disputava com o `hlssink2` e levava o canal a `FALHA`. Agora a saída sai sozinha com `SAIDA_FALHOU` e tenta de novo a cada 30 s.
+- Saída SRT cifrada ou BISS a quente era recusada. O editor reiniciava o canal ao mexer em saídas. `GET`→`PATCH` de saída dava 422.
+- Medidores 1×/s (agora 5×/s) e `AUDIO_SILENCIO` inexistente (migration 0006). Miniatura a cada 2 s (agora 1 s). Estatísticas SRT incompletas na tela.
+- Limite de requisições travava o multiview com 5 ou mais canais. Limite de WebSocket por usuário não existia (agora 20).
+- `serde_json` com estouro de pilha e `libsqlite3-sys` com CVE: `sqlx` 0.9. DNS rebinding no webhook. `Origin` no WebSocket.
+
+Observações para a janela do servidor:
+- **O1:** a memória do decoder sobe ~3 MB por reconexão nos primeiros minutos e vai se firmando; falta confirmar numa noite inteira.
+- **O2:** o estimador de capacidade sobra ~3× nesta máquina; calibrar no T1.10.
+
 ## Progresso por fase
 
 | Fase | Entregáveis | Estado |
@@ -315,7 +352,7 @@ Defeitos achados e corrigidos neste lote:
 | 2 — Arquitetura | `ARCHITECTURE.md`, `DATABASE_SCHEMA.md`, `API_SPEC.md` + `openapi.yaml`, `SECURITY_AND_COMPLIANCE.md`, `ADR/001–005` | ✅ Aprovada em 2026-12-06 |
 | 3 — Planejamento | `EXECUTION_PLAN.md`, `CONTRIBUTING.md`, `STYLE_GUIDE.md`, setup do repositório | ✅ Aprovada em 2026-12-06 |
 | 4 — Desenvolvimento | Milestones do plano de execução | 🔄 Lote A: 5 de 10 · Lote B: ✅ validado (42 de 47; 5 no servidor) · Lote C: ✅ validado (20 de 24; 4 no servidor) · Lote D: ✅ validado (18 de 21; 3 no servidor) · Lote E: ✅ validado (32 de 35; 3 no servidor) |
-| 5 — QA | `TEST_REPORT.md`, auditoria de segurança | ⬜ Não iniciada |
+| 5 — QA | `TEST_REPORT.md`, `SECURITY_AUDIT.md`, `JANELA_SERVIDOR.md` | 🔄 Concluída em emulação; aguardando aprovação. Medidas de hardware na janela do servidor |
 | 6 — Operação | CI/CD, `DEPLOYMENT_GUIDE.md`, `OBSERVABILITY.md`, `RUNBOOK.md`, `USER_MANUAL.md` | ⬜ Não iniciada |
 
 ## Marco M0 — Setup (Fase 3)
@@ -337,6 +374,7 @@ Defeitos achados e corrigidos neste lote:
 - Fase 3: `make check` verde (fmt, clippy sem avisos, 9 testes Rust, lint/tipos/teste/build da web); `morfeu-api` respondeu `/healthz` rodando; diagrama do plano renderizado.
 - `morfeu-worker check` no ambiente de desenvolvimento: todos os elementos de emulação presentes (SRT, decodificadores, `hlssink2`, `cccombiner` e o `fdkaacenc` compilado pelo pacote); ausentes os de produção esperados (DeckLink, NVENC).
 - Lote D: TSDuck decifra as saídas BISS-1 e BISS-E; ffprobe confirma HE-AAC v1 e v2; ffmpeg lê a legenda no TS; `openapi.yaml` validado.
+- Fase 5: suíte completa (335 Rust + 25 web) e clippy sem avisos com os binários finais; longa duração, carga, matriz de permissões e `security_probe.py` repetidos depois das últimas correções; `nginx -t` na configuração nova.
 - Lote E: suíte completa (330 Rust + 20 web), clippy e oxlint sem avisos; `openapi.yaml` validado pelo Redocly; `.deb` instalado num Ubuntu 24.04 limpo e usado por HTTPS; contêiner de emulação `healthy` e painel usado num navegador (Chromium); `systemd-analyze security`, `nft -c`, `lintian` e `shellcheck` limpos.
 
 ## Ambiente de desenvolvimento usado
@@ -345,4 +383,9 @@ Ubuntu 24.04, GStreamer 1.24.2, Rust estável 1.97, Node 22, x264, libdvbcsa, TS
 
 ## Próximo passo
 
-**Fase 5 — QA:** plano de testes e `TEST_REPORT.md` (cobertura por requisito do PRD, testes de carga e de longa duração em emulação), auditoria de segurança (OWASP, dependências com `cargo audit` e `npm audit`, revisão das permissões) e a lista da janela de testes no servidor (T1.6–T1.10, T4.9, T4.10, T5.14, T6.8, T7.4, T7.6, T7.7, T9.8, T10.5, T11.6, T12.6, T15.5, T15.7).
+**Aguardando aprovação da Fase 5.** Depois: **Fase 6 — Operação**.
+- CI/CD com `rbac_matrix.py`, `security_probe.py` e RustSec semanais.
+- `DEPLOYMENT_GUIDE.md`, `OBSERVABILITY.md`, `RUNBOOK.md` e `USER_MANUAL.md`.
+- As lacunas que o usuário decidir incluir.
+
+As medidas de hardware seguem o roteiro `JANELA_SERVIDOR.md` quando o servidor chegar.
