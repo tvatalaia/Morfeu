@@ -110,7 +110,7 @@ GET /api/v1/audit?limit=50&cursor=eyJzZXEiOjEyMzR9
 
 ## 5. Catálogo de endpoints
 
-Perfis: **A** Admin · **E** Engenharia · **O** Operador · **V** Somente-leitura · **I** Integração (token).
+Perfis: **A** Admin · **E** Engenharia · **O** Operador · **V** Somente-leitura · **I** Integração (token). Um token de integração com `channel.read` lê também o que é leitura operacional (saúde, capacidade, presets, MPTS, slates, histórico e regras de alarme); escrita só com a permissão própria. Conferido rota a rota por `scripts/qa/rbac_matrix.py` (Fase 5).
 
 ### 5.1 Configuração inicial e autenticação
 
@@ -137,12 +137,12 @@ Perfis: **A** Admin · **E** Engenharia · **O** Operador · **V** Somente-leitu
 
 | Método e caminho | Descrição | Perfis | US |
 |---|---|---|---|
-| `GET /system/hardware` | DeckLinks, portas SDI, GPUs, NICs | A E O V | 1.1 |
+| `GET /system/hardware` | DeckLinks, portas SDI, GPUs, NICs | A E O V · I com `channel.read` | 1.1 |
 | `GET /system/health` | Leitura a cada 5 s: `cpu_pct`, `cpu_cores`, `load_1m`, `mem_pct`, `mem_total_bytes`, `disk_pct`, `temp_c`, `gpus[]` (`util_pct`, `encoder_pct`, `mem_used_mib`, `mem_total_mib`, `temp_c`) e `net{iface: {rx_mbps, tx_mbps}}`. Campo `null` quando o servidor não tem o sensor | A E O V | 9.3 |
 | `GET /system/health/history?metric=&scope=&from=&to=` | Série de 1 min (`points[]` com `minute`, `avg`, `min`, `max`; padrão: últimas 24 h). `scope` = `system` ou o id de um canal; `available` lista as métricas gravadas (`cpu_pct`, `mem_pct`, `disk_pct`, `temp_c`, `gpu_util_pct`, `gpu_enc_pct`, `gpu_mem_pct` e, por canal, `out_bitrate_kbps`, `fps`, `cc_errors`…). Retenção: 7 dias | A E O V | 9.3 |
 | `GET /system/capacity` | Capacidade usada e livre (sessões NVENC, CPU estimada) | A E O V | 9.3 |
 | `GET /system/network` · `PATCH /system/network` | Papéis das NICs | A E (leitura) · A (escrita) | 1.2 |
-| `GET /settings` · `PATCH /settings` | Política de senha, retenção, fuso, NTP | A | — |
+| `GET /settings` · `PATCH /settings` | Política de senha, retenção, fuso, NTP. **Não implementado no MVP**: os valores ficam na tabela `setting` e mudam pelo banco (Fase 6: tela de configurações) | A | — |
 
 ### 5.4 Canais
 
@@ -167,7 +167,7 @@ Perfis: **A** Admin · **E** Engenharia · **O** Operador · **V** Somente-leitu
 
 | Método e caminho | Descrição | Perfis | US |
 |---|---|---|---|
-| `PUT /channels/{id}/input` | Define ou troca a entrada (exige canal parado) | A E | 2.1, 3.2 |
+| `PUT /channels/{id}/input` | **Não implementado**: a entrada muda por `PATCH /channels/{id}` (campo `input`, exige aplicar) | A E | 2.1, 3.2 |
 | `GET /channels/{id}/outputs` · `POST /channels/{id}/outputs` | Listar (com `status` e `url`) · adicionar (a quente, se no ar). Com o canal no ar, a alteração vai primeiro ao worker; só se ele aceitar o banco é gravado | A E (O V I leitura) | 2.3, 5.2 |
 | `PATCH /channels/{id}/outputs/{oid}` · `DELETE /channels/{id}/outputs/{oid}` | Alterar (mescla JSON, RFC 7396) · remover, a quente. Exigem `If-Match` com a versão do **canal** | A E | 2.3 |
 | `POST /channels/{id}/outputs/{oid}/actions/enable` · `.../disable` | Liga e desliga sem remover (canal protegido exige `channel.stop_protected`) | A E O | 2.3 |
@@ -198,7 +198,7 @@ Códigos próprios: 409 `SCTE_DISABLED` (canal sem `ts.scte35_pid` ou sem `scte.
 | `GET /alarms/active` | Alarmes abertos `{items, unacknowledged}`. Cada alarme: `id`, `code`, `severity`, `channel_id`, `channel_name`, `output_id`, `opened_at`, `cleared_at`, `duration_s`, `value`, `message`, `acked_by`, `acked_at` | A E O V I | 9.2 |
 | `GET /alarms/history?channel_id=&code=&severity=&from=&to=&limit=&cursor=` | Histórico, mais recentes primeiro (`next_cursor`) | A E O V | 9.2 |
 | `POST /alarms/{id}/actions/ack` | Reconhecer (idempotente; auditado) | A E O | 9.2 |
-| `GET /alarm-definitions` · `PATCH /alarm-definitions/{code}` | Regras: `severity`, `threshold` (`null` = sem limite), `persistence_ms` (quanto a condição dura antes de abrir), `clear_persistence_ms` (quanto tempo normal antes de fechar), `enabled`; `scope` e `description` só leitura. Em `ALARME_INTERMITENTE`, `threshold` é o número de aberturas e `persistence_ms` a janela. Vale na hora, sem reiniciar | A E | 9.2 |
+| `GET /alarm-definitions` (leitura: A E O V · I com `channel.read`) · `PATCH /alarm-definitions/{code}` (A E) | Regras: `severity`, `threshold` (`null` = sem limite), `persistence_ms` (quanto a condição dura antes de abrir), `clear_persistence_ms` (quanto tempo normal antes de fechar), `enabled`; `scope` e `description` só leitura. Em `ALARME_INTERMITENTE`, `threshold` é o número de aberturas e `persistence_ms` a janela. Vale na hora, sem reiniciar | A E | 9.2 |
 | `GET/POST /notification-targets` · `PATCH/DELETE /notification-targets/{id}` | Destinos: `{kind: "webhook" \| "snmp_v2c" \| "snmp_v3", name, config, secret?, min_severity?, enabled?}`. `config` do webhook: `url` (HTTPS de preferência; endereços internos do próprio servidor recusados); do SNMP: `host`, `port` (162), e no v3 `user`, `auth_protocol` (`SHA`, `SHA-256`, `SHA-512`), `priv_protocol` (`AES`, `AES-256`), `engine_id`. `secret`: texto (assinatura do webhook, mínimo 16; community do v2c) ou `{auth, priv}` no v3 (mínimo 8 cada). A resposta mostra só `secret: {set, last4}` e `last_delivery` (`ok`, `at`, `error`) | A | 9.2 |
 | `POST /notification-targets/{id}/actions/test` | Envia agora uma notificação `TESTE` e devolve `{ok, detail \| error, delivery_id}` | A | 9.2 |
 
@@ -246,6 +246,7 @@ Tópicos: `channels.status` (todos os canais), `channels.events` (eventos de tod
 | `channel.status` | `channel_id`, `state`, `outputs[].state`, `bitrate_kbps`, `fps` | 1 por segundo por canal |
 | `channel.meters` | Níveis de áudio por faixa (dBFS) | 5 por segundo, só para quem assinou o canal |
 | `channel.srt_stats` | RTT, perdas, retransmissões por saída ou entrada SRT | 1 por segundo |
+| `channel.audio` | `channel_id`, `audio_peak_dbfs[]` (pico por faixa, só para os medidores; não grava nada) | 5 por segundo por canal no ar (tópicos `channels.status` e `channel:<id>`) |
 | `alarm.opened` · `alarm.cleared` | O alarme como em `GET /alarms/active` (tópico `alarms`) | Por evento |
 | `channel.event` | SCTE, troca de formato, conexão SRT | Por evento |
 | `config.changed` | `object_type`, `object_id`, `version`, `updated_by` | Por evento |
@@ -258,12 +259,13 @@ O servidor envia `ping` a cada 15 s; sem `pong` em 30 s, a conexão fecha. Ao re
 
 | Escopo | Limite | Onde |
 |---|---|---|
-| `POST /auth/login` por IP | 10 por minuto | nginx e API |
+| `POST /auth/login` por IP | 10 por minuto | API |
 | Login por usuário | 5 falhas em 10 min → bloqueio de 15 min (423) | API |
-| Requisições por sessão ou token | 300 por minuto | API |
+| Escritas por sessão; toda requisição por token | 300 por minuto (leituras do painel com sessão não contam) | API |
+| `/api` por IP | 30 por segundo, rajada de 60; miniaturas do multiview 60 por segundo, rajada de 120 | nginx |
 | `POST /channels/{id}/splices` por canal | 10 por minuto | API |
 | Upload de slate | 10 MB | nginx e API |
-| Conexões WebSocket por usuário | 5 | API |
+| Conexões WebSocket por usuário | 20 (cada aba usa uma; a 21ª recebe 429) | API |
 
 Acima do limite: **429** com `Retry-After`.
 
