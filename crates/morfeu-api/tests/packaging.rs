@@ -80,6 +80,7 @@ fn nginx_repassa_o_ip_do_cliente_para_bloqueio_auditoria_e_metrics() {
     // bloqueio de login por IP trava a casa inteira
     for loc in [
         "location /api/ {",
+        "location ~ ^/api/v1/channels/[^/]+/thumbnail\\.jpg$ {",
         "location = /api/v1/ws {",
         "location = /metrics {",
     ] {

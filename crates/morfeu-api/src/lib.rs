@@ -106,6 +106,7 @@ pub async fn build_state(cfg: Config, clock: Arc<dyn Clock>) -> anyhow::Result<A
         cfg: Arc::new(cfg),
         clock,
         limiter: Arc::new(RateLimiter::default()),
+        ws_open: Arc::default(),
         write_lock,
         setup_done: Arc::new(AtomicBool::new(false)),
         vault,

@@ -173,18 +173,49 @@ async fn token_expirado_e_token_malformado_sao_recusados() {
 }
 
 #[tokio::test]
-async fn limite_de_requisicoes_por_sessao() {
+async fn limite_de_requisicoes_vale_para_escritas_e_tokens_mas_nao_para_leitura_do_painel() {
     let app = TestApp::with(|c| c.rate_limit_per_min = 5).await;
     let admin = app.admin().await;
 
-    for _ in 0..5 {
+    // O painel lê muito (multiview: uma miniatura por canal por segundo): leitura com
+    // sessão não conta.
+    for _ in 0..20 {
         app.get("/api/v1/auth/me", &admin).await.expect(200);
     }
-    let r = app.get("/api/v1/auth/me", &admin).await;
+
+    // Escrita com sessão conta.
+    let mut last = None;
+    for i in 0..6 {
+        last = Some(
+            app.post(
+                "/api/v1/presets",
+                json!({"name": format!("P{i}"), "type": "encoder", "config": {}}),
+                &admin,
+            )
+            .await,
+        );
+    }
+    let r = last.unwrap();
     r.expect(429);
     assert_eq!(r.code(), "RATE_LIMITED");
     assert!(r.headers.contains_key("retry-after"));
 
+    // Token de integração: leitura também conta (é uma máquina).
     app.clock.advance(Duration::from_secs(60));
-    app.get("/api/v1/auth/me", &admin).await.expect(200);
+    let t = app
+        .post(
+            "/api/v1/tokens",
+            json!({"name": "Íris", "role": "integration", "permissions": ["channel.read"]}),
+            &admin,
+        )
+        .await;
+    t.expect(201);
+    let tok = Auth::Bearer(t.json["token"].as_str().unwrap().to_string());
+    for _ in 0..5 {
+        app.get("/api/v1/channels", &tok).await.expect(200);
+    }
+    app.get("/api/v1/channels", &tok).await.expect(429);
+
+    app.clock.advance(Duration::from_secs(60));
+    app.get("/api/v1/channels", &tok).await.expect(200);
 }

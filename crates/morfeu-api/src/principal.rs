@@ -129,6 +129,7 @@ impl FromRequestParts<AppState> for Principal {
             .and_then(|v| v.strip_prefix("Bearer "))
             .map(str::trim);
 
+        let is_read = matches!(parts.method, Method::GET | Method::HEAD | Method::OPTIONS);
         let principal = if let Some(tok) = bearer {
             from_token(st, tok, &now, ip).await?
         } else {
@@ -142,7 +143,7 @@ impl FromRequestParts<AppState> for Principal {
                 .map_or_else(|| parts.uri.path().to_string(), |u| u.path().to_string());
             let p = from_session(st, cookie.value(), now, ip, &path).await?;
             // CSRF em toda requisição que altera estado
-            if !matches!(parts.method, Method::GET | Method::HEAD | Method::OPTIONS) {
+            if !is_read {
                 let sent = parts
                     .headers
                     .get(CSRF_HEADER)
@@ -160,13 +161,18 @@ impl FromRequestParts<AppState> for Principal {
             p
         };
 
-        st.limiter
-            .hit(
-                &format!("p:{}", principal.id),
-                st.cfg.rate_limit_per_min,
-                now.unix_timestamp(),
-            )
-            .map_err(ApiError::rate_limited)?;
+        // Leitura do painel (sessão) não conta: o multiview pede uma miniatura por canal por
+        // segundo, e uma sala de controle pode usar a mesma conta em várias telas. Escritas e
+        // tudo que vem de token de integração contam.
+        if bearer.is_some() || !is_read {
+            st.limiter
+                .hit(
+                    &format!("p:{}", principal.id),
+                    st.cfg.rate_limit_per_min,
+                    now.unix_timestamp(),
+                )
+                .map_err(ApiError::rate_limited)?;
+        }
         Ok(principal)
     }
 }

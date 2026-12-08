@@ -23,6 +23,8 @@ pub struct AppState {
     pub clock: Arc<dyn Clock>,
     /// Limitador de requisições.
     pub limiter: Arc<RateLimiter>,
+    /// Conexões WebSocket abertas por usuário ou token.
+    pub ws_open: Arc<std::sync::Mutex<std::collections::HashMap<String, u32>>>,
     /// Serializa as escritas (`SQLite` tem um escritor só; garante a cadeia da auditoria).
     pub write_lock: Arc<Mutex<()>>,
     /// Cache de "configuração inicial concluída".

@@ -348,6 +348,13 @@ impl From<JsonRejection> for ApiError {
                 "Tipo de conteúdo não aceito",
             )
             .detail("Use Content-Type: application/json"),
+            // corpo acima do limite (2 MB; slates, 11 MB): 413, não 400
+            other if other.status() == StatusCode::PAYLOAD_TOO_LARGE => Self::new(
+                StatusCode::PAYLOAD_TOO_LARGE,
+                "PAYLOAD_TOO_LARGE",
+                "Requisição grande demais",
+            )
+            .detail("O corpo passa do limite de 2 MB"),
             other => Self::bad_request(other.body_text()),
         }
     }

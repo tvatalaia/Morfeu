@@ -136,7 +136,6 @@ pub struct Notifier {
     vault: Vault,
     clock: Arc<dyn Clock>,
     alarms: Arc<Alarms>,
-    http: reqwest::Client,
     run_dir: PathBuf,
     allow_loopback: bool,
     busy: tokio::sync::Mutex<()>,
@@ -156,18 +155,11 @@ impl Notifier {
         run_dir: PathBuf,
         allow_loopback: bool,
     ) -> Arc<Self> {
-        let http = reqwest::Client::builder()
-            .timeout(TIMEOUT)
-            .redirect(reqwest::redirect::Policy::none())
-            .user_agent(concat!("morfeu/", env!("CARGO_PKG_VERSION")))
-            .build()
-            .unwrap_or_default();
         let me = Arc::new(Self {
             db,
             vault,
             clock,
             alarms,
-            http,
             run_dir,
             allow_loopback,
             busy: tokio::sync::Mutex::new(()),
@@ -331,7 +323,9 @@ impl Notifier {
         let parsed = reqwest::Url::parse(url).map_err(|e| format!("URL inválida: {e}"))?;
         let host = parsed.host_str().ok_or("URL sem host")?.to_string();
         let port = parsed.port_or_known_default().unwrap_or(443);
-        let addrs: Vec<std::net::SocketAddr> = tokio::net::lookup_host((host.as_str(), port))
+        // IPv6 literal vem entre colchetes na URL ("[::1]"); o resolvedor quer sem eles
+        let bare = host.trim_start_matches('[').trim_end_matches(']');
+        let addrs: Vec<std::net::SocketAddr> = tokio::net::lookup_host((bare, port))
             .await
             .map_err(|e| format!("não resolveu {host}: {e}"))?
             .collect();
@@ -344,8 +338,17 @@ impl Notifier {
                 "destino {host} bloqueado (endereço local ou reservado)"
             ));
         }
-        let mut req = self
-            .http
+        // conecta exatamente nos endereços conferidos acima: sem isto, um DNS que muda a
+        // resposta entre a conferência e a conexão (DNS rebinding) levaria o webhook para
+        // dentro do servidor
+        let pinned = reqwest::Client::builder()
+            .timeout(TIMEOUT)
+            .redirect(reqwest::redirect::Policy::none())
+            .user_agent(concat!("morfeu/", env!("CARGO_PKG_VERSION")))
+            .resolve_to_addrs(&host, &addrs)
+            .build()
+            .map_err(|e| format!("cliente HTTP: {e}"))?;
+        let mut req = pinned
             .post(parsed)
             .header("content-type", "application/json")
             .header("x-morfeu-delivery", delivery)
