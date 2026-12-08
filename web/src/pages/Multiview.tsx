@@ -20,7 +20,8 @@ export function Thumb({ id, running, name }: { id: string; running: boolean; nam
   const [failed, setFailed] = useState(false);
   useEffect(() => {
     if (!running) return;
-    const t = setInterval(() => setTick((x) => x + 1), 2000);
+    // o worker grava uma miniatura por segundo (US-9.1: atualizar pelo menos 1 vez por segundo)
+    const t = setInterval(() => setTick((x) => x + 1), 1000);
     return () => clearInterval(t);
   }, [running]);
   if (!running || failed) {

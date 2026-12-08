@@ -7,10 +7,10 @@ import { useMemo, useState, type ReactNode } from "react";
 import { useNavigate, useParams, useSearchParams } from "react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import * as Tabs from "@radix-ui/react-tabs";
-import { ApiError, get, patch, post } from "../api/client";
+import { ApiError, del, get, patch, post } from "../api/client";
 import type { Channel } from "../api/types";
 import { ErrorNotice, Field } from "../components/ui";
-import { DEFAULT_CHANNEL, getPath, setPath, type Json } from "./channelForm";
+import { DEFAULT_CHANNEL, getPath, planOutputs, setPath, type Json } from "./channelForm";
 import "./editor.css";
 
 const NEW_OUTPUT: Record<string, Json> = {
@@ -242,11 +242,28 @@ export default function ChannelEditor() {
     try {
       if (editing && existing.data) {
         const { name, protected: p, autostart, input, config, outputs: o } = c;
-        await patch(
-          `channels/${id}`,
-          { name, protected: p, autostart, input, config, outputs: o },
-          existing.data.version,
-        );
+        if (existing.data.status.state === "stopped") {
+          await patch(
+            `channels/${id}`,
+            { name, protected: p, autostart, input, config, outputs: o },
+            existing.data.version,
+          );
+        } else {
+          // no ar: cada saída vai a quente pelo worker; o resto fica para "Aplicar"
+          const version = async () => (await get<Channel>(`channels/${id}`)).version;
+          const plan = planOutputs(existing.data.outputs as unknown as Json[], (o as Json[]) ?? []);
+          for (const oid of plan.remove)
+            await del(`channels/${id}/outputs/${oid}`, await version());
+          for (const u of plan.update)
+            await patch(`channels/${id}/outputs/${u.id}`, u.body, await version());
+          for (const body of plan.add) await post(`channels/${id}/outputs`, body);
+          const before = existing.data;
+          const rest = { name, protected: p, autostart, input, config };
+          const changed = (Object.keys(rest) as (keyof typeof rest)[]).some(
+            (k) => JSON.stringify(rest[k]) !== JSON.stringify(before[k]),
+          );
+          if (changed) await patch(`channels/${id}`, rest, await version());
+        }
         await qc.invalidateQueries({ queryKey: ["channel", id] });
         nav(`/canais/${id}`);
       } else {

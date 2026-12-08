@@ -182,7 +182,9 @@ export default function ChannelDetail() {
               <>
                 <dt>SRT da entrada</dt>
                 <dd className="num">
-                  RTT {m.input_srt.rtt_ms.toFixed(0)} ms, perda {m.input_srt.loss_pct.toFixed(2)}%
+                  RTT {m.input_srt.rtt_ms.toFixed(0)} ms, banda{" "}
+                  {fmtKbps(m.input_srt.bandwidth_kbps)}, perda {m.input_srt.loss_pct.toFixed(2)}%,
+                  retransmitidos {m.input_srt.retransmitted}, descartados {m.input_srt.dropped}
                   {m.input_peer ? `, de ${m.input_peer}` : ""}
                 </dd>
               </>
@@ -220,6 +222,14 @@ export default function ChannelDetail() {
                         : om
                           ? (OUT_STATE[om.state] ?? om.state)
                           : "—"}
+                      {om?.srt && (
+                        <div className="muted num">
+                          RTT {om.srt.rtt_ms.toFixed(0)} ms · banda {fmtKbps(om.srt.bandwidth_kbps)}{" "}
+                          · perda {om.srt.loss_pct.toFixed(2)}% · retransmitidos{" "}
+                          {om.srt.retransmitted} · descartados {om.srt.dropped}
+                          {om.peer ? ` · ${om.peer}` : ""}
+                        </div>
+                      )}
                     </td>
                     <td className="num">{om ? fmtKbps(om.bitrate_kbps) : "—"}</td>
                   </tr>

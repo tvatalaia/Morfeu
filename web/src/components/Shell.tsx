@@ -37,6 +37,17 @@ export function Shell({ children }: { children?: ReactNode }) {
           setStatus((s) => ({ ...s, [channel_id as string]: live as unknown as Live }));
           break;
         }
+        case "channel.audio": {
+          // medidores 5 vezes por segundo: só troca os níveis do estado que já existe
+          const id = m.channel_id as string;
+          const peaks = m.audio_peak_dbfs as number[];
+          setStatus((s) => {
+            const cur = s[id];
+            if (!cur?.metrics) return s;
+            return { ...s, [id]: { ...cur, metrics: { ...cur.metrics, audio_peak_dbfs: peaks } } };
+          });
+          break;
+        }
         case "channel.event":
           setEvents((ev) =>
             [

@@ -52,3 +52,48 @@ export function setPath<T>(obj: T, path: string, value: unknown): T {
   else cur[last] = value;
   return root as T;
 }
+
+/** Campos que a API devolve na leitura das saídas e não fazem parte da configuração. */
+const READ_ONLY = ["url", "status"];
+
+function clean(o: Json): Json {
+  const c: Json = { ...o };
+  for (const k of READ_ONLY) delete c[k];
+  return c;
+}
+
+export interface OutputPlan {
+  remove: string[];
+  update: { id: string; body: Json }[];
+  add: Json[];
+}
+
+/**
+ * Diferença entre as saídas gravadas e as do editor, para aplicar uma a uma, a quente,
+ * com o canal no ar (US-2.3: mexer numa saída não derruba as outras). Uma alteração vai
+ * como JSON Merge Patch: o que sumiu do editor vai como `null`.
+ */
+export function planOutputs(saved: Json[], draft: Json[]): OutputPlan {
+  const byId = new Map(saved.map((o) => [String(o.id), clean(o)]));
+  const kept = new Set<string>();
+  const plan: OutputPlan = { remove: [], update: [], add: [] };
+  for (const raw of draft) {
+    const o = clean(raw);
+    const id = o.id === undefined ? undefined : String(o.id);
+    const before = id === undefined ? undefined : byId.get(id);
+    if (!before || id === undefined) {
+      const { id: _drop, ...body } = o;
+      void _drop;
+      plan.add.push(body);
+      continue;
+    }
+    kept.add(id);
+    if (JSON.stringify(before) === JSON.stringify(o)) continue;
+    const body: Json = { ...o };
+    delete body.id;
+    for (const k of Object.keys(before)) if (!(k in o)) body[k] = null;
+    plan.update.push({ id, body });
+  }
+  for (const id of byId.keys()) if (!kept.has(id)) plan.remove.push(id);
+  return plan;
+}
