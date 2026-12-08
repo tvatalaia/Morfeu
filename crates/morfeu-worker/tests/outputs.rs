@@ -51,6 +51,14 @@ fn capture_gaps(port: u16, secs: f64) -> thread::JoinHandle<(Vec<u8>, Duration)>
     })
 }
 
+fn channel_event(c: &mut Ipc, secs: f64, kind: &str, code: &str) -> bool {
+    c.until(secs, |m| {
+        matches!(&m.body, WorkerMessage::Event(Event::Channel { kind: k, data })
+            if k == kind && data["code"] == code)
+    })
+    .is_some()
+}
+
 fn cmd(c: &mut Ipc, id: &str, command: Command) -> Reply {
     c.send(id, command);
     let m = c
@@ -98,6 +106,7 @@ fn saidas_entram_e_saem_a_quente_sem_interromper_a_que_ja_estava_no_ar() {
         Command::AddOutput {
             output: output(json!({"id": "udp2", "name": "B", "kind": "udp",
                                   "udp": {"address": "127.0.0.1", "port": port_b}})),
+            secrets: std::collections::BTreeMap::new(),
         },
     );
     assert_eq!(r, Reply::Ok);
@@ -111,6 +120,7 @@ fn saidas_entram_e_saem_a_quente_sem_interromper_a_que_ja_estava_no_ar() {
         Command::AddOutput {
             output: output(json!({"id": "udp2", "name": "B2", "kind": "udp",
                                   "udp": {"address": "127.0.0.1", "port": port_b}})),
+            secrets: std::collections::BTreeMap::new(),
         },
     );
     assert!(
@@ -360,6 +370,7 @@ fn hls_entra_e_sai_a_quente_e_fecha_a_playlist() {
         "add",
         Command::AddOutput {
             output: output(hls_output("hls9")),
+            secrets: std::collections::BTreeMap::new(),
         },
     );
     assert_eq!(r, Reply::Ok);
@@ -430,11 +441,67 @@ fn decoder_recebe_hls_a_quente() {
         "add",
         Command::AddOutput {
             output: output(hls_output("mon")),
+            secrets: std::collections::BTreeMap::new(),
         },
     );
     assert_eq!(r, Reply::Ok, "{:?}", t.elapsed());
     assert!(t.elapsed() < Duration::from_secs(2), "{:?}", t.elapsed());
     assert!(wait_segments(&dir, 2, 12));
+    h.request_shutdown();
+    assert_eq!(h.wait(), Exit::Stopped);
+}
+
+#[test]
+fn hls_com_erro_para_so_a_saida_e_o_canal_segue_no_ar() {
+    // achado do teste de longa duração: com o disco cheio, a limpeza de emergência
+    // apagou segmentos que o hlssink2 ainda ia apagar; o erro dele derrubava o canal
+    // inteiro (todas as saídas) até o watchdog desistir
+    let _g = serial();
+    let (cfg, port_a) = config("hls-erro", |v| {
+        v["spec"]["outputs"]
+            .as_array_mut()
+            .unwrap()
+            .push(hls_output("hls1"));
+    });
+    let h = runtime::start(&cfg).unwrap();
+    let mut c = Ipc::connect(&h.socket);
+    assert!(c.wait_state(ChannelState::OnAir, 10.0));
+    let dir = cfg.hls_root().join("hls1");
+    assert!(wait_segments(&dir, 2, 20), "HLS não começou");
+    let pid_state = |c: &mut Ipc| metrics(c, 3.0, |_| true).unwrap();
+    // some com os segmentos por baixo do hlssink2, como a limpeza fazia
+    let end = Instant::now() + Duration::from_secs(25);
+    let mut failed = false;
+    while Instant::now() < end && !failed {
+        for r in 0..2 {
+            if let Ok(it) = std::fs::read_dir(dir.join(format!("r{r}"))) {
+                for f in it.filter_map(Result::ok) {
+                    if f.path().extension().is_some_and(|e| e == "ts") {
+                        let _ = std::fs::remove_file(f.path());
+                    }
+                }
+            }
+        }
+        failed = channel_event(&mut c, 1.0, "alarm_raised", "SAIDA_FALHOU");
+    }
+    assert!(failed, "SAIDA_FALHOU não abriu");
+    // o canal continua no ar e a UDP continua mandando TS conforme
+    let m = pid_state(&mut c);
+    assert_eq!(m.outputs["hls1"].state, OutputState::Error);
+    assert!(
+        m.outputs["udp1"].bitrate_kbps > 1500.0,
+        "{:?}",
+        m.outputs["udp1"]
+    );
+    let (ts, gap) = capture_gaps(port_a, 3.0).join().unwrap();
+    assert_eq!(tr101290(&ts, "hls-erro")["ok"], true);
+    assert!(gap < Duration::from_millis(150), "UDP parou {gap:?}");
+    assert!(!c.wait_state(ChannelState::Failed, 1.0));
+    // nova tentativa em até 30 s: a saída volta e o alarme fecha
+    assert!(
+        channel_event(&mut c, 40.0, "alarm_cleared", "SAIDA_FALHOU"),
+        "a saída HLS não voltou"
+    );
     h.request_shutdown();
     assert_eq!(h.wait(), Exit::Stopped);
 }

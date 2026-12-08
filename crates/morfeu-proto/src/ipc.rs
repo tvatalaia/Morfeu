@@ -49,6 +49,10 @@ pub enum Command {
     AddOutput {
         /// Saída (com `id`).
         output: Output,
+        /// Segredos da saída (`output:<id>.srt.passphrase`, `output:<id>.biss.key`…): o
+        /// worker só recebeu os da partida, e uma saída nova ou trocada traz os seus.
+        #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+        secrets: BTreeMap<String, String>,
     },
     /// Remove uma saída a quente.
     RemoveOutput {
@@ -59,6 +63,10 @@ pub enum Command {
     UpdateOutput {
         /// Saída (com `id`).
         output: Output,
+        /// Segredos da saída (`output:<id>.srt.passphrase`, `output:<id>.biss.key`…): o
+        /// worker só recebeu os da partida, e uma saída nova ou trocada traz os seus.
+        #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+        secrets: BTreeMap<String, String>,
     },
     /// Liga ou desliga uma saída sem removê-la.
     SetOutputEnabled {
@@ -93,6 +101,12 @@ pub enum Command {
     /// **Só em modo emulação:** liga ou desliga a legenda de teste (alarme `CC_AUSENTE`).
     EmulateCaptions {
         /// Legenda presente.
+        present: bool,
+    },
+    /// **Só em modo emulação:** silencia o tom de teste de todas as faixas (alarme
+    /// `AUDIO_SILENCIO`).
+    EmulateAudio {
+        /// Áudio presente.
         present: bool,
     },
 }
@@ -227,6 +241,12 @@ pub enum Event {
     },
     /// Métricas periódicas.
     Metrics(Metrics),
+    /// Nível de pico de cada faixa de áudio (dBFS), 5 vezes por segundo (US-2.2). Só
+    /// alimenta os medidores do painel; não vai para o banco.
+    AudioLevels {
+        /// Pico por faixa.
+        peaks: Vec<f64>,
+    },
     /// Evento operacional (SCTE, formato, conexão SRT).
     Channel {
         /// Tipo (ex.: `scte35_out`, `input_format_changed`).

@@ -83,6 +83,14 @@ pub enum LiveEvent {
         #[serde(flatten)]
         live: Box<Live>,
     },
+    /// Níveis de áudio, 5 vezes por segundo (só para os medidores do painel).
+    #[serde(rename = "channel.audio")]
+    Audio {
+        /// Canal.
+        channel_id: String,
+        /// Pico por faixa (dBFS).
+        audio_peak_dbfs: Vec<f64>,
+    },
     /// Evento operacional (conexão SRT, alarme).
     #[serde(rename = "channel.event")]
     ChannelEvent {
@@ -684,6 +692,16 @@ impl Manager {
                             }
                             WorkerMessage::Event(Event::Channel { kind, data }) => {
                                 self.channel_event(id, live, kind, data);
+                            }
+                            WorkerMessage::Event(Event::AudioLevels { peaks }) => {
+                                // guarda no estado sem republicar tudo; o painel recebe só os níveis
+                                if let Some(m) = lock(live).metrics.as_mut() {
+                                    m.audio_peak_dbfs.clone_from(&peaks);
+                                }
+                                self.publish(LiveEvent::Audio {
+                                    channel_id: id.to_string(),
+                                    audio_peak_dbfs: peaks,
+                                });
                             }
                             _ => {}
                         }

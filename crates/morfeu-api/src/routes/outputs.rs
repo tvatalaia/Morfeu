@@ -118,6 +118,21 @@ async fn hot_wc(
     Ok(wc)
 }
 
+/// Junta ao comando os segredos da saída que ele leva: sem isso o worker monta uma saída
+/// SRT com passphrase ou com BISS adicionada a quente sem a chave e recusa (achado do QA).
+fn with_output_secrets(cmd: &mut Command, wc: &morfeu_proto::worker::WorkerConfig) {
+    if let Command::AddOutput { output, secrets } | Command::UpdateOutput { output, secrets } = cmd
+    {
+        let prefix = format!("output:{}.", output.id.as_deref().unwrap_or_default());
+        secrets.extend(
+            wc.secrets
+                .iter()
+                .filter(|(k, _)| k.starts_with(&prefix))
+                .map(|(k, v)| (k.clone(), v.clone())),
+        );
+    }
+}
+
 /// Valida, aplica a quente (se no ar) e grava. Devolve o canal gravado.
 pub(crate) async fn commit(
     st: &AppState,
@@ -144,7 +159,9 @@ pub(crate) async fn commit(
     let mut applied = false;
     if running {
         let wc = hot_wc(st, cur, &spec).await?;
-        match st.manager.hot(&cur.id, cmd(&spec), wc).await {
+        let mut command = cmd(&spec);
+        with_output_secrets(&mut command, &wc);
+        match st.manager.hot(&cur.id, command, wc).await {
             Ok(()) => applied = true,
             Err(HotError::NotRunning) => {}
             Err(HotError::Unavailable) => {
@@ -231,6 +248,7 @@ pub async fn create(
         None,
         |s| Command::AddOutput {
             output: s.outputs.last().cloned().unwrap_or_else(|| unreachable!()),
+            secrets: std::collections::BTreeMap::new(),
         },
         "channel.output_add",
     )
@@ -288,6 +306,7 @@ pub async fn patch(
         Some(expected),
         |s| Command::UpdateOutput {
             output: s.outputs[pos].clone(),
+            secrets: std::collections::BTreeMap::new(),
         },
         "channel.output_update",
     )

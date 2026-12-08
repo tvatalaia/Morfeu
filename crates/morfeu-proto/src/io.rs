@@ -280,6 +280,9 @@ pub enum OutputKind {
     },
 }
 
+/// Campos de saída que a API acrescenta na leitura e ignora na escrita.
+pub const READ_ONLY_OUTPUT_FIELDS: &[&str] = &["url", "status"];
+
 /// Saída do canal.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Output {
@@ -310,6 +313,11 @@ impl<'de> Deserialize<'de> for Output {
         }
 
         let mut map = serde_json::Map::deserialize(d)?;
+        // campos que a API devolve só para leitura (`url` da Íris, `status` ao vivo):
+        // quem lê o canal e manda as saídas de volta não pode ser recusado por eles
+        for k in READ_ONLY_OUTPUT_FIELDS {
+            map.remove(*k);
+        }
         let kind = map
             .get("kind")
             .and_then(serde_json::Value::as_str)
@@ -420,6 +428,24 @@ mod tests {
         let back: Output = serde_json::from_str(&serde_json::to_string(&o).unwrap()).unwrap();
         assert_eq!(o, back);
         assert!(!back.enabled);
+    }
+
+    #[test]
+    fn saida_lida_da_api_volta_sem_erro_e_sem_os_campos_de_leitura() {
+        // GET devolve `url` e `status`; o painel manda a saída de volta como recebeu
+        let o: Output = serde_json::from_str(
+            r#"{"id": "o1", "name": "Íris", "kind": "hls", "hls": {"segment_s": 4, "playlist_size": 6,
+                "renditions": [{"width": 640, "height": 360, "bitrate_kbps": 800}]},
+                "url": "/hls/c1/o1/master.m3u8", "status": {"state": "sending"}}"#,
+        )
+        .unwrap();
+        let back = serde_json::to_value(&o).unwrap();
+        assert!(back.get("url").is_none() && back.get("status").is_none());
+        // erro de digitação continua recusado
+        assert!(serde_json::from_str::<Output>(
+            r#"{"name": "x", "kind": "udp", "udp": {"address": "239.1.1.1", "port": 5000}, "urll": "x"}"#
+        )
+        .is_err());
     }
 
     #[test]

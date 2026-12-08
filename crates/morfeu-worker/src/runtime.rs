@@ -184,6 +184,7 @@ fn bus_thread(pipeline: &gst::Pipeline, sh: &Arc<Shared>) -> Result<JoinHandle<(
         .bus()
         .ok_or_else(|| StartError::Gst("pipeline sem barramento".into()))?;
     let sh = Arc::clone(sh);
+    let pipeline = pipeline.clone();
     Ok(std::thread::spawn(move || {
         while !sh.shutdown.load(Ordering::SeqCst) {
             let Some(msg) = bus.timed_pop(gst::ClockTime::from_mseconds(100)) else {
@@ -193,7 +194,21 @@ fn bus_thread(pipeline: &gst::Pipeline, sh: &Arc<Shared>) -> Result<JoinHandle<(
                 gst::MessageView::Eos(_) => sh.eos.store(true, Ordering::SeqCst),
                 gst::MessageView::Error(e) => {
                     let src = e.src().map(|s| s.name().to_string()).unwrap_or_default();
-                    *lock(&sh.fatal) = Some(format!("{src}: {}", e.error()));
+                    let reason = e.error().to_string();
+                    // erro dentro de uma saída derruba só a saída (achado do teste de longa
+                    // duração: o hlssink2 sem disco derrubava o canal inteiro)
+                    let isolated = e.src().is_some_and(|el| {
+                        // erro atrasado de um ramo que já saiu do pipeline: não é mais nosso
+                        let gone = el
+                            .downcast_ref::<gst::Element>()
+                            .is_some_and(|x| !x.has_as_ancestor(&pipeline));
+                        gone || lock(&sh.outputs)
+                            .as_mut()
+                            .is_some_and(|o| o.fail_from(el, &reason, &sh))
+                    });
+                    if !isolated {
+                        *lock(&sh.fatal) = Some(format!("{src}: {reason}"));
+                    }
                 }
                 gst::MessageView::Element(el) => record_level(el, &sh),
                 _ => {}
@@ -233,11 +248,15 @@ fn metrics_thread(cfg: &WorkerConfig, sh: &Arc<Shared>) -> JoinHandle<()> {
         let mut last_frames = 0u64;
         let mut last_in = 0u64;
         let mut cc = CcAlarm::default();
+        let mut silence = SilenceAlarm::default();
+        let mut retry_at = Instant::now();
         let mut disk_at = Instant::now();
         let mut last_bytes: BTreeMap<String, u64> = BTreeMap::new();
         let mut last_t = Instant::now();
+        let mut levels_t = Instant::now();
         while !sh.shutdown.load(Ordering::SeqCst) {
             std::thread::sleep(Duration::from_millis(100));
+            publish_levels(&sh, &mut levels_t);
             let dt = last_t.elapsed();
             if dt < Duration::from_secs(1) {
                 continue;
@@ -269,6 +288,8 @@ fn metrics_thread(cfg: &WorkerConfig, sh: &Arc<Shared>) -> JoinHandle<()> {
             last_in = in_bytes;
             let cc_errors = sh.cc_errors.load(Ordering::Relaxed);
             cc.update(&sh, cc_errors, now);
+            silence.update(&sh, &lock(&sh.audio_peaks).clone());
+            retry_outputs(&sh, &mut retry_at);
             let captions = periodic_checks(&sh, now, &mut disk_at);
             let ids = lock(&sh.outputs)
                 .as_ref()
@@ -343,6 +364,35 @@ fn periodic_checks(
     captions
 }
 
+/// Níveis de áudio para os medidores do painel, a cada [`AUDIO_LEVELS_EVERY`].
+fn publish_levels(sh: &Arc<Shared>, at: &mut Instant) {
+    if at.elapsed() < AUDIO_LEVELS_EVERY {
+        return;
+    }
+    *at = Instant::now();
+    let peaks = lock(&sh.audio_peaks).clone();
+    if !peaks.is_empty() {
+        sh.broadcast(None, &WorkerMessage::Event(Event::AudioLevels { peaks }));
+    }
+}
+
+/// Nova tentativa das saídas que pararam com erro, a cada [`OUTPUT_RETRY_EVERY`].
+fn retry_outputs(sh: &Arc<Shared>, at: &mut Instant) {
+    if at.elapsed() < OUTPUT_RETRY_EVERY {
+        return;
+    }
+    *at = Instant::now();
+    if let Some(o) = lock(&sh.outputs).as_mut() {
+        o.retry_failed(sh);
+    }
+}
+
+/// Saída que parou com erro: nova tentativa a cada 30 s.
+const OUTPUT_RETRY_EVERY: Duration = Duration::from_secs(30);
+
+/// Medidores de áudio do painel: 5 vezes por segundo (US-2.2).
+const AUDIO_LEVELS_EVERY: Duration = Duration::from_millis(200);
+
 /// Intervalo da verificação do disco do HLS.
 const DISK_CHECK: Duration = Duration::from_secs(10);
 
@@ -376,6 +426,47 @@ fn check_disk(sh: &Shared) {
                     serde_json::json!({"used_pct": pct, "removed_files": n}),
                 );
             }
+        }
+    }
+}
+
+/// `AUDIO_SILENCIO` (US-2.2): alguma faixa abaixo de −60 dBFS com a entrada presente.
+/// O worker só sinaliza; o tempo (padrão 10 s) é a persistência da regra na API.
+/// Com a entrada perdida o silêncio é do slate, e quem avisa é o `ENTRADA_PERDIDA`.
+#[derive(Debug, Default)]
+struct SilenceAlarm {
+    open: bool,
+}
+
+impl SilenceAlarm {
+    const FLOOR_DBFS: f64 = -60.0;
+
+    fn update(&mut self, sh: &Shared, peaks: &[f64]) {
+        use morfeu_core::srt::AlarmChange;
+        let input = sh.input_present.load(Ordering::SeqCst)
+            && (!sh.emulation || sh.emulated_input.load(Ordering::SeqCst));
+        let silent: Vec<usize> = peaks
+            .iter()
+            .enumerate()
+            .filter(|(_, p)| **p < Self::FLOOR_DBFS)
+            .map(|(i, _)| i + 1)
+            .collect();
+        if input && !silent.is_empty() {
+            let list = silent
+                .iter()
+                .map(usize::to_string)
+                .collect::<Vec<_>>()
+                .join(", ");
+            sh.alarm(
+                "AUDIO_SILENCIO",
+                None,
+                AlarmChange::Raised(peaks.iter().copied().fold(f64::INFINITY, f64::min)),
+                &format!("Áudio em silêncio (abaixo de −60 dBFS) na faixa {list}"),
+            );
+            self.open = true;
+        } else if self.open {
+            sh.alarm("AUDIO_SILENCIO", None, AlarmChange::Cleared, "");
+            self.open = false;
         }
     }
 }

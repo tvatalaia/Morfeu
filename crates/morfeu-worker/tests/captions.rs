@@ -204,3 +204,47 @@ fn decoder_preserva_a_legenda_recebida() {
     e.request_shutdown();
     assert_eq!(e.wait(), Exit::Stopped);
 }
+
+#[test]
+fn faixa_em_silencio_abre_e_fecha_audio_silencio() {
+    // US-2.2: o worker sinaliza o silêncio; os 10 s ficam na regra da API (persistência)
+    let _g = serial();
+    let (cfg, _) = config("silencio", |v| with_cc(v, 0, false));
+    let h = runtime::start(&cfg).unwrap();
+    let mut c = Ipc::connect(&h.socket);
+    assert!(c.wait_state(ChannelState::OnAir, 10.0));
+    assert!(
+        metrics(&mut c, 5.0, |m| m
+            .audio_peak_dbfs
+            .iter()
+            .all(|p| *p > -30.0))
+        .is_some(),
+        "tom de teste sem nível"
+    );
+    assert!(
+        !channel_event(&mut c, 2.0, "alarm_raised", "AUDIO_SILENCIO"),
+        "abriu com áudio"
+    );
+    c.send("a0", Command::EmulateAudio { present: false });
+    assert!(
+        channel_event(&mut c, 5.0, "alarm_raised", "AUDIO_SILENCIO"),
+        "AUDIO_SILENCIO não abriu"
+    );
+    c.send("a1", Command::EmulateAudio { present: true });
+    assert!(
+        channel_event(&mut c, 5.0, "alarm_cleared", "AUDIO_SILENCIO"),
+        "AUDIO_SILENCIO não fechou"
+    );
+    // entrada perdida: o slate é silencioso, mas quem avisa é o ENTRADA_PERDIDA
+    c.send("in0", Command::EmulateInput { present: false });
+    std::thread::sleep(std::time::Duration::from_millis(300));
+    c.send("a2", Command::EmulateAudio { present: false });
+    assert!(!channel_event(
+        &mut c,
+        4.0,
+        "alarm_raised",
+        "AUDIO_SILENCIO"
+    ));
+    h.request_shutdown();
+    assert_eq!(h.wait(), Exit::Stopped);
+}

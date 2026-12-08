@@ -217,9 +217,17 @@ async fn patch_com_if_match_mantem_ou_troca_o_segredo() {
     let mut body = channel("Programa", 0, port());
     body["outputs"].as_array_mut().unwrap().push(json!({"name": "P", "kind": "srt",
         "srt": {"mode": "caller", "address": "200.1.2.3", "port": 9000, "passphrase": {"value": "primeira-senha-1111"}}}));
+    body["outputs"].as_array_mut().unwrap().push(json!({"name": "Íris", "kind": "hls",
+        "hls": {"segment_s": 4, "playlist_size": 6, "renditions": [{"width": 640, "height": 360, "bitrate_kbps": 800}]}}));
     let id = create(&app, &admin, body).await;
     let path = format!("/api/v1/channels/{id}");
     let cur = app.get(&path, &admin).await.json;
+    // a leitura traz a URL da Íris; mandar a saída de volta como veio não pode dar 422 (achado do QA)
+    assert!(
+        cur["outputs"][2]["url"].is_string(),
+        "{}",
+        cur["outputs"][2]
+    );
 
     let r = with_if_match(
         &app,
@@ -791,6 +799,9 @@ async fn websocket_entrega_o_estado_ao_vivo() {
         if v["type"] == "ping" {
             continue;
         }
+        if v["type"] == "channel.audio" {
+            continue;
+        }
         assert_eq!(v["type"], "channel.status");
         assert_eq!(v["channel_id"], id);
         saw_on_air |= v["state"] == "on_air";
@@ -800,6 +811,27 @@ async fn websocket_entrega_o_estado_ao_vivo() {
         saw_on_air && saw_metrics,
         "on_air={saw_on_air} metrics={saw_metrics}"
     );
+
+    // medidores de áudio: pelo menos 5 vezes por segundo (US-2.2)
+    let t0 = Instant::now();
+    let mut levels = 0;
+    while t0.elapsed() < Duration::from_secs(3) {
+        let Ok(Some(Ok(Message::Text(t)))) =
+            tokio::time::timeout(Duration::from_secs(1), ws.next()).await
+        else {
+            continue;
+        };
+        let v: Value = serde_json::from_str(&t).unwrap();
+        if v["type"] == "channel.audio" {
+            assert_eq!(v["channel_id"], id);
+            assert!(
+                v["audio_peak_dbfs"][0].as_f64().is_some_and(|p| p > -60.0),
+                "{v}"
+            );
+            levels += 1;
+        }
+    }
+    assert!(levels >= 13, "{levels} atualizações de nível em 3 s");
     action(
         &app,
         &admin,
@@ -957,6 +989,26 @@ async fn decoder_srt_recebe_a_externa_e_mostra_formato_e_origem() {
     let _kit = KitSender::spawn(srt_port, "externa1", "senha-de-teste-1234");
     let s = wait_state(&app, &admin, &id, "on_air", 15).await;
     let _ = s;
+
+    // saída que o worker não sabe montar (TS no decoder, que é coisa do transcoder):
+    // recusada pelo worker e nada gravado
+    let before = app
+        .get(&format!("/api/v1/channels/{id}"), &admin)
+        .await
+        .json["version"]
+        .as_i64();
+    let r = app
+        .post(
+            &format!("/api/v1/channels/{id}/outputs"),
+            json!({"name": "TS", "kind": "udp", "udp": {"address": "127.0.0.1", "port": port()}}),
+            &admin,
+        )
+        .await;
+    assert_eq!(r.status, 409, "{}", r.json);
+    assert_eq!(r.code(), "OUTPUT_REJECTED");
+    let after = app.get(&format!("/api/v1/channels/{id}"), &admin).await;
+    assert_eq!(after.json["version"].as_i64(), before);
+    assert_eq!(after.json["outputs"].as_array().unwrap().len(), 1);
     let end = Instant::now() + Duration::from_secs(6);
     loop {
         let s = status(&app, &admin, &id).await;
@@ -1063,6 +1115,36 @@ async fn saidas_entram_e_saem_com_o_canal_no_ar_sem_reiniciar() {
         "a saída nova não mandou pacotes"
     );
 
+    // com segredo: SRT com passphrase e UDP com BISS-1 a quente. O worker só tinha os
+    // segredos da partida e recusava a saída (achado do teste de longa duração)
+    let r = app
+        .post(
+            &format!("/api/v1/channels/{id}/outputs"),
+            json!({"name": "Parceiro", "kind": "srt", "srt": {"mode": "caller", "address": "127.0.0.1",
+                   "port": port(), "latency_ms": 120, "passphrase": {"value": "senha-a-quente-1234"}}}),
+            &admin,
+        )
+        .await;
+    r.expect(201);
+    let p3 = port();
+    let sock3 = UdpSocket::bind(("127.0.0.1", p3)).unwrap();
+    sock3
+        .set_read_timeout(Some(Duration::from_secs(3)))
+        .unwrap();
+    let r = app
+        .post(
+            &format!("/api/v1/channels/{id}/outputs"),
+            json!({"name": "Cifrada", "kind": "udp", "udp": {"address": "127.0.0.1", "port": p3},
+                   "biss": {"mode": "1", "key": {"value": "0123456789ab"}}}),
+            &admin,
+        )
+        .await;
+    r.expect(201);
+    assert!(
+        sock3.recv(&mut buf).is_ok(),
+        "a saída com BISS não mandou pacotes"
+    );
+
     // nada reiniciou e a configuração no ar é a gravada
     let ch = app.get(&format!("/api/v1/channels/{id}"), &admin).await;
     assert_eq!(ch.json["status"]["pid"].as_u64(), Some(pid));
@@ -1106,27 +1188,6 @@ async fn saidas_entram_e_saem_com_o_canal_no_ar_sem_reiniciar() {
     .await
     .expect(403);
 
-    // saída que o worker não consegue montar: recusada e nada gravado
-    let before = app
-        .get(&format!("/api/v1/channels/{id}"), &admin)
-        .await
-        .json["version"]
-        .as_i64()
-        .unwrap();
-    let r = app
-        .post(
-            &format!("/api/v1/channels/{id}/outputs"),
-            json!({"name": "BISS", "kind": "udp", "udp": {"address": "127.0.0.1", "port": port()},
-                   "biss": {"mode": "1", "key": {"value": "0123456789ab"}}}),
-            &admin,
-        )
-        .await;
-    r.expect(409);
-    assert_eq!(r.code(), "OUTPUT_REJECTED");
-    let after = app.get(&format!("/api/v1/channels/{id}"), &admin).await;
-    assert_eq!(after.json["version"].as_i64(), Some(before));
-    assert_eq!(after.json["outputs"].as_array().unwrap().len(), 3);
-
     // remove exige If-Match
     let r = app
         .call(
@@ -1137,6 +1198,12 @@ async fn saidas_entram_e_saem_com_o_canal_no_ar_sem_reiniciar() {
         )
         .await;
     r.expect(428);
+    let before = app
+        .get(&format!("/api/v1/channels/{id}"), &admin)
+        .await
+        .json["version"]
+        .as_i64()
+        .unwrap();
     let etag = format!("\"{before}\"");
     let r = with_if_match(
         &app,
@@ -1151,7 +1218,8 @@ async fn saidas_entram_e_saem_com_o_canal_no_ar_sem_reiniciar() {
     let l = app
         .get(&format!("/api/v1/channels/{id}/outputs"), &admin)
         .await;
-    assert_eq!(l.json["items"].as_array().unwrap().len(), 2);
+    // Mux, Íris, Parceiro (SRT) e Cifrada (BISS); a UDP B saiu
+    assert_eq!(l.json["items"].as_array().unwrap().len(), 4);
     let acts = app.audit_actions().await;
     for a in [
         "channel.output_add",
@@ -1463,4 +1531,46 @@ async fn segredos_nunca_aparecem_e_revelacao_e_auditada() {
     )
     .await
     .expect(200);
+}
+
+#[tokio::test]
+async fn websocket_limita_conexoes_por_usuario() {
+    use tokio_tungstenite::tungstenite::client::IntoClientRequest;
+
+    let app = TestApp::new().await;
+    let admin = app.admin().await;
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let router = app.router();
+    tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+    let Auth::Session(s) = &admin else { panic!() };
+    let connect = || {
+        let mut req = format!("ws://{addr}/api/v1/ws")
+            .into_client_request()
+            .unwrap();
+        req.headers_mut()
+            .insert("cookie", s.cookie.parse().unwrap());
+        tokio_tungstenite::connect_async(req)
+    };
+
+    let mut open = Vec::new();
+    for _ in 0..20 {
+        open.push(connect().await.expect("dentro do limite").0);
+    }
+    let over = connect().await;
+    assert!(
+        over.is_err(),
+        "21ª conexão do mesmo usuário deveria ser recusada"
+    );
+
+    // fechou uma, abre outra
+    drop(open.pop());
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        if connect().await.is_ok() {
+            break;
+        }
+        assert!(Instant::now() < deadline, "a vaga não foi liberada");
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
 }

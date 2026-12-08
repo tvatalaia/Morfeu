@@ -261,6 +261,7 @@ async fn add_feed(
         None,
         |s| Command::AddOutput {
             output: s.outputs.last().cloned().unwrap_or_else(|| unreachable!()),
+            secrets: std::collections::BTreeMap::new(),
         },
         "channel.output_add",
     )

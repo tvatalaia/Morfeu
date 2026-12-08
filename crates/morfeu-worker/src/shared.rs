@@ -31,6 +31,8 @@ pub struct Shared {
     pub emulated_input: AtomicBool,
     /// Emulação: legenda de teste ligada.
     pub emulated_captions: AtomicBool,
+    /// Tom de teste ligado (emulação; desligado = silêncio).
+    pub emulated_audio: AtomicBool,
     /// Quadros que chegaram ao codificador.
     pub frames: AtomicU64,
     /// Pico do último período por faixa de áudio (dBFS).
@@ -83,6 +85,7 @@ impl Shared {
             input_present: AtomicBool::new(false),
             emulated_input: AtomicBool::new(true),
             emulated_captions: AtomicBool::new(true),
+            emulated_audio: AtomicBool::new(true),
             frames: AtomicU64::new(0),
             audio_peaks: Mutex::new(vec![f64::NEG_INFINITY; audio_tracks]),
             output_bytes: Mutex::default(),

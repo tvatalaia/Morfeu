@@ -435,7 +435,10 @@ fn hls_a_quente_com_a_externa_no_ar() {
         let t = Instant::now();
         c.send(
             &format!("a{round}"),
-            morfeu_proto::ipc::Command::AddOutput { output: out },
+            morfeu_proto::ipc::Command::AddOutput {
+                output: out,
+                secrets: std::collections::BTreeMap::new(),
+            },
         );
         let r = c.until(10.0, |m| m.id.as_deref() == Some(&format!("a{round}")));
         assert!(

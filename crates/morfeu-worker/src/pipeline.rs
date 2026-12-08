@@ -640,6 +640,20 @@ fn audio_track(
         src.set_property("volume", 0.25f64);
         let conv = make("audioconvert", &n("conv0"))?;
         chain(pipeline, &[&src, &conv, &live_caps])?;
+        // emulação do silêncio (alarme AUDIO_SILENCIO): zera as amostras do tom
+        let sh_m = Arc::clone(sh);
+        if let Some(pad) = src.static_pad("src") {
+            pad.add_probe(gst::PadProbeType::BUFFER, move |_, info| {
+                if !sh_m.emulated_audio.load(Ordering::SeqCst) {
+                    if let Some(buf) = info.buffer_mut() {
+                        if let Ok(mut map) = buf.make_mut().map_writable() {
+                            map.as_mut_slice().fill(0);
+                        }
+                    }
+                }
+                gst::PadProbeReturn::Ok
+            });
+        }
     } else {
         return Err(BuildError::Unsupported(
             "áudio embutido da DeckLink entra no T4.10 (servidor)".into(),

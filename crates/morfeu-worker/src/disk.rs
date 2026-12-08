@@ -48,6 +48,11 @@ pub fn purge_stale(root: &Path, active: &[String]) -> usize {
             let keep: HashSet<String> = std::fs::read_to_string(r.join("index.m3u8"))
                 .map(|p| referenced_segments(&p).into_iter().collect())
                 .unwrap_or_default();
+            // sem playlist ainda: não mexe nos segmentos dessa pasta
+            if keep.is_empty() {
+                continue;
+            }
+            let oldest_cited = keep.iter().filter_map(|n| seq_of(n)).min();
             let Ok(files) = std::fs::read_dir(&r) else {
                 continue;
             };
@@ -58,7 +63,7 @@ pub fn purge_stale(root: &Path, active: &[String]) -> usize {
                     .extension()
                     .map(std::ffi::OsStr::to_ascii_lowercase);
                 let stale = match ext.as_ref().and_then(|e| e.to_str()) {
-                    Some("ts") => !keep.contains(&n),
+                    Some("ts") => !keep.contains(&n) && !still_tracked(&n, oldest_cited),
                     Some("tmp") => true,
                     _ => false,
                 };
@@ -69,6 +74,27 @@ pub fn purge_stale(root: &Path, active: &[String]) -> usize {
         }
     }
     removed
+}
+
+/// Segmentos que o `hlssink2` ainda vai apagar sozinho: ele guarda `max-files`
+/// (= tamanho da playlist + 3) e apaga o mais velho a cada segmento novo. Se a limpeza
+/// apagar antes, o `hlssink2` falha ao não achar o arquivo (achado do teste de longa
+/// duração).
+const HLSSINK_EXTRA_FILES: u64 = 3;
+
+fn still_tracked(name: &str, oldest_cited: Option<u64>) -> bool {
+    match (seq_of(name), oldest_cited) {
+        (Some(s), Some(o)) => s + HLSSINK_EXTRA_FILES >= o,
+        _ => false,
+    }
+}
+
+/// Número do segmento em `seg00042.ts`.
+fn seq_of(name: &str) -> Option<u64> {
+    name.strip_suffix(".ts")?
+        .trim_start_matches(|c: char| !c.is_ascii_digit())
+        .parse()
+        .ok()
 }
 
 fn count_files(dir: &Path) -> usize {
@@ -110,6 +136,8 @@ mod tests {
         )
         .unwrap();
         for n in [
+            "seg00003.ts",
+            "seg00006.ts",
             "seg00008.ts",
             "seg00009.ts",
             "seg00010.ts",
@@ -124,14 +152,24 @@ mod tests {
         let n = purge_stale(&root, &["hls1".to_string()]);
         assert_eq!(
             n, 5,
-            "2 segmentos velhos + 1 temporário + 2 da saída removida"
+            "2 segmentos órfãos + 1 temporário + 2 da saída removida"
         );
         let mut left: Vec<_> = std::fs::read_dir(&r0)
             .unwrap()
             .map(|e| e.unwrap().file_name().to_string_lossy().to_string())
             .collect();
         left.sort();
-        assert_eq!(left, ["index.m3u8", "seg00010.ts", "seg00011.ts"]);
+        // 8 e 9 saíram da playlist mas o hlssink2 ainda vai apagá-los: ficam
+        assert_eq!(
+            left,
+            [
+                "index.m3u8",
+                "seg00008.ts",
+                "seg00009.ts",
+                "seg00010.ts",
+                "seg00011.ts"
+            ]
+        );
         assert!(!root.join("velha").exists());
         let _ = std::fs::remove_dir_all(&root);
     }

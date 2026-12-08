@@ -177,6 +177,13 @@ impl Outputs {
         }
     }
 
+    /// Segredos de uma saída que chegou a quente (a configuração da partida não os tinha).
+    pub fn merge_secrets(&mut self, secrets: &std::collections::BTreeMap<String, String>) {
+        for (k, v) in secrets {
+            self.cfg.secrets.insert(k.clone(), v.clone());
+        }
+    }
+
     /// Adiciona uma saída (com o canal no ar ou não).
     ///
     /// # Errors
@@ -295,11 +302,72 @@ impl Outputs {
             .ok_or_else(|| OutputError::new("OUTPUT_NOT_FOUND", format!("A saída {id} não existe")))
     }
 
+    /// Erro em tempo de execução vindo de dentro do ramo de uma saída (ex.: o `hlssink2`
+    /// sem conseguir gravar): desmonta só aquela saída, marca o erro e abre
+    /// `SAIDA_FALHOU`. O canal e as outras saídas continuam no ar (US-2.3). Devolve
+    /// `false` se o elemento não é de nenhuma saída (aí o erro é do canal).
+    pub fn fail_from(&mut self, element: &gst::Object, reason: &str, sh: &Arc<Shared>) -> bool {
+        let mut cur = Some(element.clone());
+        let mut bin_name = None;
+        while let Some(o) = cur {
+            if o.name().starts_with("out_") {
+                bin_name = Some(o.name().to_string());
+            }
+            cur = o.parent();
+        }
+        let Some(bin_name) = bin_name else {
+            return false;
+        };
+        let Some(id) = self
+            .branches
+            .keys()
+            .find(|id| format!("out_{}", safe(id)) == bin_name)
+            .cloned()
+        else {
+            return false;
+        };
+        self.detach(&id, sh);
+        lock(&sh.output_errors).insert(id.clone(), reason.to_string());
+        sh.alarm(
+            "SAIDA_FALHOU",
+            Some(&id),
+            morfeu_core::srt::AlarmChange::Raised(0.0),
+            &format!("A saída parou com erro e o canal seguiu no ar: {reason}"),
+        );
+        true
+    }
+
+    /// Tenta de novo as saídas ligadas que pararam com erro (a cada 30 s).
+    pub fn retry_failed(&mut self, sh: &Arc<Shared>) {
+        let failed: Vec<Output> = self
+            .list
+            .iter()
+            .enumerate()
+            .filter(|(i, o)| {
+                let id = output_id(o, *i);
+                o.enabled
+                    && !self.branches.contains_key(&id)
+                    && lock(&sh.output_errors).contains_key(&id)
+            })
+            .map(|(_, o)| o.clone())
+            .collect();
+        for o in failed {
+            let id = o.id.clone().unwrap_or_default();
+            let _ = self.attach(&id, &o, sh);
+        }
+    }
+
     fn attach(&mut self, id: &str, o: &Output, sh: &Arc<Shared>) -> Result<(), OutputError> {
         lock(&sh.output_errors).remove(id);
         match self.build_branch(id, o, sh) {
             Ok(b) => {
                 self.branches.insert(id.to_string(), b);
+                sh.alarm(
+                    "SAIDA_FALHOU",
+                    Some(id),
+                    morfeu_core::srt::AlarmChange::Cleared,
+                    "",
+                );
                 Ok(())
             }
             Err(e) => {

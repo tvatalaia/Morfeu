@@ -116,12 +116,14 @@ fn handle(cmd: &Command, sh: &Arc<Shared>) -> Reply {
             sh.shutdown.store(true, Ordering::SeqCst);
             Reply::Ok
         }
-        Command::EmulateInput { present } | Command::EmulateCaptions { present } => {
+        Command::EmulateInput { present }
+        | Command::EmulateCaptions { present }
+        | Command::EmulateAudio { present } => {
             if sh.emulation {
-                let flag = if matches!(cmd, Command::EmulateInput { .. }) {
-                    &sh.emulated_input
-                } else {
-                    &sh.emulated_captions
+                let flag = match cmd {
+                    Command::EmulateInput { .. } => &sh.emulated_input,
+                    Command::EmulateCaptions { .. } => &sh.emulated_captions,
+                    _ => &sh.emulated_audio,
                 };
                 flag.store(*present, Ordering::SeqCst);
                 Reply::Ok
@@ -132,9 +134,15 @@ fn handle(cmd: &Command, sh: &Arc<Shared>) -> Reply {
                 }
             }
         }
-        Command::AddOutput { output } => with_outputs(sh, |o| o.add(output, sh)),
+        Command::AddOutput { output, secrets } => with_outputs(sh, |o| {
+            o.merge_secrets(secrets);
+            o.add(output, sh)
+        }),
         Command::RemoveOutput { output_id } => with_outputs(sh, |o| o.remove(output_id, sh)),
-        Command::UpdateOutput { output } => with_outputs(sh, |o| o.update(output, sh)),
+        Command::UpdateOutput { output, secrets } => with_outputs(sh, |o| {
+            o.merge_secrets(secrets);
+            o.update(output, sh)
+        }),
         Command::SetOutputEnabled { output_id, enabled } => {
             with_outputs(sh, |o| o.set_enabled(output_id, *enabled, sh))
         }
