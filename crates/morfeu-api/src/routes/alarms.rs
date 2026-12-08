@@ -19,11 +19,11 @@ use crate::state::AppState;
 /// para o mais antigo.
 pub async fn active(State(st): State<AppState>, p: Principal) -> ApiResult<Json<Value>> {
     p.require(Permission::ChannelRead)?;
-    let rows: Vec<AlarmRow> = sqlx::query_as(&format!(
+    let rows: Vec<AlarmRow> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
         "{SELECT_ALARM} WHERE a.cleared_at IS NULL
          ORDER BY CASE a.severity WHEN 'critical' THEN 1 WHEN 'major' THEN 2 WHEN 'minor' THEN 3
                   WHEN 'warning' THEN 4 ELSE 5 END, a.opened_at DESC"
-    ))
+    )))
     .fetch_all(&st.db)
     .await?;
     let items: Vec<Value> = rows.iter().map(AlarmRow::json).collect();
@@ -94,7 +94,8 @@ pub async fn history(
         binds.extend([at.clone(), at.clone(), id.clone()]);
     }
     sql.push_str(" ORDER BY a.opened_at DESC, a.id DESC LIMIT ?");
-    let mut q = sqlx::query_as::<_, AlarmRow>(&sql);
+    // `sql` só junta trechos fixos; os valores vão por bind
+    let mut q = sqlx::query_as::<_, AlarmRow>(sqlx::AssertSqlSafe(sql));
     for b in &binds {
         q = q.bind(b);
     }

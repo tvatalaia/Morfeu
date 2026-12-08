@@ -378,10 +378,12 @@ fn ms(t: time::OffsetDateTime) -> u64 {
 /// # Errors
 /// Erro do banco.
 pub async fn fetch(conn: &mut sqlx::SqliteConnection, id: &str) -> Result<Value, sqlx::Error> {
-    let r: AlarmRow = sqlx::query_as(&format!("{SELECT_ALARM} WHERE a.id = ?"))
-        .bind(id)
-        .fetch_one(conn)
-        .await?;
+    let r: AlarmRow = sqlx::query_as(sqlx::AssertSqlSafe(format!(
+        "{SELECT_ALARM} WHERE a.id = ?"
+    )))
+    .bind(id)
+    .fetch_one(conn)
+    .await?;
     Ok(r.json())
 }
 
