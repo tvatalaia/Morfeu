@@ -32,7 +32,7 @@
 ## Pendências
 
 - [ ] **Servidor de referência** com DeckLink e GPU para as tarefas T1.6 a T1.10 (fecham o Lote A)
-- [ ] Criar o repositório privado `tvatalaia/Morfeu` no GitHub e avisar; o histórico Git local está pronto para envio
+- [x] Repositório `tvatalaia/Morfeu` criado e com o histórico enviado (2026-12-09)
 - [ ] Aprovar o ADR-006 (parâmetros fixos do mux TS), nascido da PoC — **já aplicado provisoriamente** na validação da taxa do TS (T2.5)
 - [ ] Engenharia: qual codec de áudio é o padrão de cada destino (Embratel, mux da emissora)? Não bloqueia: os dois ficam disponíveis por faixa
 - [ ] Jurídico: licenciamento de patentes AAC (LC e HE) para codificador próprio (o pacote sai **sem** o plugin HE-AAC até lá; `MORFEU_DEB_FDKAAC=1` inclui)
