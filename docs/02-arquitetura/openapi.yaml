@@ -698,6 +698,121 @@ paths:
                         max: {type: number}
                   available: {type: array, items: {type: string}}
 
+  /setup:
+    get:
+      tags: [system]
+      summary: Estado do assistente inicial; antes de concluir, também o hardware encontrado (US-1.1)
+      security: []
+      responses:
+        '200':
+          description: Estado
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [completed]
+                properties:
+                  completed: {type: boolean}
+                  hardware:
+                    description: Só enquanto `completed` é falso
+                    type: object
+                    required: [emulation, cpu_cores, decklink, gpus]
+                    properties:
+                      emulation: {type: boolean}
+                      cpu_cores: {type: number}
+                      decklink:
+                        type: array
+                        items:
+                          type: object
+                          required: [device, model, ports]
+                          properties:
+                            device: {type: integer}
+                            model: {type: string}
+                            ports: {type: integer}
+                      gpus:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            index: {type: integer}
+                            name: {type: string}
+                            mem_total_mib: {type: number}
+                            driver: {type: [string, 'null']}
+                            nvenc: {type: boolean}
+
+  /channels/validate:
+    post:
+      tags: [channels]
+      summary: Valida um canal sem salvar (o editor chama enquanto a pessoa digita, US-2.1)
+      parameters:
+        - name: channel_id
+          in: query
+          description: Canal sendo editado; as portas dele não contam como conflito e os segredos mascarados valem os salvos
+          schema: {type: string}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {type: object, additionalProperties: true}
+      responses:
+        '200':
+          description: Válido
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [ok, warnings]
+                properties:
+                  ok: {type: boolean}
+                  warnings: {type: array, items: {type: object, additionalProperties: true}}
+                  capacity_warning: {type: [string, 'null']}
+        '409': {$ref: '#/components/responses/Problem'}
+        '422': {$ref: '#/components/responses/Problem'}
+
+  /system/network:
+    get:
+      tags: [system]
+      summary: Interfaces de rede com IP, velocidade, link e papel (US-1.2)
+      responses:
+        '200':
+          description: Interfaces
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/NetworkList'}
+        '403': {$ref: '#/components/responses/Problem'}
+    patch:
+      tags: [system]
+      summary: Muda o papel das interfaces (só Admin); sempre sobra uma de gestão
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [interfaces]
+              properties:
+                interfaces:
+                  type: array
+                  items:
+                    type: object
+                    required: [name, role]
+                    properties:
+                      name: {type: string}
+                      role: {type: string, enum: [management, media, unused]}
+      responses:
+        '200':
+          description: Interfaces com os papéis novos
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/NetworkList'}
+        '403': {$ref: '#/components/responses/Problem'}
+        '409':
+          description: '`LAST_MANAGEMENT_INTERFACE`: a mudança deixaria o servidor sem interface de gestão'
+          content:
+            application/problem+json:
+              schema: {$ref: '#/components/schemas/Problem'}
+        '422': {$ref: '#/components/responses/Problem'}
+
 components:
   securitySchemes:
     sessionCookie:
@@ -739,6 +854,24 @@ components:
           schema: {$ref: '#/components/schemas/Problem'}
 
   schemas:
+    NetworkList:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items:
+            type: object
+            required: [name, addresses, link, operstate, role, present]
+            properties:
+              name: {type: string}
+              mac: {type: [string, 'null']}
+              addresses: {type: array, items: {type: string}}
+              speed_mbps: {type: [integer, 'null']}
+              link: {type: boolean}
+              operstate: {type: string}
+              role: {type: string, enum: [management, media, unused]}
+              present: {type: boolean, description: Falso quando a interface tem papel gravado mas sumiu do servidor}
     Problem:
       type: object
       required: [type, title, status, code, request_id]
@@ -1308,6 +1441,8 @@ components:
               mem_used_mib: {type: number}
               mem_total_mib: {type: number}
               temp_c: {type: [number, 'null']}
+              driver: {type: [string, 'null'], description: Versão do driver NVIDIA}
+              nvenc: {type: boolean, description: O codificador NVENC respondeu}
         net:
           type: object
           additionalProperties:

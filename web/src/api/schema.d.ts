@@ -1380,10 +1380,210 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/setup": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Estado do assistente inicial; antes de concluir, também o hardware encontrado (US-1.1) */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Estado */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            completed: boolean;
+                            /** @description Só enquanto `completed` é falso */
+                            hardware?: {
+                                emulation: boolean;
+                                cpu_cores: number;
+                                decklink: {
+                                    device: number;
+                                    model: string;
+                                    ports: number;
+                                }[];
+                                gpus: {
+                                    index?: number;
+                                    name?: string;
+                                    mem_total_mib?: number;
+                                    driver?: string | null;
+                                    nvenc?: boolean;
+                                }[];
+                            };
+                        };
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/channels/validate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Valida um canal sem salvar (o editor chama enquanto a pessoa digita, US-2.1) */
+        post: {
+            parameters: {
+                query?: {
+                    /** @description Canal sendo editado; as portas dele não contam como conflito e os segredos mascarados valem os salvos */
+                    channel_id?: string;
+                };
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            responses: {
+                /** @description Válido */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            ok: boolean;
+                            warnings: {
+                                [key: string]: unknown;
+                            }[];
+                            capacity_warning?: string | null;
+                        };
+                    };
+                };
+                409: components["responses"]["Problem"];
+                422: components["responses"]["Problem"];
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/system/network": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Interfaces de rede com IP, velocidade, link e papel (US-1.2) */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Interfaces */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["NetworkList"];
+                    };
+                };
+                403: components["responses"]["Problem"];
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** Muda o papel das interfaces (só Admin); sempre sobra uma de gestão */
+        patch: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": {
+                        interfaces: {
+                            name: string;
+                            /** @enum {string} */
+                            role: "management" | "media" | "unused";
+                        }[];
+                    };
+                };
+            };
+            responses: {
+                /** @description Interfaces com os papéis novos */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["NetworkList"];
+                    };
+                };
+                403: components["responses"]["Problem"];
+                /** @description `LAST_MANAGEMENT_INTERFACE`: a mudança deixaria o servidor sem interface de gestão */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/problem+json": components["schemas"]["Problem"];
+                    };
+                };
+                422: components["responses"]["Problem"];
+            };
+        };
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        NetworkList: {
+            items: {
+                name: string;
+                mac?: string | null;
+                addresses: string[];
+                speed_mbps?: number | null;
+                link: boolean;
+                operstate: string;
+                /** @enum {string} */
+                role: "management" | "media" | "unused";
+                /** @description Falso quando a interface tem papel gravado mas sumiu do servidor */
+                present: boolean;
+            }[];
+        };
         Problem: {
             /** Format: uri */
             type: string;
@@ -1861,6 +2061,10 @@ export interface components {
                 mem_used_mib?: number;
                 mem_total_mib?: number;
                 temp_c?: number | null;
+                /** @description Versão do driver NVIDIA */
+                driver?: string | null;
+                /** @description O codificador NVENC respondeu */
+                nvenc?: boolean;
             }[];
             net: {
                 [key: string]: {
