@@ -2,8 +2,8 @@
 
 > Fonte única da verdade do projeto. Em um novo contexto, leia este arquivo e a pasta `/docs` antes de qualquer ação.
 
-**Última atualização:** 2026-12-09 (Fase 6 concluída em emulação; aguardando aprovação)
-**Fase atual:** 6 — Operação concluída em emulação, **aguardando aprovação** · depois: janela no servidor (`JANELA_SERVIDOR.md`)
+**Última atualização:** 2026-12-10 (Fase 6 aprovada; desenvolvimento em emulação completo)
+**Fase atual:** 6 — Operação **aprovada** (2026-12-10) · próximo: janela no servidor de referência (`JANELA_SERVIDOR.md`)
 **Situação:** Lote A: 💻 T1.1–T1.5 concluídas · ⏸️ T1.6–T1.10 aguardando o servidor. Lotes B, C, D e E validados em emulação. Fase 5 (QA) entregue: `TEST_REPORT.md`, `SECURITY_AUDIT.md`, `JANELA_SERVIDOR.md`. Tarefas de servidor: T4.9, T4.10, T5.14, T6.8, T7.4 (Dolby), T7.6, T7.7, T9.8, T10.5, T11.6, T12.6, T15.5, T15.7.
 
 ---
@@ -12,6 +12,7 @@
 
 | Data | Decisão |
 |---|---|
+| 2026-12-10 | **Fase 6 aprovada** ("Sim, aprovo"): fecha o desenvolvimento em emulação (Fases 1 a 6) |
 | 2026-12-09 | Fase 6 autorizada ("Pode começar"), com as **quatro lacunas** da Fase 5: papéis de rede (US-1.2), alerta sonoro (US-9.1), validação enquanto digita (US-2.1) e hardware no assistente (US-1.1) |
 | 2026-12-09 | **Fase 5 aprovada** ("Aprovado fase 5"): resultado dos testes, riscos aceitos do `SECURITY_AUDIT.md` (S7, S11–S14, S16) e as observações O1/O2 levadas para a janela no servidor |
 | 2026-12-07 | Fase 5 autorizada ("Pode"): relatório de testes com rastreabilidade, carga e longa duração; auditoria de segurança; roteiro da janela no servidor |
@@ -40,7 +41,6 @@
 - [ ] Jurídico: licenciamento de patentes AAC (LC e HE) para codificador próprio (o pacote sai **sem** o plugin HE-AAC até lá; `MORFEU_DEB_FDKAAC=1` inclui)
 - [ ] TI: registrar um PEN (Private Enterprise Number) na IANA para a MIB, ou manter a raiz de teste `1.3.6.1.4.1.8072.9999.9999.2026` (troca em `snmp.enterprise_oid`)
 - [ ] TI: e-mail da engenharia para o campo mantenedor do pacote (hoje `engenharia@tvatalaia.local`) e o certificado da CA interna para `morfeuctl tls-instalar`
-- [ ] **Aprovar a Fase 6** (`DEMO_FASE_6.md` e `docs/05-operacao/`)
 - [ ] Revisar as redes de administração e de mídia e as faixas de portas em `/etc/morfeu/nftables.nft` antes de aplicar o firewall no servidor
 
 ## Lote A — prova de conceito (M1)
@@ -345,7 +345,7 @@ Observações para a janela do servidor:
 - **O1:** a memória do decoder sobe ~3 MB por reconexão nos primeiros minutos e vai se firmando; falta confirmar numa noite inteira.
 - **O2:** o estimador de capacidade sobra ~3× nesta máquina; calibrar no T1.10.
 
-## Fase 6 — Operação (em emulação)
+## Fase 6 — Operação (em emulação) — ✅ aprovada em 2026-12-10
 
 Lacunas da Fase 5 fechadas, com teste:
 
@@ -381,7 +381,7 @@ os segundos) e **nenhum ❌**.
 | 3 — Planejamento | `EXECUTION_PLAN.md`, `CONTRIBUTING.md`, `STYLE_GUIDE.md`, setup do repositório | ✅ Aprovada em 2026-12-06 |
 | 4 — Desenvolvimento | Milestones do plano de execução | 🔄 Lote A: 5 de 10 · Lote B: ✅ validado (42 de 47; 5 no servidor) · Lote C: ✅ validado (20 de 24; 4 no servidor) · Lote D: ✅ validado (18 de 21; 3 no servidor) · Lote E: ✅ validado (32 de 35; 3 no servidor) |
 | 5 — QA | `TEST_REPORT.md`, `SECURITY_AUDIT.md`, `JANELA_SERVIDOR.md` | ✅ Aprovada (2026-12-09). Medidas de hardware na janela do servidor |
-| 6 — Operação | CI de segurança semanal, `DEPLOYMENT_GUIDE.md`, `OBSERVABILITY.md`, `RUNBOOK.md`, `USER_MANUAL.md`, 4 lacunas | 🔄 Concluída em emulação; aguardando aprovação |
+| 6 — Operação | CI de segurança semanal, `DEPLOYMENT_GUIDE.md`, `OBSERVABILITY.md`, `RUNBOOK.md`, `USER_MANUAL.md`, 4 lacunas | ✅ Aprovada (2026-12-10) |
 
 ## Marco M0 — Setup (Fase 3)
 
@@ -412,8 +412,7 @@ Ubuntu 24.04, GStreamer 1.24.2, Rust estável 1.97, Node 22, x264, libdvbcsa, TS
 
 ## Próximo passo
 
-**Aguardando aprovação da Fase 6.** Com ela, o desenvolvimento em emulação está completo.
-O que falta depende do servidor de referência: a janela de 4 a 5 dias do
+**Fases 1 a 6 aprovadas: o desenvolvimento em emulação está completo.** O que falta depende do servidor de referência: a janela de 4 a 5 dias do
 `JANELA_SERVIDOR.md` (T1.6–T1.10, T4.9, T4.10, T5.14, T6.8, T7.4, T7.6, T7.7, T9.8, T10.5,
 T11.6, T12.6, T15.5, T15.7) e a aceitação assinada.
 
