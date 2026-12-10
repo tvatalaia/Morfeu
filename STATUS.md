@@ -2,8 +2,8 @@
 
 > Fonte única da verdade do projeto. Em um novo contexto, leia este arquivo e a pasta `/docs` antes de qualquer ação.
 
-**Última atualização:** 2026-12-09 (Fase 5 aprovada; próxima: Fase 6 — Operação)
-**Fase atual:** 5 — QA **aprovada** (2026-12-09) · próxima: **6 — Operação**
+**Última atualização:** 2026-12-09 (Fase 6 concluída em emulação; aguardando aprovação)
+**Fase atual:** 6 — Operação concluída em emulação, **aguardando aprovação** · depois: janela no servidor (`JANELA_SERVIDOR.md`)
 **Situação:** Lote A: 💻 T1.1–T1.5 concluídas · ⏸️ T1.6–T1.10 aguardando o servidor. Lotes B, C, D e E validados em emulação. Fase 5 (QA) entregue: `TEST_REPORT.md`, `SECURITY_AUDIT.md`, `JANELA_SERVIDOR.md`. Tarefas de servidor: T4.9, T4.10, T5.14, T6.8, T7.4 (Dolby), T7.6, T7.7, T9.8, T10.5, T11.6, T12.6, T15.5, T15.7.
 
 ---
@@ -12,6 +12,7 @@
 
 | Data | Decisão |
 |---|---|
+| 2026-12-09 | Fase 6 autorizada ("Pode começar"), com as **quatro lacunas** da Fase 5: papéis de rede (US-1.2), alerta sonoro (US-9.1), validação enquanto digita (US-2.1) e hardware no assistente (US-1.1) |
 | 2026-12-09 | **Fase 5 aprovada** ("Aprovado fase 5"): resultado dos testes, riscos aceitos do `SECURITY_AUDIT.md` (S7, S11–S14, S16) e as observações O1/O2 levadas para a janela no servidor |
 | 2026-12-07 | Fase 5 autorizada ("Pode"): relatório de testes com rastreabilidade, carga e longa duração; auditoria de segurança; roteiro da janela no servidor |
 | 2026-12-07 | **Lote C validado** em emulação ("Aprovado", após a demonstração `DEMO_LOTE_C.md`) |
@@ -39,7 +40,7 @@
 - [ ] Jurídico: licenciamento de patentes AAC (LC e HE) para codificador próprio (o pacote sai **sem** o plugin HE-AAC até lá; `MORFEU_DEB_FDKAAC=1` inclui)
 - [ ] TI: registrar um PEN (Private Enterprise Number) na IANA para a MIB, ou manter a raiz de teste `1.3.6.1.4.1.8072.9999.9999.2026` (troca em `snmp.enterprise_oid`)
 - [ ] TI: e-mail da engenharia para o campo mantenedor do pacote (hoje `engenharia@tvatalaia.local`) e o certificado da CA interna para `morfeuctl tls-instalar`
-- [ ] Decidir as lacunas da Fase 5 (`TEST_REPORT.md` §7): papéis de rede (US-1.2), alerta sonoro, Salvar desabilitado com campo inválido, hardware no assistente
+- [ ] **Aprovar a Fase 6** (`DEMO_FASE_6.md` e `docs/05-operacao/`)
 - [ ] Revisar as redes de administração e de mídia e as faixas de portas em `/etc/morfeu/nftables.nft` antes de aplicar o firewall no servidor
 
 ## Lote A — prova de conceito (M1)
@@ -344,6 +345,33 @@ Observações para a janela do servidor:
 - **O1:** a memória do decoder sobe ~3 MB por reconexão nos primeiros minutos e vai se firmando; falta confirmar numa noite inteira.
 - **O2:** o estimador de capacidade sobra ~3× nesta máquina; calibrar no T1.10.
 
+## Fase 6 — Operação (em emulação)
+
+Lacunas da Fase 5 fechadas, com teste:
+
+| Item | O que ficou | Testes |
+|---|---|---|
+| US-1.2 papéis de rede | `GET/PATCH /system/network` (migration 0007); tela Sistema → Rede; entradas e saídas UDP/RTP só em interface de mídia; `REDE_SEM_LINK`; sempre uma de gestão | 4 na API, `Network.test`, 2 no editor |
+| US-2.1 validação | O editor chama `POST /channels/validate` 400 ms depois da última tecla; Salvar só libera sem erro; `?channel_id=` para editar | 1 na API, 1 no editor |
+| US-9.1 alerta sonoro | Dois bipes em alarme crítico novo; liga e desliga por navegador | `criticalAlert.test` (3) |
+| US-1.1 hardware no assistente | `GET /setup` lista DeckLink e GPU (driver e NVENC pelo `nvidia-smi`) até concluir; assistente em 2 etapas | 1 na API, `nvidia_smi`, `Setup.test` (2) |
+
+Operação:
+- `.github/workflows/seguranca.yml`: matriz de permissões, `security_probe.py`, RustSec e
+  `npm audit` toda segunda e em PR dos scripts. Falha só com problema novo.
+- `docs/05-operacao/`:
+  - `DEPLOYMENT_GUIDE.md`: instalação, atualização, volta de versão e remoção;
+  - `OBSERVABILITY.md`: alarmes, notificações, Prometheus e retenção;
+  - `RUNBOOK.md`: do sintoma à solução;
+  - `USER_MANUAL.md`: o painel, menu a menu.
+- `docs/04-qa/DEMO_FASE_6.md`: passo a passo de teste por menu, com 7 telas gravadas por
+  `scripts/demo-fase-6.py` num navegador real.
+- Correção visual: o Mosaico sem canais mostrava uma faixa vazia.
+
+Cobertura das histórias: **77 de 95** critérios com teste automatizado, 9 em emulação com
+conferência no servidor, 8 só no servidor, **1 ⚠️** (US-10.2: o aviso de reinício não estima
+os segundos) e **nenhum ❌**.
+
 ## Progresso por fase
 
 | Fase | Entregáveis | Estado |
@@ -353,7 +381,7 @@ Observações para a janela do servidor:
 | 3 — Planejamento | `EXECUTION_PLAN.md`, `CONTRIBUTING.md`, `STYLE_GUIDE.md`, setup do repositório | ✅ Aprovada em 2026-12-06 |
 | 4 — Desenvolvimento | Milestones do plano de execução | 🔄 Lote A: 5 de 10 · Lote B: ✅ validado (42 de 47; 5 no servidor) · Lote C: ✅ validado (20 de 24; 4 no servidor) · Lote D: ✅ validado (18 de 21; 3 no servidor) · Lote E: ✅ validado (32 de 35; 3 no servidor) |
 | 5 — QA | `TEST_REPORT.md`, `SECURITY_AUDIT.md`, `JANELA_SERVIDOR.md` | ✅ Aprovada (2026-12-09). Medidas de hardware na janela do servidor |
-| 6 — Operação | CI/CD, `DEPLOYMENT_GUIDE.md`, `OBSERVABILITY.md`, `RUNBOOK.md`, `USER_MANUAL.md` | ⬜ Não iniciada |
+| 6 — Operação | CI de segurança semanal, `DEPLOYMENT_GUIDE.md`, `OBSERVABILITY.md`, `RUNBOOK.md`, `USER_MANUAL.md`, 4 lacunas | 🔄 Concluída em emulação; aguardando aprovação |
 
 ## Marco M0 — Setup (Fase 3)
 
@@ -374,6 +402,7 @@ Observações para a janela do servidor:
 - Fase 3: `make check` verde (fmt, clippy sem avisos, 9 testes Rust, lint/tipos/teste/build da web); `morfeu-api` respondeu `/healthz` rodando; diagrama do plano renderizado.
 - `morfeu-worker check` no ambiente de desenvolvimento: todos os elementos de emulação presentes (SRT, decodificadores, `hlssink2`, `cccombiner` e o `fdkaacenc` compilado pelo pacote); ausentes os de produção esperados (DeckLink, NVENC).
 - Lote D: TSDuck decifra as saídas BISS-1 e BISS-E; ffprobe confirma HE-AAC v1 e v2; ffmpeg lê a legenda no TS; `openapi.yaml` validado.
+- Fase 6: suíte completa (341 Rust + 35 web), clippy, oxlint e tsc sem avisos; matriz de permissões (406, sem desvio), `security_probe.py` (31/31) e RustSec (só os 2 aceitos); roteiro com navegador real (`demo-fase-6.py`).
 - Fase 5: suíte completa (335 Rust + 25 web) e clippy sem avisos com os binários finais; longa duração, carga, matriz de permissões e `security_probe.py` repetidos depois das últimas correções; `nginx -t` na configuração nova.
 - Lote E: suíte completa (330 Rust + 20 web), clippy e oxlint sem avisos; `openapi.yaml` validado pelo Redocly; `.deb` instalado num Ubuntu 24.04 limpo e usado por HTTPS; contêiner de emulação `healthy` e painel usado num navegador (Chromium); `systemd-analyze security`, `nft -c`, `lintian` e `shellcheck` limpos.
 
@@ -383,9 +412,9 @@ Ubuntu 24.04, GStreamer 1.24.2, Rust estável 1.97, Node 22, x264, libdvbcsa, TS
 
 ## Próximo passo
 
-**Fase 5 aprovada.** Próxima: **Fase 6 — Operação** (aguarda autorização e a decisão sobre as lacunas).
-- CI/CD com `rbac_matrix.py`, `security_probe.py` e RustSec semanais.
-- `DEPLOYMENT_GUIDE.md`, `OBSERVABILITY.md`, `RUNBOOK.md` e `USER_MANUAL.md`.
-- As lacunas que o usuário decidir incluir.
+**Aguardando aprovação da Fase 6.** Com ela, o desenvolvimento em emulação está completo.
+O que falta depende do servidor de referência: a janela de 4 a 5 dias do
+`JANELA_SERVIDOR.md` (T1.6–T1.10, T4.9, T4.10, T5.14, T6.8, T7.4, T7.6, T7.7, T9.8, T10.5,
+T11.6, T12.6, T15.5, T15.7) e a aceitação assinada.
 
 As medidas de hardware seguem o roteiro `JANELA_SERVIDOR.md` quando o servidor chegar.
