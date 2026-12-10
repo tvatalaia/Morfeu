@@ -3,7 +3,7 @@
  * SCTE, legenda e saídas. Os erros que a API devolve aparecem no campo certo
  * (`video.bitrate_kbps`, `outputs[1].srt.port`…). Canal novo pode partir de um preset.
  */
-import { useMemo, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { useNavigate, useParams, useSearchParams } from "react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import * as Tabs from "@radix-ui/react-tabs";
@@ -11,6 +11,7 @@ import { ApiError, del, get, patch, post } from "../api/client";
 import type { Channel } from "../api/types";
 import { ErrorNotice, Field } from "../components/ui";
 import { DEFAULT_CHANNEL, getPath, planOutputs, setPath, type Json } from "./channelForm";
+import { useNetwork } from "../api/network";
 import "./editor.css";
 
 const NEW_OUTPUT: Record<string, Json> = {
@@ -213,7 +214,7 @@ export default function ChannelEditor() {
       : null;
   });
   const [presetId, setPresetId] = useState(search.get("preset") ?? "");
-  const [err, setErr] = useState<ApiError | null>(null);
+  const [saveErr, setErr] = useState<ApiError | null>(null);
   const [other, setOther] = useState<unknown>(null);
   const [saving, setSaving] = useState(false);
 
@@ -224,8 +225,14 @@ export default function ChannelEditor() {
     return { name, type, protected: p, autostart, input, config, outputs };
   }, [editing, existing.data]);
   const c = draft ?? base;
+  // valida enquanto a pessoa digita, com as mesmas regras do servidor (US-2.1)
+  const liveErr = useLiveValidation(draft === null ? null : c, editing ? id : undefined, !presetId);
+  const err = saveErr ?? liveErr;
   if (!c) return <p className="muted">Carregando…</p>;
-  const set = (p: string, v: unknown) => setDraft(setPath(c, p, v));
+  const set = (p: string, v: unknown) => {
+    setErr(null);
+    setDraft(setPath(c, p, v));
+  };
 
   const ports: [string, string][] = (hw.data?.sdi_ports ?? []).map((p) => [
     p.id,
@@ -729,7 +736,12 @@ export default function ChannelEditor() {
           <button className="btn ghost" onClick={() => nav(-1)}>
             Cancelar
           </button>
-          <button className="btn primary" disabled={saving} onClick={() => void save()}>
+          <button
+            className="btn primary"
+            disabled={saving || liveErr !== null}
+            title={liveErr ? "Corrija os campos marcados para salvar" : undefined}
+            onClick={() => void save()}
+          >
             {editing ? "Salvar alterações" : "Criar canal"}
           </button>
         </div>
@@ -781,6 +793,100 @@ function tabOf(field: string): string {
   return "Geral e entrada";
 }
 
+/**
+ * Pergunta ao servidor se o canal é válido, 400 ms depois da última mudança. Devolve o
+ * erro com os campos (422 ou conflito) ou `null`. Falha de rede não bloqueia: o servidor
+ * confere de novo ao salvar.
+ */
+function useLiveValidation(
+  body: Json | null,
+  channelId: string | undefined,
+  enabled: boolean,
+): ApiError | null {
+  const [result, setResult] = useState<{ key: string; err: ApiError | null }>({
+    key: "",
+    err: null,
+  });
+  const key = body && enabled ? JSON.stringify(body) : "";
+  useEffect(() => {
+    if (!key) return;
+    const ctl = new AbortController();
+    const t = setTimeout(() => {
+      const q = channelId ? `?channel_id=${encodeURIComponent(channelId)}` : "";
+      post("channels/validate" + q, JSON.parse(key), { signal: ctl.signal })
+        .then(() => setResult({ key, err: null }))
+        .catch((e: unknown) => {
+          if (ctl.signal.aborted) return;
+          const blocking = e instanceof ApiError && e.errors.length > 0 ? e : null;
+          setResult({ key, err: blocking });
+        });
+    }, 400);
+    return () => {
+      clearTimeout(t);
+      ctl.abort();
+    };
+  }, [key, channelId]);
+  // resultado de um corpo antigo não vale para o atual
+  return key && result.key === key ? result.err : null;
+}
+
+/**
+ * Interface de rede de uma entrada ou saída UDP/RTP. Com os papéis definidos em
+ * Sistema → Rede, só as de mídia aparecem (US-1.2); antes disso, campo livre.
+ */
+function InterfaceField({
+  c,
+  set,
+  err,
+  path,
+}: {
+  c: Json;
+  set: (p: string, v: unknown) => void;
+  err: ApiError | null;
+  path: string;
+}) {
+  const net = useNetwork();
+  const items = net.data?.items ?? [];
+  const configured = items.some((n) => n.role !== "unused");
+  if (!configured) {
+    return (
+      <Bound
+        c={c}
+        set={set}
+        err={err}
+        path={path}
+        label="Interface de rede"
+        hint="Vazio = a rota padrão do servidor."
+      />
+    );
+  }
+  const current = String(getPath(c, path) ?? "");
+  const media = items.filter((n) => n.role === "media");
+  const options: [string, string][] = [
+    ["", "Padrão do servidor"],
+    ...media.map((n): [string, string] => [
+      n.name,
+      `${n.name} (mídia${n.link ? "" : ", sem link"})`,
+    ]),
+  ];
+  // valor salvo numa interface que deixou de ser de mídia: aparece para o erro fazer sentido
+  if (current && !media.some((n) => n.name === current)) {
+    options.push([current, `${current} (não é de mídia)`]);
+  }
+  return (
+    <Bound
+      c={c}
+      set={(p, v) => set(p, v === "" ? undefined : v)}
+      err={err}
+      path={path}
+      label="Interface de rede"
+      hint="Só as de mídia, definidas em Sistema → Rede."
+      type="select"
+      options={options}
+    />
+  );
+}
+
 function UdpFields({
   c,
   set,
@@ -803,14 +909,7 @@ function UdpFields({
         hint="Unicast ou multicast (239.x.x.x)."
       />
       <Bound c={c} set={set} err={err} path={`${base}.port`} label="Porta" type="number" />
-      <Bound
-        c={c}
-        set={set}
-        err={err}
-        path={`${base}.interface`}
-        label="Interface de rede"
-        hint="Vazio = a de mídia padrão."
-      />
+      <InterfaceField c={c} set={set} err={err} path={`${base}.interface`} />
     </div>
   );
 }

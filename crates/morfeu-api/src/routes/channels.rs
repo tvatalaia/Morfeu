@@ -144,6 +144,7 @@ pub(crate) async fn full_check(
         return Err(validation_error(&report));
     }
     check_sdi_exist(st, spec).await?;
+    crate::netif::check_spec(st, spec).await?;
     let mut conn = st.db.acquire().await?;
     let all = channels::load_all(&mut conn).await?;
     let conflicts = find_conflicts(self_id, spec, &channels::as_existing(&all));
@@ -363,16 +364,35 @@ pub struct CreateBody {
     slate_id: Option<String>,
 }
 
-/// `POST /channels/validate`: valida sem salvar.
+/// Canal sendo editado, para a validação não se comparar com ele mesmo.
+#[derive(Debug, Deserialize)]
+pub struct ValidateQuery {
+    #[serde(default)]
+    channel_id: Option<String>,
+}
+
+/// `POST /channels/validate[?channel_id=]`: valida sem salvar. O editor chama enquanto a
+/// pessoa digita (US-2.1); com `channel_id`, as portas do próprio canal não são conflito e
+/// os segredos mascarados valem os salvos.
 pub async fn validate(
     State(st): State<AppState>,
     p: Principal,
+    Query(q): Query<ValidateQuery>,
     JsonBody(b): JsonBody<CreateBody>,
 ) -> ApiResult<Json<Value>> {
     p.require(Permission::ChannelWrite)?;
-    let report = full_check(&st, None, &b.spec).await?;
+    let self_id = match q.channel_id {
+        Some(id) => Some(find(&st, &id).await?.id),
+        None => None,
+    };
+    let mut spec = b.spec;
+    if let Some(id) = &self_id {
+        let mut conn = st.db.acquire().await?;
+        channels::fill_stored_last4(&mut conn, id, &mut spec).await?;
+    }
+    let report = full_check(&st, self_id.as_deref(), &spec).await?;
     check_slate(&st, b.slate_id.as_deref()).await?;
-    let cap = capacity_warning(&st, None, &b.spec).await?;
+    let cap = capacity_warning(&st, self_id.as_deref(), &spec).await?;
     Ok(Json(
         json!({"ok": true, "warnings": report.warnings, "capacity_warning": cap}),
     ))

@@ -193,6 +193,39 @@ async fn validacao_conflito_e_porta_inexistente() {
 }
 
 #[tokio::test]
+async fn validate_de_canal_existente_nao_acusa_conflito_com_ele_mesmo() {
+    // o editor valida enquanto a pessoa digita (US-2.1); editando, as portas do próprio
+    // canal não são conflito
+    let app = TestApp::new().await;
+    let admin = app.admin().await;
+    let body = channel("A", 0, port());
+    let id = create(&app, &admin, body.clone()).await;
+    app.post("/api/v1/channels/validate", body.clone(), &admin)
+        .await
+        .expect(409);
+    let r = app
+        .post(
+            &format!("/api/v1/channels/validate?channel_id={id}"),
+            body.clone(),
+            &admin,
+        )
+        .await;
+    r.expect(200);
+
+    let mut bad = body;
+    bad["config"]["video"]["bitrate_kbps"] = json!(200_000);
+    let r = app
+        .post(
+            &format!("/api/v1/channels/validate?channel_id={id}"),
+            bad,
+            &admin,
+        )
+        .await;
+    r.expect(422);
+    assert!(r.text.contains("video.bitrate_kbps"), "{}", r.text);
+}
+
+#[tokio::test]
 async fn validate_nao_salva_e_avisa_capacidade() {
     let app = TestApp::with(|c| c.cpu_cores = 0.5).await;
     let admin = app.admin().await;

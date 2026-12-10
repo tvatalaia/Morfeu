@@ -110,3 +110,98 @@ describe("editor com o canal no ar", () => {
     expect((calls.find((c) => c.method === "POST")!.body as { kind: string }).kind).toBe("srt");
   });
 });
+
+describe("interface das saídas UDP (US-1.2)", () => {
+  const nic = (name: string, role: string) => ({
+    name,
+    mac: null,
+    addresses: [],
+    speed_mbps: 1000,
+    link: true,
+    operstate: "up",
+    role,
+    present: true,
+  });
+
+  it("com papéis definidos, só oferece as interfaces de mídia", async () => {
+    mockApi((m, p) =>
+      p === "system/network"
+        ? { json: { items: [nic("enp1s0", "management"), nic("enp2s0", "media")] } }
+        : base(m, p),
+    );
+    renderAt(<ChannelEditor />, {
+      path: "/canais/novo",
+      route: "/canais/novo",
+      perms: ["channel.write"],
+    });
+    fireEvent.mouseDown(await screen.findByRole("tab", { name: /^Saídas/ }));
+    fireEvent.click(await screen.findByRole("button", { name: "Adicionar saída" }));
+    const sel = await screen.findByRole("combobox", { name: "Interface de rede" });
+    const opts = Array.from(sel.querySelectorAll("option")).map((o) => o.textContent);
+    await waitFor(() => expect(opts).toContain("enp2s0 (mídia)"));
+    expect(opts.some((o) => o?.startsWith("enp1s0"))).toBe(false);
+  });
+
+  it("sem papéis definidos, o campo continua livre", async () => {
+    mockApi((m, p) =>
+      p === "system/network" ? { json: { items: [nic("enp1s0", "unused")] } } : base(m, p),
+    );
+    renderAt(<ChannelEditor />, {
+      path: "/canais/novo",
+      route: "/canais/novo",
+      perms: ["channel.write"],
+    });
+    fireEvent.mouseDown(await screen.findByRole("tab", { name: /^Saídas/ }));
+    fireEvent.click(await screen.findByRole("button", { name: "Adicionar saída" }));
+    expect(await screen.findByRole("textbox", { name: "Interface de rede" })).toBeInTheDocument();
+  });
+});
+
+describe("validação enquanto digita (US-2.1)", () => {
+  it("valor fora da faixa mostra o erro no campo e desabilita o botão; corrigido, libera", async () => {
+    let bad = true;
+    const calls = mockApi((m, p, body) => {
+      if (m === "POST" && p === "channels/validate") {
+        const kbps = (body as { config: { video: { bitrate_kbps: number } } }).config.video
+          .bitrate_kbps;
+        bad = kbps > 80000;
+        return bad
+          ? {
+              status: 422,
+              json: {
+                code: "VALIDATION_FAILED",
+                errors: [
+                  {
+                    field: "video.bitrate_kbps",
+                    code: "OUT_OF_RANGE",
+                    message: "Use de 1000 a 80000 kbit/s",
+                  },
+                ],
+              },
+            }
+          : { json: { ok: true, warnings: [], capacity_warning: null } };
+      }
+      return base(m, p);
+    });
+    renderAt(<ChannelEditor />, {
+      path: "/canais/novo",
+      route: "/canais/novo",
+      perms: ["channel.write"],
+    });
+    fireEvent.change(await screen.findByLabelText("Nome do canal"), {
+      target: { value: "Atalaia HD" },
+    });
+    fireEvent.mouseDown(screen.getByRole("tab", { name: /^Vídeo/ }));
+    fireEvent.change(await screen.findByLabelText("Taxa (kbit/s)"), {
+      target: { value: "200000" },
+    });
+    expect(await screen.findByText("Use de 1000 a 80000 kbit/s")).toBeInTheDocument();
+    expect(screen.getByLabelText("Taxa (kbit/s)")).toHaveAttribute("aria-invalid", "true");
+    expect(screen.getByRole("button", { name: "Criar canal" })).toBeDisabled();
+
+    fireEvent.change(screen.getByLabelText("Taxa (kbit/s)"), { target: { value: "12000" } });
+    await waitFor(() => expect(screen.getByRole("button", { name: "Criar canal" })).toBeEnabled());
+    expect(screen.queryByText("Use de 1000 a 80000 kbit/s")).toBeNull();
+    expect(calls.some((c) => c.method === "POST" && c.path === "channels")).toBe(false);
+  });
+});
