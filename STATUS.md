@@ -2,8 +2,8 @@
 
 > Fonte única da verdade do projeto. Em um novo contexto, leia este arquivo e a pasta `/docs` antes de qualquer ação.
 
-**Última atualização:** 2026-12-08 (Fase 5 — QA concluída em emulação; aguardando aprovação)
-**Fase atual:** 5 — QA concluída em emulação, **aguardando aprovação** · próxima: **6 — Operação**
+**Última atualização:** 2026-12-09 (Fase 5 aprovada; próxima: Fase 6 — Operação)
+**Fase atual:** 5 — QA **aprovada** (2026-12-09) · próxima: **6 — Operação**
 **Situação:** Lote A: 💻 T1.1–T1.5 concluídas · ⏸️ T1.6–T1.10 aguardando o servidor. Lotes B, C, D e E validados em emulação. Fase 5 (QA) entregue: `TEST_REPORT.md`, `SECURITY_AUDIT.md`, `JANELA_SERVIDOR.md`. Tarefas de servidor: T4.9, T4.10, T5.14, T6.8, T7.4 (Dolby), T7.6, T7.7, T9.8, T10.5, T11.6, T12.6, T15.5, T15.7.
 
 ---
@@ -12,6 +12,7 @@
 
 | Data | Decisão |
 |---|---|
+| 2026-12-09 | **Fase 5 aprovada** ("Aprovado fase 5"): resultado dos testes, riscos aceitos do `SECURITY_AUDIT.md` (S7, S11–S14, S16) e as observações O1/O2 levadas para a janela no servidor |
 | 2026-12-07 | Fase 5 autorizada ("Pode"): relatório de testes com rastreabilidade, carga e longa duração; auditoria de segurança; roteiro da janela no servidor |
 | 2026-12-07 | **Lote C validado** em emulação ("Aprovado", após a demonstração `DEMO_LOTE_C.md`) |
 | 2026-12-07 | **Lote D validado** pelo usuário ("Aprovado") após a demonstração `DEMO_LOTE_D.md` |
@@ -38,7 +39,6 @@
 - [ ] Jurídico: licenciamento de patentes AAC (LC e HE) para codificador próprio (o pacote sai **sem** o plugin HE-AAC até lá; `MORFEU_DEB_FDKAAC=1` inclui)
 - [ ] TI: registrar um PEN (Private Enterprise Number) na IANA para a MIB, ou manter a raiz de teste `1.3.6.1.4.1.8072.9999.9999.2026` (troca em `snmp.enterprise_oid`)
 - [ ] TI: e-mail da engenharia para o campo mantenedor do pacote (hoje `engenharia@tvatalaia.local`) e o certificado da CA interna para `morfeuctl tls-instalar`
-- [ ] **Aprovar a Fase 5** (`TEST_REPORT.md`, `SECURITY_AUDIT.md`, `JANELA_SERVIDOR.md`)
 - [ ] Decidir as lacunas da Fase 5 (`TEST_REPORT.md` §7): papéis de rede (US-1.2), alerta sonoro, Salvar desabilitado com campo inválido, hardware no assistente
 - [ ] Revisar as redes de administração e de mídia e as faixas de portas em `/etc/morfeu/nftables.nft` antes de aplicar o firewall no servidor
 
@@ -310,7 +310,7 @@ Defeitos achados e corrigidos neste lote:
 - Aviso de erro com um problema só mostrava "1 campo inválido" em vez da mensagem.
 - Medidor de áudio repetia a escala de cores em células altas.
 
-## Fase 5 — QA (em emulação)
+## Fase 5 — QA (em emulação) — ✅ aprovada em 2026-12-09
 
 Entregáveis em `docs/04-qa/`:
 - `TEST_REPORT.md`: os 95 critérios de aceite. 73 estão cobertos por teste automatizado, 9 em emulação com conferência no servidor e 8 só no servidor. 4 atendem em parte e 1 não atende (US-1.2). O relatório traz também as métricas do PRD, os testes de longa duração e de carga e os defeitos.
@@ -352,7 +352,7 @@ Observações para a janela do servidor:
 | 2 — Arquitetura | `ARCHITECTURE.md`, `DATABASE_SCHEMA.md`, `API_SPEC.md` + `openapi.yaml`, `SECURITY_AND_COMPLIANCE.md`, `ADR/001–005` | ✅ Aprovada em 2026-12-06 |
 | 3 — Planejamento | `EXECUTION_PLAN.md`, `CONTRIBUTING.md`, `STYLE_GUIDE.md`, setup do repositório | ✅ Aprovada em 2026-12-06 |
 | 4 — Desenvolvimento | Milestones do plano de execução | 🔄 Lote A: 5 de 10 · Lote B: ✅ validado (42 de 47; 5 no servidor) · Lote C: ✅ validado (20 de 24; 4 no servidor) · Lote D: ✅ validado (18 de 21; 3 no servidor) · Lote E: ✅ validado (32 de 35; 3 no servidor) |
-| 5 — QA | `TEST_REPORT.md`, `SECURITY_AUDIT.md`, `JANELA_SERVIDOR.md` | 🔄 Concluída em emulação; aguardando aprovação. Medidas de hardware na janela do servidor |
+| 5 — QA | `TEST_REPORT.md`, `SECURITY_AUDIT.md`, `JANELA_SERVIDOR.md` | ✅ Aprovada (2026-12-09). Medidas de hardware na janela do servidor |
 | 6 — Operação | CI/CD, `DEPLOYMENT_GUIDE.md`, `OBSERVABILITY.md`, `RUNBOOK.md`, `USER_MANUAL.md` | ⬜ Não iniciada |
 
 ## Marco M0 — Setup (Fase 3)
@@ -383,7 +383,7 @@ Ubuntu 24.04, GStreamer 1.24.2, Rust estável 1.97, Node 22, x264, libdvbcsa, TS
 
 ## Próximo passo
 
-**Aguardando aprovação da Fase 5.** Depois: **Fase 6 — Operação**.
+**Fase 5 aprovada.** Próxima: **Fase 6 — Operação** (aguarda autorização e a decisão sobre as lacunas).
 - CI/CD com `rbac_matrix.py`, `security_probe.py` e RustSec semanais.
 - `DEPLOYMENT_GUIDE.md`, `OBSERVABILITY.md`, `RUNBOOK.md` e `USER_MANUAL.md`.
 - As lacunas que o usuário decidir incluir.
