@@ -9,6 +9,8 @@ import { useQuery } from "@tanstack/react-query";
 import { get } from "../api/client";
 import { STATE_LABEL, TYPE_LABEL, type ChannelSummary, type Live } from "../api/types";
 import { useLiveStore } from "../components/liveStore";
+import { useCriticalAlert, useSoundPreference } from "../components/criticalAlert";
+import type { Alarm } from "../api/types";
 import { Meter } from "../components/ui";
 import { fmtKbps } from "../components/format";
 import { useAuth } from "../auth/context";
@@ -91,6 +93,12 @@ export default function Multiview() {
     queryFn: () => get<{ items: ChannelSummary[] }>("channels"),
     refetchInterval: 15_000,
   });
+  const alarms = useQuery({
+    queryKey: ["alarms", "active"],
+    queryFn: () => get<{ items: Alarm[]; unacknowledged: number }>("alarms/active"),
+  });
+  const [sound, setSound] = useSoundPreference();
+  useCriticalAlert(alarms.data?.items, sound);
   const items = q.data?.items ?? [];
   const onAir = items.filter((c) => (status[c.id]?.state ?? c.state) === "on_air").length;
   return (
@@ -104,6 +112,10 @@ export default function Multiview() {
               : `${onAir} de ${items.length} ${items.length === 1 ? "canal" : "canais"} no ar.`}
           </p>
         </div>
+        <label className="toggle">
+          <input type="checkbox" checked={sound} onChange={(e) => setSound(e.target.checked)} />
+          Alerta sonoro em alarme crítico
+        </label>
         {can("channel.write") && (
           <button className="btn primary" onClick={() => nav("/canais/novo")}>
             Novo canal

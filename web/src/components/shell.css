@@ -154,3 +154,10 @@
     display: flex;
   }
 }
+.toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin-left: auto;
+  cursor: pointer;
+}
