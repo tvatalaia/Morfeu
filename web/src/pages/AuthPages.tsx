@@ -1,6 +1,7 @@
 /** Entrada no painel: assistente inicial (Fluxo 1), login e troca de senha. */
 import { useState, type FormEvent } from "react";
-import { ApiError, post } from "../api/client";
+import { useQuery } from "@tanstack/react-query";
+import { ApiError, get, post } from "../api/client";
 import { useAuth } from "../auth/context";
 import { ErrorNotice, TextField } from "../components/ui";
 import "./auth.css";
@@ -140,7 +141,93 @@ export function ChangePassword() {
   );
 }
 
+interface SetupHardware {
+  emulation: boolean;
+  cpu_cores: number;
+  decklink: { device: number; model: string; ports: number }[];
+  gpus: {
+    index: number;
+    name: string;
+    mem_total_mib: number;
+    driver: string | null;
+    nvenc: boolean;
+  }[];
+}
+
+/** Etapa 1 do assistente (US-1.1): o que o servidor encontrou. */
+function HardwareStep({ onNext }: { onNext: () => void }) {
+  const q = useQuery({
+    queryKey: ["setup"],
+    queryFn: () => get<{ completed: boolean; hardware?: SetupHardware }>("setup"),
+    refetchInterval: 5_000,
+  });
+  const hw = q.data?.hardware;
+  return (
+    <Frame title="Primeira configuração">
+      <p>
+        Etapa 1 de 2: confira se as placas foram reconhecidas. Se faltar alguma, confira o driver
+        (Desktop Video da Blackmagic e o driver NVIDIA) antes de continuar.
+      </p>
+      {!hw && !q.isError && <p className="muted">Procurando o hardware…</p>}
+      {q.isError && <ErrorNotice error={q.error} />}
+      {hw && (
+        <>
+          {hw.emulation && (
+            <div className="notice info">
+              Modo de emulação: as portas SDI são simuladas e nada vai para o ar.
+            </div>
+          )}
+          <h2>Placas de vídeo SDI</h2>
+          {hw.decklink.length === 0 ? (
+            <div className="notice error">
+              Nenhuma placa DeckLink encontrada. Entradas e saídas SDI ficam indisponíveis; canais
+              só por rede (SRT, UDP, HLS).
+            </div>
+          ) : (
+            <ul className="hw-list">
+              {hw.decklink.map((d) => (
+                <li key={d.device}>
+                  <strong>{d.model}</strong> <span>{d.ports} portas SDI</span>
+                </li>
+              ))}
+            </ul>
+          )}
+          <h2>GPU</h2>
+          {hw.gpus.length === 0 ? (
+            <div className="notice error">
+              Nenhuma GPU NVIDIA encontrada: a codificação vai usar a CPU ({hw.cpu_cores} núcleos),
+              com menos canais por servidor.
+            </div>
+          ) : (
+            <ul className="hw-list">
+              {hw.gpus.map((g) => (
+                <li key={g.index}>
+                  <strong>{g.name}</strong>{" "}
+                  <span>
+                    {Math.round(g.mem_total_mib / 1024)} GiB
+                    {g.driver ? `, driver ${g.driver}` : ""},{" "}
+                    {g.nvenc ? "NVENC disponível" : "sem NVENC"}
+                  </span>
+                </li>
+              ))}
+            </ul>
+          )}
+        </>
+      )}
+      <button className="btn primary" disabled={!hw} onClick={onNext}>
+        Continuar
+      </button>
+    </Frame>
+  );
+}
+
 export function Setup() {
+  const [step, setStep] = useState<"hardware" | "admin">("hardware");
+  if (step === "hardware") return <HardwareStep onNext={() => setStep("admin")} />;
+  return <AdminStep />;
+}
+
+function AdminStep() {
   const { login } = useAuth();
   const [form, setForm] = useState({
     username: "admin",
@@ -168,8 +255,8 @@ export function Setup() {
   return (
     <Frame title="Primeira configuração">
       <p>
-        Este servidor ainda não tem administrador. Crie a conta que vai cadastrar os usuários, os
-        canais e os destinos de alarme.
+        Etapa 2 de 2. Este servidor ainda não tem administrador. Crie a conta que vai cadastrar os
+        usuários, os canais e os destinos de alarme.
       </p>
       <form onSubmit={submit}>
         <TextField

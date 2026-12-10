@@ -18,8 +18,30 @@ use crate::util::{new_id, valid_username};
 /// `GET /setup`: público enquanto a configuração não foi concluída.
 pub async fn status(State(st): State<AppState>) -> ApiResult<Json<serde_json::Value>> {
     let done = st.is_setup_done().await?;
-    // a detecção de DeckLink e GPU entra no marco M5 (T5.10)
-    Ok(Json(json!({"completed": done})))
+    if done {
+        return Ok(Json(json!({"completed": true})));
+    }
+    // etapa de hardware (US-1.1): só enquanto o assistente está aberto, sem login
+    let ports: Vec<(i64, String, i64)> = sqlx::query_as(
+        "SELECT device_index, model, COUNT(*) FROM sdi_port WHERE present = 1
+         GROUP BY device_index, model ORDER BY device_index",
+    )
+    .fetch_all(&st.db)
+    .await?;
+    let decklink: Vec<serde_json::Value> = ports
+        .into_iter()
+        .map(|(device, model, n)| json!({"device": device, "model": model, "ports": n}))
+        .collect();
+    let gpus = st.health.latest().gpus;
+    Ok(Json(json!({
+        "completed": false,
+        "hardware": {
+            "emulation": st.cfg.emulation,
+            "cpu_cores": st.cfg.cpu_cores,
+            "decklink": decklink,
+            "gpus": gpus,
+        },
+    })))
 }
 
 /// Administrador inicial.

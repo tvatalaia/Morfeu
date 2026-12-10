@@ -125,11 +125,15 @@ pub struct Gpu {
     pub mem_total_mib: f64,
     /// Temperatura (°C).
     pub temp_c: Option<f64>,
+    /// Versão do driver.
+    pub driver: Option<String>,
+    /// O codificador NVENC respondeu (uso numérico, não `[N/A]`).
+    pub nvenc: bool,
 }
 
 /// Campos pedidos ao `nvidia-smi` (nessa ordem).
 pub const NVIDIA_SMI_QUERY: &str =
-    "index,name,utilization.gpu,utilization.encoder,memory.used,memory.total,temperature.gpu";
+    "index,name,utilization.gpu,utilization.encoder,memory.used,memory.total,temperature.gpu,driver_version";
 
 /// Lê a saída de `nvidia-smi --query-gpu=<NVIDIA_SMI_QUERY> --format=csv,noheader,nounits`.
 #[must_use]
@@ -149,6 +153,11 @@ pub fn parse_nvidia_smi(text: &str) -> Vec<Gpu> {
                 mem_used_mib: num(f[4]).unwrap_or(0.0),
                 mem_total_mib: num(f[5]).unwrap_or(0.0),
                 temp_c: num(f[6]),
+                driver: f
+                    .get(7)
+                    .filter(|s| !s.is_empty() && !s.starts_with('['))
+                    .map(|s| (*s).to_string()),
+                nvenc: num(f[3]).is_some(),
             })
         })
         .collect()
@@ -211,8 +220,12 @@ mod tests {
     #[test]
     fn nvidia_smi() {
         let g = parse_nvidia_smi(
-            "0, NVIDIA RTX A4000, 35, 62, 2100, 16376, 58\n1, NVIDIA T400, [N/A], 0, 10, 2048, [N/A]\n",
+            "0, NVIDIA RTX A4000, 35, 62, 2100, 16376, 58, 550.54.15\n1, NVIDIA T400, [N/A], [N/A], 10, 2048, [N/A]\n",
         );
+        assert_eq!(g[0].driver.as_deref(), Some("550.54.15"));
+        assert!(g[0].nvenc);
+        assert!(!g[1].nvenc, "sem uso do codificador = sem NVENC");
+        assert_eq!(g[1].driver, None);
         assert_eq!(g.len(), 2);
         assert_eq!(g[0].name, "NVIDIA RTX A4000");
         assert!((g[0].encoder_pct - 62.0).abs() < 1e-9);

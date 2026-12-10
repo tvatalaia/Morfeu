@@ -96,3 +96,26 @@ async fn duas_abas_concluindo_ao_mesmo_tempo_criam_um_admin_so() {
         .unwrap();
     assert_eq!(n, 1);
 }
+
+#[tokio::test]
+async fn assistente_mostra_o_hardware_encontrado_so_antes_de_concluir() {
+    // US-1.1: a etapa de hardware lista cada DeckLink (modelo e portas) e cada GPU
+    let app = TestApp::new().await;
+    let s = app.get("/api/v1/setup", &Auth::None).await;
+    s.expect(200);
+    let hw = &s.json["hardware"];
+    let cards = hw["decklink"].as_array().expect("lista de placas");
+    assert_eq!(cards.len(), 1);
+    assert_eq!(cards[0]["model"], "DeckLink (emulada)");
+    assert_eq!(cards[0]["ports"], 4);
+    assert!(hw["gpus"].is_array());
+    assert_eq!(hw["emulation"], true);
+
+    app.setup().await;
+    let s = app.get("/api/v1/setup", &Auth::None).await;
+    assert_eq!(s.json["completed"], true);
+    assert!(
+        s.json.get("hardware").is_none(),
+        "depois do setup, nada de hardware sem login"
+    );
+}
