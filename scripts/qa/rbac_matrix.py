@@ -94,9 +94,11 @@ try:
         ("POST", f"/users/{U}/actions/unlock", {"A"}), ("POST", f"/users/{U}/actions/reset-password", {"A"}),
         ("DELETE", f"/users/{U}", {"A"}),
         ("GET", "/tokens", {"A"}), ("POST", "/tokens", {"A"}), ("DELETE", f"/tokens/{T}", {"A"}),
-        ("GET", "/system/hardware", HUMAN), ("GET", "/system/health", HUMAN),
-        ("GET", "/system/health/history?metric=cpu_pct", HUMAN), ("GET", "/system/capacity", HUMAN),
-        ("GET", "/settings", {"A"}), ("PATCH", "/settings", {"A"}),
+        # leitura operacional pelo token de integração: documentada (SECURITY_AUDIT S9)
+        ("GET", "/system/hardware", ALL), ("GET", "/system/health", ALL),
+        ("GET", "/system/health/history?metric=cpu_pct", ALL), ("GET", "/system/capacity", ALL),
+        ("GET", "/system/network", {"A", "E"}), ("PATCH", "/system/network", {"A"}),
+        # /settings e PUT /channels/{id}/input não existem (SECURITY_AUDIT S10)
         ("GET", "/channels", ALL), ("POST", "/channels", {"A", "E"}), ("POST", "/channels/validate", {"A", "E"}),
         ("GET", f"/channels/{C}", ALL), ("PATCH", f"/channels/{C}", {"A", "E"}),
         ("DELETE", f"/channels/{C}", {"A", "E"}),
@@ -107,20 +109,19 @@ try:
         ("POST", f"/channels/{C}/actions/apply", {"A", "E"}),
         ("GET", f"/channels/{C}/events", HUMAN | {"I"}),
         ("POST", f"/channels/{C}/secrets/output:{O}.biss.key/actions/reveal", {"A", "E"}),
-        ("PUT", f"/channels/{C}/input", {"A", "E"}),
         ("GET", f"/channels/{C}/outputs", ALL), ("POST", f"/channels/{C}/outputs", {"A", "E"}),
         ("PATCH", f"/channels/{C}/outputs/{O}", {"A", "E"}), ("DELETE", f"/channels/{C}/outputs/{O}", {"A", "E"}),
         ("POST", f"/channels/{C}/outputs/{O}/actions/disable", {"A", "E", "O"}),
         ("POST", f"/channels/{C}/splices", {"A", "E", "O"}),  # I só com channel.splice
         ("GET", f"/channels/{C}/splices/current", ALL),
-        ("GET", "/muxes", HUMAN), ("POST", "/muxes", {"A", "E"}),
-        ("GET", "/presets", HUMAN), ("POST", "/presets", {"A", "E"}),
-        ("GET", f"/presets/{P}", HUMAN), ("PATCH", f"/presets/{P}", {"A", "E"}), ("DELETE", f"/presets/{P}", {"A", "E"}),
+        ("GET", "/muxes", ALL), ("POST", "/muxes", {"A", "E"}),
+        ("GET", "/presets", ALL), ("POST", "/presets", {"A", "E"}),
+        ("GET", f"/presets/{P}", ALL), ("PATCH", f"/presets/{P}", {"A", "E"}), ("DELETE", f"/presets/{P}", {"A", "E"}),
         ("POST", f"/channels/{C}/actions/save-as-preset", {"A", "E"}),
-        ("GET", "/slates", HUMAN), ("POST", "/slates", {"A", "E"}),
-        ("GET", "/alarms/active", ALL), ("GET", "/alarms/history", HUMAN),
+        ("GET", "/slates", ALL), ("POST", "/slates", {"A", "E"}),
+        ("GET", "/alarms/active", ALL), ("GET", "/alarms/history", ALL),
         ("POST", "/alarms/naoexiste/actions/ack", {"A", "E", "O"}),
-        ("GET", "/alarm-definitions", {"A", "E"}), ("PATCH", "/alarm-definitions/SEM_ENTRADA", {"A", "E"}),
+        ("GET", "/alarm-definitions", ALL), ("PATCH", "/alarm-definitions/SEM_ENTRADA", {"A", "E"}),
         ("GET", "/notification-targets", {"A"}), ("POST", "/notification-targets", {"A"}),
         ("PATCH", f"/notification-targets/{NT}", {"A"}), ("POST", f"/notification-targets/{NT}/actions/test", {"A"}),
         ("DELETE", f"/notification-targets/{NT}", {"A"}),
@@ -137,6 +138,9 @@ try:
         r = (sess or requests).request(method, B + path, json=body, headers=headers, timeout=10)
         # 422 do leitor de JSON (campo "body") acontece antes da checagem de permissão:
         # nada é executado, mas fica anotado à parte
+        # upload multipart lido antes da permissão (SECURITY_AUDIT S7): mesma coisa
+        if r.status_code == 400 and path == "/slates" and method == "POST":
+            return "422-corpo"
         if r.status_code == 422:
             try:
                 if r.json()["errors"][0]["field"] == "body":

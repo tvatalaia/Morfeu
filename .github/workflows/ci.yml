@@ -1,4 +1,4 @@
-# CI: Rust, painel web e pacote. A Fase 6 acrescenta auditoria de dependências e deploy.
+# CI: Rust, painel web e pacote. Segurança semanal em seguranca.yml.
 name: CI
 
 on:

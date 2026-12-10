@@ -1,0 +1,56 @@
+# Segurança toda semana (Fase 6; recomendações 1 do SECURITY_AUDIT.md):
+# matriz de permissões, verificações ativas e dependências (RustSec e npm).
+# Falha só com problema novo: os desvios aceitos estão anotados nos próprios scripts.
+name: Segurança semanal
+
+on:
+  schedule:
+    - cron: "17 9 * * 1" # segunda, 06:17 em Maceió
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - "scripts/qa/**"
+      - ".github/workflows/seguranca.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  dependencias:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Base RustSec do dia
+        run: git clone --depth 1 https://github.com/rustsec/advisory-db "$RUNNER_TEMP/advisory-db"
+      - name: Cargo.lock contra a RustSec
+        run: python3 scripts/qa/rustsec_check.py "$RUNNER_TEMP/advisory-db" Cargo.lock
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: npm audit (painel)
+        working-directory: web
+        run: npm ci --silent && npm audit --audit-level=low
+
+  api:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Dependências do GStreamer
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev \
+            gstreamer1.0-plugins-base gstreamer1.0-plugins-good gstreamer1.0-plugins-bad \
+            gstreamer1.0-plugins-ugly gstreamer1.0-libav \
+            libdvbcsa-dev libsqlite3-dev
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install requests "websockets>=14"
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo build -p morfeu-api -p morfeu-worker
+      - name: Matriz de permissões (todas as rotas × todos os perfis)
+        run: python3 scripts/qa/rbac_matrix.py
+      - name: Verificações ativas (sessão, segredos, SSRF, WebSocket, auditoria)
+        run: python3 scripts/qa/security_probe.py

@@ -4,6 +4,7 @@
 Uso: scripts/qa/rustsec_check.py <pasta do advisory-db> [Cargo.lock]
 Mostra cada aviso que atinge uma versão travada: vulnerabilidade, sem manutenção
 (unmaintained) ou retirada (yanked/unsound), e se há versão corrigida.
+Sai com 1 se houver aviso fora da lista ACEITOS (decididos em SECURITY_AUDIT.md), para a CI.
 """
 import re, sys, tomllib
 from pathlib import Path
@@ -48,6 +49,10 @@ def satisfies(ver, req):
             elif vv[:2] != base[:2]: return False
     return True
 
+# avisos já avaliados e aceitos (SECURITY_AUDIT.md S13): só em tempo de compilação/macro,
+# trazidos pelo gstreamer-rs
+ACEITOS = {"RUSTSEC-2026-0543", "RUSTSEC-2024-0436"}
+
 found = []
 for f in (db / "crates").glob("*/*.md"):
     name = f.parent.name
@@ -70,4 +75,6 @@ for f in (db / "crates").glob("*/*.md"):
 
 for kind, name, ver, aid, title, patched in sorted(found):
     print(f"{kind:13} {name} {ver}  {aid}  {title}  | corrigido em: {', '.join(patched) or 'nenhuma'}")
-print(f"{len(pkgs)} crates conferidos; {len(found)} avisos")
+novos = [f for f in found if f[3] not in ACEITOS]
+print(f"{len(pkgs)} crates conferidos; {len(found)} avisos ({len(found) - len(novos)} já aceitos)")
+sys.exit(1 if novos else 0)
