@@ -188,6 +188,8 @@ Preenchida pela detecção de hardware a cada inicialização.
 
 Regra de aplicação: sempre pelo menos uma interface `management` (US-1.2).
 
+> **Fase 6 (migration 0007):** criada como desenhada. Interface sem linha = `unused`. Enquanto a tabela está vazia (servidor recém-instalado), qualquer interface vale nas saídas; depois do primeiro papel definido, entradas e saídas UDP/RTP só em `media`.
+
 #### `network_binding` → implementada como `resource_claim` (migration 0002)
 
 > **Como ficou no M5:** a tabela se chama `resource_claim (channel_id, field, key, active)` e cobre também as portas SDI. A `key` é exata (`sdi:decklink:0:1`, `listen:*:9001`, `mcast:239.1.1.1:5000`) com índice único entre as ativas. As regras de **sobreposição** ("todos os IPs" × IP específico, SRT × UDP na mesma porta) ficam em `morfeu-core::conflicts`, que roda antes e devolve a mensagem com o canal dono; o índice é a rede de segurança.

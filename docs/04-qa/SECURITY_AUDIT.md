@@ -93,7 +93,19 @@ semana (Fase 6).
 
 ## 7. Recomendações para a Fase 6
 
-1. Rodar `rbac_matrix.py`, `security_probe.py` e a conferência RustSec na CI.
+1. ~~Rodar `rbac_matrix.py`, `security_probe.py` e a conferência RustSec na CI.~~ **Feito na
+   Fase 6:** `.github/workflows/seguranca.yml`, toda segunda e em PR que mexa nos scripts.
+   Os desvios aceitos (S7, S9, S10, S13) estão anotados nos scripts; a CI falha só com
+   problema novo.
 2. Teste de intrusão externo antes de abrir o SRT listener para a internet.
 3. Rotação da chave mestra (re-cifrar os segredos) como comando do `morfeuctl`.
 4. Revisar a lista de redes do `nftables.nft` com a TI antes de aplicar.
+
+## 8. Fase 6 — o que mudou na superfície de ataque
+
+| Mudança | Avaliação |
+|---|---|
+| `GET /setup` mostra o hardware (modelo das placas, memória da GPU, versão do driver) sem login | Só enquanto o assistente não foi concluído; depois, só `completed`. Nesse intervalo o servidor ainda não tem usuários, e o nginx atende só a rede de gestão (`admin_v4`). Aceito |
+| `GET/PATCH /system/network` | Leitura: Engenharia e Administrador; escrita: só Administrador, com CSRF, auditada (`system.network.update`) e sem deixar o servidor sem interface de gestão. Na matriz de permissões (406 verificações, sem desvio) |
+| `POST /channels/validate` chamado enquanto se digita | Conta no limite de 300 escritas por minuto do usuário; o editor espera 400 ms sem digitação antes de chamar. Com `channel_id`, exige `channel.write` e o canal existir |
+

@@ -116,7 +116,7 @@ Perfis: **A** Admin · **E** Engenharia · **O** Operador · **V** Somente-leitu
 
 | Método e caminho | Descrição | Perfis | US |
 |---|---|---|---|
-| `GET /setup` | Estado do assistente (`completed`, hardware detectado) | público até concluir | 1.1 |
+| `GET /setup` | Estado do assistente (`completed`); enquanto não concluído, também `hardware` (DeckLink com modelo e portas; GPU com modelo, memória, driver e NVENC) | público até concluir | 1.1 |
 | `POST /setup` | Conclui o assistente (cria Admin, NICs, fuso) | público até concluir | 1.1 |
 | `POST /auth/login` | Login `{username, password}`; devolve cookie, `csrf_token`, usuário e permissões efetivas | público | 11.1 |
 | `POST /auth/logout` | Encerra a sessão | todos | — |
@@ -141,7 +141,7 @@ Perfis: **A** Admin · **E** Engenharia · **O** Operador · **V** Somente-leitu
 | `GET /system/health` | Leitura a cada 5 s: `cpu_pct`, `cpu_cores`, `load_1m`, `mem_pct`, `mem_total_bytes`, `disk_pct`, `temp_c`, `gpus[]` (`util_pct`, `encoder_pct`, `mem_used_mib`, `mem_total_mib`, `temp_c`) e `net{iface: {rx_mbps, tx_mbps}}`. Campo `null` quando o servidor não tem o sensor | A E O V | 9.3 |
 | `GET /system/health/history?metric=&scope=&from=&to=` | Série de 1 min (`points[]` com `minute`, `avg`, `min`, `max`; padrão: últimas 24 h). `scope` = `system` ou o id de um canal; `available` lista as métricas gravadas (`cpu_pct`, `mem_pct`, `disk_pct`, `temp_c`, `gpu_util_pct`, `gpu_enc_pct`, `gpu_mem_pct` e, por canal, `out_bitrate_kbps`, `fps`, `cc_errors`…). Retenção: 7 dias | A E O V | 9.3 |
 | `GET /system/capacity` | Capacidade usada e livre (sessões NVENC, CPU estimada) | A E O V | 9.3 |
-| `GET /system/network` · `PATCH /system/network` | Papéis das NICs | A E (leitura) · A (escrita) | 1.2 |
+| `GET /system/network` · `PATCH /system/network` | Interfaces com IP, velocidade, link e papel (`management`, `media`, `unused`). `PATCH {"interfaces":[{"name","role"}]}`; 409 `LAST_MANAGEMENT_INTERFACE` se ficar sem gestão. Com papéis definidos, entradas e saídas UDP/RTP só em interface de mídia (422 `NOT_MEDIA_INTERFACE`); mídia sem link abre `REDE_SEM_LINK` | A E (leitura) · A (escrita) | 1.2 |
 | `GET /settings` · `PATCH /settings` | Política de senha, retenção, fuso, NTP. **Não implementado no MVP**: os valores ficam na tabela `setting` e mudam pelo banco (Fase 6: tela de configurações) | A | — |
 
 ### 5.4 Canais
@@ -150,7 +150,7 @@ Perfis: **A** Admin · **E** Engenharia · **O** Operador · **V** Somente-leitu
 |---|---|---|---|
 | `GET /channels` | Lista com estado ao vivo resumido | A E O V I | 9.1, 5.2 |
 | `POST /channels` | Cria (opcional `preset_id`) | A E | 2.1 |
-| `POST /channels/validate` | Valida sem salvar (conflitos, capacidade) | A E | 2.1 |
+| `POST /channels/validate[?channel_id=]` | Valida sem salvar (regras, conflitos, capacidade). O editor chama enquanto a pessoa digita; com `channel_id`, as portas do próprio canal não são conflito e os segredos mascarados valem os salvos | A E | 2.1 |
 | `GET /channels/{id}` | Configuração completa (segredos mascarados) | A E O V I | — |
 | `PATCH /channels/{id}` | Altera; resposta indica `restart_required` | A E | 10.2 |
 | `DELETE /channels/{id}` | Exclusão lógica; exige estado parado e não estar em MPTS | A E | 10.2 |

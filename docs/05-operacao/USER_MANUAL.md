@@ -1,0 +1,130 @@
+# Manual do usuário — Morfeu
+
+> Fase 6. Para quem opera e configura os canais pelo painel. Problemas e alarmes:
+> `RUNBOOK.md`.
+
+## 1. Entrar
+
+Abra `https://<endereço do Morfeu>/` no navegador da rede de gestão e entre com seu
+usuário. No primeiro acesso, o sistema pede para trocar a senha temporária (12 caracteres
+ou mais). Depois de 5 senhas erradas, a conta fica bloqueada por 15 minutos.
+
+O menu fica à esquerda. Cada pessoa vê só o que o perfil dela permite:
+
+| Perfil | Pode |
+|---|---|
+| **Somente leitura** | Ver mosaico, canais, alarmes e saúde do servidor |
+| **Operador** | O anterior, mais iniciar, parar e reiniciar canais não protegidos, marcar alarmes como vistos e inserir break |
+| **Engenharia** | O anterior, mais criar e alterar canais, presets, MPTS, regras e destinos de alarme; parar canais protegidos |
+| **Administrador** | Tudo, mais usuários, tokens, auditoria e papéis da rede |
+
+A faixa do topo mostra se o painel está recebendo o estado ao vivo e quantos alarmes
+estão abertos.
+
+## 2. Mosaico
+
+Menu **Mosaico**: um quadro por canal, com miniatura atualizada a cada segundo, medidores
+de áudio, taxa de saída e o estado escrito ("No ar", "Sem entrada", "Parado", "Falha").
+A cor acompanha o estado, mas o texto sempre diz o que está acontecendo.
+
+- Clique num canal para abrir o detalhe.
+- **Alerta sonoro em alarme crítico** (canto superior direito): marque para ouvir dois bipes
+  quando abrir um alarme crítico. Vale só para este navegador e fica guardado para a
+  próxima vez.
+
+## 3. Detalhe do canal
+
+| Parte | O que mostra |
+|---|---|
+| **Sinal** | Entrada, formato recebido, taxa, quadros por segundo, áudio e legenda; para SRT, RTT, banda, perdas e retransmissões |
+| **Saídas** | Cada destino com taxa e estado; SRT com as estatísticas da conexão |
+| **Condições de alarme agora** | O que está fora do normal neste momento |
+| **Eventos** | Histórico do canal: conexões, quedas, reinícios, breaks, alarmes |
+
+Botões no topo:
+- **Iniciar** e **Parar**: parar um canal no ar pede para **digitar o nome do canal**, para
+  ninguém tirar o canal errado do ar. Canal **protegido** só a Engenharia para.
+- **Reiniciar**: reinicia o processo do canal (alguns segundos de corte).
+- **Editar**: abre o editor (Engenharia).
+- **Aplicar agora**: aparece quando uma mudança de codificação foi gravada com o canal no ar;
+  aplica com um reinício rápido e, se o canal não voltar, desfaz sozinho.
+- **Salvar como preset**: guarda a configuração para criar outros canais iguais.
+
+### Break comercial
+
+Em canais com SCTE-35 ligado, a parte **Break comercial** permite:
+1. informar a **Duração (segundos)**;
+2. clicar **Iniciar break**: o sinal de corte vai no TS e no HLS;
+3. o equipamento à frente volta sozinho ao fim; para voltar antes, **Voltar ao programa**.
+
+## 4. Alarmes
+
+Menu **Alarmes**:
+- **Abertos**: o que está acontecendo agora, com severidade escrita (Crítico, Maior, Menor,
+  Aviso). **Marcar como visto** avisa a equipe que alguém já está cuidando; o alarme só
+  fecha quando a causa acaba.
+- **Histórico**: alarmes passados, com filtro por severidade, código e data.
+- **Regras** (Engenharia): severidade, limite e tempos de cada tipo de alarme.
+- **Notificações** (Engenharia): para onde os alarmes vão fora do painel (webhook, SNMP).
+  Use **Testar** depois de cadastrar.
+
+## 5. Criar ou alterar um canal (Engenharia)
+
+Mosaico → **Novo canal**, ou no canal → **Editar**. O editor tem cinco abas:
+
+| Aba | O que se define |
+|---|---|
+| **Geral e entrada** | Nome, protegido, iniciar com o servidor, entrada (SDI, SRT, UDP, RTP) |
+| **Vídeo** | Codec, resolução, quadros, taxa, GOP |
+| **Áudio** | Faixas: par SDI, codec (AAC-LC padrão), taxa, idioma, PID |
+| **TS, SCTE e legenda** | PIDs, Service ID, taxa do multiplex, SCTE-35, closed caption |
+| **Saídas** | Destinos: UDP, RTP, SRT, HLS (Íris), SDI |
+
+Enquanto você digita, o painel confere cada valor com as regras do servidor. Um valor fora
+da faixa (por exemplo, 200000 kbit/s numa saída HD) fica marcado em vermelho com a
+explicação, e o botão **Criar canal** / **Salvar alterações** só libera quando tudo estiver
+certo. A aba com problema mostra quantos erros tem.
+
+Saídas UDP e RTP pedem a **Interface de rede**. Depois que o Administrador define os papéis
+em **Sistema → Rede**, a lista mostra só as interfaces de **mídia** (com aviso se estiver sem
+link).
+
+**Canal no ar:** saídas novas, alteradas ou removidas entram **a quente**, sem cortar o
+sinal. Mudanças de vídeo, áudio ou TS ficam gravadas e você aplica depois, no detalhe do
+canal, com **Aplicar agora**.
+
+## 6. Presets e MPTS
+
+- Menu **Presets**: configurações prontas. No editor de canal novo, escolha o preset e só
+  ajuste nome, entrada e saídas. **Exportar configuração** e **Importar configuração**
+  levam tudo de um servidor para outro (segredos não vão junto).
+- Menu **MPTS** (Engenharia): junta vários canais num transport stream só (ex.:
+  multiprogramação ISDB-T), com PIDs e Service ID de cada programa.
+
+## 7. Sistema
+
+Menu **Sistema**:
+- uso de CPU, memória, disco, temperatura, GPU e rede, com gráficos das últimas 24 horas;
+- capacidade: quantos núcleos os canais no ar usam do total reservado para vídeo;
+- **Rede** (Engenharia e Administrador): cada interface com endereço IP, velocidade, link e
+  papel. O Administrador escolhe **Gestão**, **Mídia** ou **Sem uso** e clica
+  **Salvar papéis**. Não dá para ficar sem nenhuma de gestão;
+- **Portas SDI**: cada porta da DeckLink, livre ou em uso por qual canal.
+
+## 8. Administração (Administrador)
+
+- **Usuários**: criar (o sistema mostra uma senha temporária uma vez), mudar perfil,
+  **Desbloquear**, **Nova senha** e **Remover**.
+- **Tokens**: chaves para integrações (Íris, Chronos, automação), com perfil e permissões.
+  O token aparece uma vez só; guarde na integração. **Revogar** corta na hora.
+- **Auditoria**: quem fez o quê e quando, com o antes e o depois. Senhas e chaves nunca
+  aparecem.
+
+## 9. Primeira configuração do servidor
+
+Num servidor recém-instalado, o painel abre o assistente:
+1. **Etapa 1:** mostra a placa DeckLink (modelo e portas) e a GPU (modelo, memória, driver,
+   NVENC). Se faltar algo, chame a engenharia antes de **Continuar**.
+2. **Etapa 2:** cria o primeiro Administrador.
+
+Detalhes no `DEPLOYMENT_GUIDE.md`.

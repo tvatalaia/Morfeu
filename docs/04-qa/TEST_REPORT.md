@@ -9,7 +9,7 @@
 | Item | Resultado |
 |---|---|
 | Testes automatizados | **335 Rust + 25 web**, todos passando; clippy e oxlint sem avisos |
-| Critérios de aceite das 25 histórias | 95 critérios: **73 ✅** em teste automatizado; 9 ✅ em emulação com conferência final no servidor; 8 🖥️ só no servidor; **4 ⚠️** e **1 ❌** (seção 7) |
+| Critérios de aceite das 25 histórias | 95 critérios: **77 ✅** em teste automatizado (4 deles fechados na Fase 6); 9 ✅ em emulação com conferência final no servidor; 8 🖥️ só no servidor; **1 ⚠️** (US-10.2: o aviso de reinício não estima os segundos) e **0 ❌** |
 | Longa duração (60 min, quedas de SRT e morte de worker a cada 5 min) | **Passou.** 11 falhas provocadas, todas recuperadas sozinhas; 0 erros da API; os dois canais no ar no fim. Memória do decoder com observação (O1) |
 | Carga | **Passou** depois de 2 correções: 30 clientes e 20 painéis por 60 s, 733 requisições/s, p95 68 ms, 0 erros; canais a ≥ 29,7 fps durante a carga |
 | Segurança | Matriz de permissões (413 chamadas), 31 testes ativos, dependências (RustSec e npm): ver `SECURITY_AUDIT.md` |
@@ -28,11 +28,11 @@ Os nomes são das funções de teste (`crates/**/tests/*.rs`, `crates/**/src/*.r
 | Critério | Situação | Evidência |
 |---|---|---|
 | US-1.1 Sem usuários, só o assistente responde | ✅ | `antes_do_setup_so_o_assistente_responde`; `App.test` (servidor novo abre o assistente) |
-| US-1.1 Assistente lista DeckLinks e GPUs | ⚠️ | A API detecta (`GET /system/hardware`, `retomada_no_boot_e_hardware_ausente`); a tela do assistente não mostra a lista (aparece em Sistema). Versão do driver: 🖥️ |
+| US-1.1 Assistente lista DeckLinks e GPUs | ✅ (Fase 6) · 🖥️ real | `assistente_mostra_o_hardware_encontrado_so_antes_de_concluir`, `nvidia_smi` (driver e NVENC), `Setup.test`. Placas reais: T5.14 |
 | US-1.1 Senha pela política; assistente não volta | ✅ | `senha_fraca_no_setup_e_recusada_por_campo`, `setup_conclui_uma_vez_e_o_admin_entra_sem_trocar_senha` |
 | US-1.1 Duas abas concluindo | ✅ | `duas_abas_concluindo_ao_mesmo_tempo_criam_um_admin_so` |
 | US-1.1 Sem DeckLink/GPU: aviso e segue | ✅ | `sem_gpu_tudo_vai_para_a_cpu`, `retomada_no_boot_e_hardware_ausente` |
-| US-1.2 Papéis das interfaces de rede | ❌ | `GET/PATCH /system/network` e a tela não foram implementados; a interface de saída é digitada no editor. Proposta: Fase 6 |
+| US-1.2 Papéis das interfaces de rede | ✅ (Fase 6) | `lista_as_placas_com_estado_velocidade_e_papel`, `papeis_so_o_admin_muda_e_sempre_sobra_uma_de_gestao`, `saida_multicast_so_em_placa_de_midia`, `placa_de_midia_sem_link_abre_rede_sem_link`, `Network.test`, `ChannelEditor.test` (só interfaces de mídia) |
 
 ### Épico 2 — Encoder
 
@@ -40,7 +40,7 @@ Os nomes são das funções de teste (`crates/**/tests/*.rs`, `crates/**/src/*.r
 |---|---|---|
 | US-2.1 Formato SDI detectado | 🖥️ | T4.10 (emulação usa fonte de teste) |
 | US-2.1 Codec, perfil, nível, resolução, fps, CBR/VBR, GOP, B-frames, baixa latência | ✅ | `validation_tests` (18 testes de vídeo), `video_sai_em_high_4_2_0_progressivo`, `entrelacado_480i_sai_codificado_por_campos_e_conforme` |
-| US-2.1 Valor fora da faixa: erro no campo | ⚠️ | Erro no campo certo (`ChannelEditor.test`: "mostra o erro da API no campo certo"), mas só depois de clicar em Salvar; o botão não fica desabilitado antes |
+| US-2.1 Valor fora da faixa: erro no campo | ✅ (Fase 6) | `ChannelEditor.test` ("valor fora da faixa mostra o erro no campo e desabilita o botão"), `validate_de_canal_existente_nao_acusa_conflito_com_ele_mesmo` |
 | US-2.1 No ar em até 10 s, bitrate ±5 % | ✅ emulação · 🖥️ real | `ciclo_iniciar_no_ar_parar_com_confirmacao_e_excluir`, `taxa_do_ts_e_constante` |
 | US-2.1 Porta SDI em uso aparece com o nome do canal | ✅ | `mesma_porta_sdi_em_dois_canais_conflita`; editor mostra "(usada por …)" |
 | US-2.1 Mudança de formato com o canal no ar | 🖥️ | T4.9 |
@@ -132,7 +132,7 @@ Os nomes são das funções de teste (`crates/**/tests/*.rs`, `crates/**/src/*.r
 | Critério | Situação | Evidência |
 |---|---|---|
 | US-9.1 Cartão com nome, tipo, estado, miniatura ≥ 1×/s, 2 medidores, bitrate, alarmes | ✅ | `Multiview.test`; miniatura passou de 2 s para 1 s nesta fase |
-| US-9.1 Vermelho em até 2 s; alerta sonoro opcional | ⚠️ | O estado chega pelo WebSocket em ~1 s (`websocket_entrega_o_estado_ao_vivo`); **não há alerta sonoro** |
+| US-9.1 Vermelho em até 2 s; alerta sonoro opcional | ✅ (Fase 6) | Estado pelo WebSocket em ~1 s (`websocket_entrega_o_estado_ao_vivo`); alerta sonoro opcional (`criticalAlert.test`) |
 | US-9.1 Detalhe com preview, medidores, saídas e eventos | ✅ | 🎬 `DEMO_LOTE_E` (tela) |
 | US-9.1 Sem conexão: faixa e reconexão | ✅ | `live.test` (reconecta depois de cair) |
 | US-9.1 Preview até 5 % de CPU | 🖥️ | Medir no T1.10 |
@@ -280,11 +280,8 @@ A primeira rodada achou dois defeitos de limite:
 
 | Lacuna | Proposta |
 |---|---|
-| US-1.2 papéis das interfaces de rede | Tela e `/system/network` na Fase 6, junto com as configurações (`/settings`) |
-| US-9.1 alerta sonoro | Som opcional no navegador para alarme crítico (≈ ½ dia) |
-| US-2.1 Salvar desabilitado com campo inválido | Validação no navegador antes do envio (faixas básicas) (≈ 1 dia) |
-| US-1.1 lista de hardware no assistente | Mostrar `/system/hardware` na etapa do assistente (≈ ½ dia) |
+| US-1.2, US-9.1, US-2.1, US-1.1 | **Feitas na Fase 6** (2026-12-09), por decisão do usuário |
 | O1 memória do decoder | Noite inteira com quedas no servidor (roteiro, dia 4, item 4) |
 | O2 estimador de capacidade conservador | Calibrar com NVENC e DeckLink no T1.10 |
 | Quadros perdidos | `dropped_frames` sai sempre 0: a contagem real vem da DeckLink e entra no T4.10 |
-| Alarmes que só o servidor dispara | `FORMATO_INCOMPATIVEL` (T4.9), `PASSTHROUGH_SEM_DOLBY` (T7.4) e `REF_AUSENTE` (T7.7) estão nas regras mas nenhum código os abre ainda; `REDE_SEM_LINK` depende da US-1.2 |
+| Alarmes que só o servidor dispara | `FORMATO_INCOMPATIVEL` (T4.9), `PASSTHROUGH_SEM_DOLBY` (T7.4) e `REF_AUSENTE` (T7.7) estão nas regras mas nenhum código os abre ainda; `REDE_SEM_LINK` passou a existir na Fase 6 (US-1.2) |

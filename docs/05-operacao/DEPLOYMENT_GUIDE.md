@@ -1,0 +1,177 @@
+# Guia de instalação — Morfeu
+
+> Fase 6. Para a TI e a Engenharia. Instalação num servidor novo, atualização, volta de
+> versão e remoção. Em caso de problema com o sistema já no ar, use o `RUNBOOK.md`.
+
+## 1. O que precisa estar pronto
+
+| Item | Detalhe |
+|---|---|
+| Servidor | Ubuntu Server 24.04 LTS, 16 núcleos ou mais, 32 GB de RAM, disco de dados com pelo menos 200 GB livres para o HLS |
+| Placa SDI | Blackmagic DeckLink (Quad 2, 8K Pro ou Duo 2) com o **Desktop Video** instalado |
+| GPU | NVIDIA profissional (RTX A2000/A4000, L4) com o driver proprietário (`nvidia-driver-550` ou mais novo) |
+| Rede | Duas interfaces: **gestão** (painel, SSH) e **mídia** (vídeo; multicast liberado no switch com IGMP snooping) |
+| Referência | Black burst ou tri-level chegando na DeckLink, se as saídas SDI forem para o switcher |
+| Hora certa | NTP funcionando (`timedatectl` mostra "System clock synchronized: yes"); alarmes e auditoria dependem dela |
+| Da TI | Certificado da CA interna (`.crt` e `.key`), as faixas de IP de gestão e de mídia, o e-mail da engenharia |
+
+Sem GPU o Morfeu funciona, mas codifica na CPU (menos canais). Sem DeckLink, só canais
+por rede (SRT, UDP, HLS).
+
+## 2. Instalação
+
+### 2.1 Drivers
+
+```bash
+sudo ubuntu-drivers install            # driver NVIDIA recomendado
+sudo apt install ./desktopvideo_*.deb  # Blackmagic, baixado do site do fabricante
+sudo reboot
+nvidia-smi                             # deve listar a GPU
+BlackmagicFirmwareUpdater status       # deve listar a DeckLink sem pedir atualização
+```
+
+Se o `BlackmagicFirmwareUpdater` pedir atualização de firmware, atualize e reinicie antes
+de seguir.
+
+### 2.2 Pacote
+
+```bash
+sudo apt install ./morfeu_<versão>_amd64.deb
+```
+
+O pacote:
+- cria o usuário de serviço `morfeu` (sem login) e as pastas em `/var/lib/morfeu`;
+- cria a **chave mestra** dos segredos em `/etc/morfeu/master.key`;
+- gera um certificado autoassinado, liga o site no nginx e sobe a API;
+- liga a cópia de segurança diária do banco (`morfeu-backup.timer`).
+
+> **Guarde a chave mestra fora do servidor agora** (cofre de senhas da TI):
+> `sudo cat /etc/morfeu/master.key | base64`. Sem ela, as chaves BISS e as senhas SRT
+> de uma cópia de segurança não abrem em outro servidor.
+
+### 2.3 Assistente de primeira configuração
+
+Abra `https://<ip-de-gestão>/` num navegador da rede de gestão. O navegador avisa do
+certificado autoassinado até o item 2.4.
+
+1. **Etapa 1 — hardware:** confira a DeckLink (modelo e número de portas) e a GPU
+   (modelo, memória, driver, NVENC). Se faltar algo, volte ao item 2.1 antes de seguir.
+2. **Etapa 2 — administrador:** crie a conta do administrador (senha de 12 caracteres
+   ou mais). O painel abre em seguida.
+
+### 2.4 Certificado da CA interna
+
+```bash
+sudo morfeuctl tls-instalar /caminho/morfeu.crt /caminho/morfeu.key
+```
+
+Recarregue o painel: o aviso do navegador some.
+
+### 2.5 Papéis das interfaces de rede
+
+No painel, menu **Sistema → Rede** (só o Administrador muda):
+1. marque a interface do painel como **Gestão**;
+2. marque as interfaces de vídeo como **Mídia**;
+3. clique em **Salvar papéis**.
+
+Daí em diante, entradas e saídas UDP/RTP só aceitam interfaces de mídia, e uma de mídia
+sem link abre o alarme `REDE_SEM_LINK`. O sistema não deixa ficar sem nenhuma de gestão.
+
+### 2.6 Firewall
+
+Revise com a TI as faixas em `/etc/morfeu/nftables.nft`:
+
+| Conjunto | O que é | Padrão |
+|---|---|---|
+| `admin_v4` | Quem acessa o painel (80/443) e o SSH (22) | Redes privadas |
+| `media_v4` | Quem pode mandar TS por UDP/RTP | Redes privadas |
+| `srt_ports` | Portas SRT em modo listener, abertas para qualquer origem | 9000–9099 |
+| `ts_in_ports` | Portas UDP/RTP de recepção | 5000–5999 |
+
+Depois:
+
+```bash
+sudo morfeuctl firewall mostrar   # confere
+sudo morfeuctl firewall aplicar   # aplica e deixa ativo no boot
+```
+
+Confira de outra máquina, **antes de fechar a sessão SSH atual**, que o painel e o SSH
+continuam acessíveis pela rede de gestão.
+
+### 2.7 Notificações e monitoramento
+
+- **Painel → Alarmes → aba Notificações → Novo destino:** cadastre o webhook da automação
+  ou o trap SNMP do NMS e use **Testar**. A MIB fica em `/usr/share/snmp/mibs/MORFEU-MIB.txt`.
+- **Prometheus da TI:** coloque o IP dele em `MORFEU_METRICS_ALLOW` no
+  `/etc/morfeu/morfeu.env` (ou use um token de perfil Somente-leitura) e reinicie a API.
+  Detalhes no `OBSERVABILITY.md`.
+
+### 2.8 Cópia de segurança fora do servidor
+
+No `/etc/morfeu/morfeu.env`:
+
+```bash
+MORFEU_BACKUP_KEEP=14                         # quantas cópias locais manter
+MORFEU_BACKUP_COPY_DIR=/mnt/backup/morfeu     # pasta montada de outro servidor (NFS/SMB)
+```
+
+`sudo morfeuctl backup` faz uma cópia na hora; `sudo morfeuctl estado` mostra a última.
+
+### 2.9 Conferência final
+
+```bash
+sudo morfeuctl estado
+```
+
+Deve mostrar a API e o nginx ativos, o certificado válido, a última cópia de segurança e
+o firewall aplicado.
+
+## 3. Atualização
+
+```bash
+sudo morfeuctl backup
+sudo apt install ./morfeu_<versão-nova>_amd64.deb
+```
+
+Os canais **continuam no ar** durante a atualização: só a API reinicia, e os processos de
+mídia seguem rodando (ADR-004). O banco é migrado sozinho na partida. Confira depois com
+`sudo morfeuctl estado` e `dpkg -l morfeu` (versão instalada).
+
+## 4. Voltar uma versão
+
+As migrações do banco só andam para frente. Para voltar:
+
+```bash
+sudo apt install ./morfeu_<versão-anterior>_amd64.deb
+sudo morfeuctl restaurar /var/lib/morfeu/backup/<cópia-de-antes-da-atualização>.db
+```
+
+O `restaurar` para a API, troca o banco e sobe de novo; os canais voltam conforme o banco
+restaurado.
+
+## 5. Remoção
+
+```bash
+sudo apt remove morfeu     # tira o programa; banco, HLS, chave e certificado ficam
+sudo apt purge morfeu      # tira também /etc/morfeu e /var/lib/morfeu (sem volta)
+```
+
+## 6. Onde fica cada coisa
+
+| Caminho | Conteúdo |
+|---|---|
+| `/etc/morfeu/morfeu.env` | Configuração (porta, pastas, emulação, IPs do `/metrics`, cópias) |
+| `/etc/morfeu/master.key` | Chave mestra dos segredos |
+| `/etc/morfeu/tls/` | Certificado e chave do painel |
+| `/etc/morfeu/nftables.nft` | Regras do firewall |
+| `/var/lib/morfeu/db/morfeu.db` | Banco (canais, usuários, alarmes, auditoria) |
+| `/var/lib/morfeu/backup/` | Cópias diárias do banco |
+| `/var/lib/morfeu/hls/` | Segmentos HLS servidos pelo nginx em `/hls/` |
+| `/run/morfeu/channels/` | Configuração de cada canal no ar (some no reinício) |
+| `journalctl -u morfeu-api` | Log da API e dos canais |
+
+## 7. Modo emulação (treinamento)
+
+Para treinar a operação ou testar integrações sem o hardware, use o contêiner em
+`deploy/emulacao/` (instruções no `LEIA-ME.md` da pasta) ou, num servidor de teste,
+`sudo morfeuctl emulacao ligar`. Nada vai para o ar em emulação.
