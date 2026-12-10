@@ -30,7 +30,7 @@ export default function Network() {
   const items = q.data?.items ?? [];
   const changed = Object.keys(draft).length > 0;
   return (
-    <section aria-labelledby="rede">
+    <section aria-labelledby="rede" className="net-section">
       <h2 id="rede">Rede</h2>
       <p className="muted">
         Gestão é a rede do painel; mídia é a do vídeo. Saídas e entradas UDP/RTP só podem usar
@@ -101,17 +101,17 @@ export default function Network() {
       )}
       {save.isError && <ErrorNotice error={save.error} />}
       {edit && items.length > 0 && (
-        <div className="actions">
+        <div className="row">
           <button
             type="button"
-            className="primary"
+            className="btn primary"
             disabled={!changed || save.isPending}
             onClick={() => save.mutate()}
           >
             Salvar papéis
           </button>
           {changed && (
-            <button type="button" onClick={() => setDraft({})}>
+            <button type="button" className="btn ghost" onClick={() => setDraft({})}>
               Descartar
             </button>
           )}

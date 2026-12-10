@@ -128,11 +128,13 @@ export default function Multiview() {
           Crie o primeiro canal: escolha a entrada SDI ou de rede, a codificação e os destinos.
         </div>
       )}
-      <div className="mosaic">
-        {items.map((c) => (
-          <Cell key={c.id} c={c} live={status[c.id]} />
-        ))}
-      </div>
+      {items.length > 0 && (
+        <div className="mosaic">
+          {items.map((c) => (
+            <Cell key={c.id} c={c} live={status[c.id]} />
+          ))}
+        </div>
+      )}
     </>
   );
 }

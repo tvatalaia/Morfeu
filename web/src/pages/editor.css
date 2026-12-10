@@ -61,3 +61,9 @@ code.secret {
 .tab-err {
   color: #ff9a9d;
 }
+.net-section {
+  margin-top: 24px;
+}
+.net-section .row {
+  margin-top: 12px;
+}
