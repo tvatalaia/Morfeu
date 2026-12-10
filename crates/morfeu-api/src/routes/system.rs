@@ -135,3 +135,128 @@ pub async fn health_history(
         "available": metrics,
     })))
 }
+
+// ------------------------------------------------------------------ rede (US-1.2)
+
+/// Interface com o papel, para a tela Sistema → Rede.
+fn network_view(
+    nics: &[crate::netif::Nic],
+    roles: &std::collections::BTreeMap<String, String>,
+) -> Value {
+    let mut items: Vec<Value> = nics
+        .iter()
+        .map(|n| {
+            let mut v = serde_json::to_value(n).unwrap_or_default();
+            v["role"] = json!(roles.get(&n.name).map_or("unused", String::as_str));
+            v["present"] = json!(true);
+            v
+        })
+        .collect();
+    // papel gravado de uma placa que sumiu (cabo, driver): continua na lista
+    for (name, role) in roles {
+        if !nics.iter().any(|n| &n.name == name) && role != "unused" {
+            items.push(json!({"name": name, "role": role, "present": false, "link": false,
+                              "addresses": [], "speed_mbps": null, "mac": null, "operstate": "absent"}));
+        }
+    }
+    json!({ "items": items })
+}
+
+/// `GET /system/network`: interfaces com IP, velocidade, link e papel.
+pub async fn network(State(st): State<AppState>, p: Principal) -> ApiResult<Json<Value>> {
+    p.require(Permission::ChannelWrite)?;
+    let roles = crate::netif::roles(&st.db).await?;
+    Ok(Json(network_view(&crate::netif::scan_for(&st), &roles)))
+}
+
+/// Corpo do `PATCH /system/network`.
+#[derive(Debug, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct NetworkPatch {
+    interfaces: Vec<RoleChange>,
+}
+
+/// Papel novo de uma interface.
+#[derive(Debug, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RoleChange {
+    name: String,
+    role: String,
+}
+
+/// `PATCH /system/network`: muda papéis. Sempre sobra pelo menos uma de gestão.
+pub async fn set_network(
+    State(st): State<AppState>,
+    p: Principal,
+    crate::extract::JsonBody(b): crate::extract::JsonBody<NetworkPatch>,
+) -> ApiResult<Json<Value>> {
+    use crate::error::FieldError;
+    p.require(Permission::SystemConfigure)?;
+    let nics = crate::netif::scan_for(&st);
+    let mut errors = Vec::new();
+    for (i, c) in b.interfaces.iter().enumerate() {
+        if !crate::netif::ROLES.contains(&c.role.as_str()) {
+            errors.push(FieldError {
+                field: format!("interfaces[{i}].role"),
+                code: "INVALID_VALUE".into(),
+                message: "Use management (gestão), media (mídia) ou unused (sem uso)".into(),
+                ..FieldError::default()
+            });
+        }
+        if !nics.iter().any(|n| n.name == c.name) {
+            errors.push(FieldError {
+                field: format!("interfaces[{i}].name"),
+                code: "NOT_FOUND".into(),
+                message: format!("A interface {} não existe neste servidor", c.name),
+                ..FieldError::default()
+            });
+        }
+    }
+    if !errors.is_empty() {
+        return Err(ApiError::validation(errors));
+    }
+
+    let _g = st.write_lock.lock().await;
+    let before = crate::netif::roles(&st.db).await?;
+    let mut after = before.clone();
+    for c in &b.interfaces {
+        after.insert(c.name.clone(), c.role.clone());
+    }
+    let has_management = after
+        .iter()
+        .any(|(n, r)| r == "management" && nics.iter().any(|x| &x.name == n));
+    if !has_management {
+        return Err(ApiError::conflict(
+            "LAST_MANAGEMENT_INTERFACE",
+            "Deixe pelo menos uma interface de gestão: sem ela o painel fica inacessível",
+        ));
+    }
+    let now = st.now_iso();
+    let mut tx = st.db.begin().await?;
+    for c in &b.interfaces {
+        sqlx::query(
+            "INSERT INTO network_interface (name, role, updated_at) VALUES (?, ?, ?)
+             ON CONFLICT(name) DO UPDATE SET role = excluded.role, updated_at = excluded.updated_at",
+        )
+        .bind(&c.name)
+        .bind(&c.role)
+        .bind(&now)
+        .execute(&mut *tx)
+        .await?;
+    }
+    crate::audit::record(
+        &mut tx,
+        &now,
+        &p.actor(),
+        crate::audit::Entry {
+            action: "system.network.update",
+            object_type: Some("network"),
+            object_id: None,
+            before: Some(json!(before)),
+            after: Some(json!(after)),
+        },
+    )
+    .await?;
+    tx.commit().await?;
+    Ok(Json(network_view(&nics, &after)))
+}

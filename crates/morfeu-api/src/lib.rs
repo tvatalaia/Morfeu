@@ -14,6 +14,7 @@ pub mod extract;
 pub mod health;
 pub mod manager;
 pub mod mpts;
+pub mod netif;
 pub mod notify;
 pub mod password;
 pub mod principal;
@@ -96,7 +97,7 @@ pub async fn build_state(cfg: Config, clock: Arc<dyn Clock>) -> anyhow::Result<A
         cfg.worker_bin.clone(),
         cfg.run_dir.clone(),
     ));
-    Ok(AppState {
+    let st = AppState {
         muxes,
         alarms,
         notifier,
@@ -111,7 +112,9 @@ pub async fn build_state(cfg: Config, clock: Arc<dyn Clock>) -> anyhow::Result<A
         setup_done: Arc::new(AtomicBool::new(false)),
         vault,
         manager,
-    })
+    };
+    netif::spawn_monitor(st.clone());
+    Ok(st)
 }
 
 /// Grava no `channel_event` os eventos operacionais publicados pelo supervisor.
@@ -289,6 +292,10 @@ pub fn router(st: AppState) -> Router {
         .route("/channels/{id}/actions/restart", post(ch::restart))
         .route("/channels/{id}/actions/apply", post(ch::apply))
         .route("/system/hardware", get(system::hardware))
+        .route(
+            "/system/network",
+            get(system::network).patch(system::set_network),
+        )
         .route(
             "/slates",
             get(slates::list)

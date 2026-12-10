@@ -5,6 +5,8 @@
 import { useQuery } from "@tanstack/react-query";
 import { get } from "../api/client";
 import { Sparkline } from "../components/ui";
+import { useAuth } from "../auth/context";
+import Network from "./Network";
 import "./editor.css";
 
 interface Snapshot {
@@ -73,6 +75,7 @@ const pct = (v: number | null | undefined) =>
   v === null || v === undefined ? "—" : `${v.toFixed(0)}%`;
 
 export default function System() {
+  const { can } = useAuth();
   const h = useQuery({
     queryKey: ["health"],
     queryFn: () => get<Snapshot>("system/health"),
@@ -179,6 +182,7 @@ export default function System() {
           <History key={x.metric} {...x} />
         ))}
       </div>
+      {can("channel.write") && <Network />}
       <h2>Portas SDI</h2>
       {hw.data?.sdi_ports.length === 0 && (
         <p className="muted">Nenhuma placa DeckLink encontrada.</p>

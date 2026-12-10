@@ -84,6 +84,8 @@ pub struct Config {
     pub webhook_allow_loopback: bool,
     /// IPs que leem o `/metrics` sem token (ex.: o Prometheus da TI).
     pub metrics_allow_ips: Vec<std::net::IpAddr>,
+    /// Onde ler as interfaces de rede (US-1.2). Em teste, uma pasta de mentira.
+    pub sysfs_net: PathBuf,
 }
 
 fn cores() -> f64 {
@@ -122,6 +124,7 @@ impl Config {
             public_host: None,
             webhook_allow_loopback: false,
             metrics_allow_ips: Vec::new(),
+            sysfs_net: "/sys/class/net".into(),
         }
     }
 
@@ -163,6 +166,9 @@ impl Config {
             c.emulation || std::env::var("MORFEU_WEBHOOK_ALLOW_LOOPBACK").is_ok_and(|v| v == "1");
         if let Ok(v) = std::env::var("MORFEU_METRICS_ALLOW") {
             c.metrics_allow_ips = v.split(',').filter_map(|s| s.trim().parse().ok()).collect();
+        }
+        if let Ok(v) = std::env::var("MORFEU_SYSFS_NET") {
+            c.sysfs_net = v.into();
         }
         c
     }
