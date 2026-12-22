@@ -8,8 +8,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use morfeu_core::mpts::{null_packet, Member, Remuxer};
-use morfeu_proto::mpts::{MptsConfig, MptsMemberStats, MptsStats};
+use morfeu_core::mpts::{null_packet, Member, Remuxer, Route, Tables};
+use morfeu_proto::mpts::{MptsConfig, MptsMemberConfig, MptsMemberStats, MptsStats};
 
 /// Pacotes por datagrama.
 const PER_DATAGRAM: usize = 7;
@@ -39,6 +39,38 @@ fn open_output(cfg: &MptsConfig) -> Result<(UdpSocket, SocketAddr), MptsError> {
     Ok((sock, dest))
 }
 
+/// Parâmetros das tabelas.
+#[must_use]
+pub fn tables(cfg: &MptsConfig) -> Tables {
+    Tables {
+        tsid: cfg.tsid,
+        onid: cfg.onid,
+        pat_version: cfg.pat_version,
+        sdt_version: cfg.sdt_version,
+    }
+}
+
+/// Membro do remultiplexador.
+#[must_use]
+pub fn member(m: &MptsMemberConfig) -> Member {
+    Member {
+        pid_offset: m.pid_offset,
+        service_id: m.service_id,
+        routes: m.routes.as_ref().map(|r| {
+            r.iter()
+                .map(|r| Route {
+                    in_pid: r.in_pid,
+                    out_pid: r.out_pid,
+                    component_tag: r.component_tag,
+                })
+                .collect()
+        }),
+        service_name: m.service_name.clone(),
+        service_type: m.service_type,
+        pmt_version: m.pmt_version,
+    }
+}
+
 /// Roda até `stop` ficar verdadeiro.
 ///
 /// # Errors
@@ -56,16 +88,7 @@ pub fn run(cfg: &MptsConfig, stop: &Arc<AtomicBool>) -> Result<(), MptsError> {
         })
         .collect::<Result<_, MptsError>>()?;
     let (out_sock, dest) = open_output(cfg)?;
-    let mut remux = Remuxer::new(
-        cfg.tsid,
-        cfg.members
-            .iter()
-            .map(|m| Member {
-                pid_offset: m.pid_offset,
-                service_id: m.service_id,
-            })
-            .collect(),
-    );
+    let mut remux = Remuxer::new(tables(cfg), cfg.members.iter().map(member).collect());
     let rate_bps = f64::from(cfg.mux_rate_kbps) * 1000.0;
     // no máximo 1 s de enchimento de uma vez (pacotes por segundo)
     let max_fill = u64::from(cfg.mux_rate_kbps) * 1000 / 1504;

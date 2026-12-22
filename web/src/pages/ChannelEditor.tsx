@@ -3,7 +3,7 @@
  * SCTE, legenda e saídas. Os erros que a API devolve aparecem no campo certo
  * (`video.bitrate_kbps`, `outputs[1].srt.port`…). Canal novo pode partir de um preset.
  */
-import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useNavigate, useParams, useSearchParams } from "react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import * as Tabs from "@radix-ui/react-tabs";
@@ -12,6 +12,7 @@ import type { Channel } from "../api/types";
 import { ErrorNotice, Field } from "../components/ui";
 import { DEFAULT_CHANNEL, getPath, planOutputs, setPath, type Json } from "./channelForm";
 import { useNetwork } from "../api/network";
+import { channelFromService, type Backup } from "./muxTable";
 import "./editor.css";
 
 const NEW_OUTPUT: Record<string, Json> = {
@@ -178,6 +179,80 @@ const FPS: [string, string][] = [
   ["30", "30"],
   ["60", "60"],
 ];
+
+/** Preenche o canal pelo backup do mux da emissora (Lote G): escolhe o serviço e aplica. */
+function ImportFromMux({ c, onApply }: { c: Json; onApply: (c: Json) => void }) {
+  const file = useRef<HTMLInputElement>(null);
+  const [backup, setBackup] = useState<Backup | null>(null);
+  const [notes, setNotes] = useState<string[]>([]);
+  const [fail, setFail] = useState<unknown>(null);
+  const onFile = async (f: File | undefined) => {
+    setFail(null);
+    setNotes([]);
+    if (!f) return;
+    try {
+      setBackup(await post<Backup>("muxes/import-backup", { xml: await f.text() }));
+    } catch (e) {
+      setFail(e);
+    } finally {
+      if (file.current) file.current.value = "";
+    }
+  };
+  return (
+    <div className="block">
+      <div className="row">
+        <input
+          ref={file}
+          type="file"
+          accept=".xml,text/xml,application/xml"
+          hidden
+          aria-label="Arquivo de backup do mux"
+          onChange={(e) => void onFile(e.target.files?.[0])}
+        />
+        <button type="button" className="btn ghost" onClick={() => file.current?.click()}>
+          Importar da tabela do mux
+        </button>
+        <span className="muted small">
+          Backup (XML) do mux Hitachi: preenche PIDs, tags e Service ID.
+        </span>
+      </div>
+      <ErrorNotice error={fail} />
+      {backup && (
+        <Field label="Serviço da tabela">
+          {(id) => (
+            <select
+              id={id}
+              defaultValue=""
+              onChange={(e) => {
+                const s = backup.services[Number(e.target.value)];
+                if (!s) return;
+                const r = channelFromService(c, s, setPath);
+                setNotes(r.notes);
+                onApply(r.channel as Json);
+              }}
+            >
+              <option value="" disabled>
+                Escolha ({backup.network_name})
+              </option>
+              {backup.services.map((s, k) => (
+                <option key={s.service_id} value={k}>
+                  {s.name} ({s.service_id})
+                </option>
+              ))}
+            </select>
+          )}
+        </Field>
+      )}
+      {notes.length > 0 && (
+        <ul className="mux-notes" role="status">
+          {notes.map((n) => (
+            <li key={n}>{n}</li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+}
 
 export default function ChannelEditor() {
   const { id } = useParams();
@@ -733,6 +808,13 @@ export default function ChannelEditor() {
             />
           </div>
           <Check c={c} set={set} path="config.ts.isdb_tb" label="Perfil ISDB-Tb (mux Hitachi)" />
+          <ImportFromMux
+            c={c}
+            onApply={(next) => {
+              setErr(null);
+              setDraft(next);
+            }}
+          />
           <p className="muted small">
             Para alimentar o mux da emissora: áudio AAC em LATM, PCR e component tags como na tabela
             do mux. Os PIDs e o Service ID têm de ser os da tabela. A legenda ABNT é gerada do

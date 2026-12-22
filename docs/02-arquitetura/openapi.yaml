@@ -619,17 +619,13 @@ paths:
                 name: {type: string}
                 tsid: {type: integer}
                 onid: {type: integer}
+                pat_version: {type: integer, minimum: 0, maximum: 31}
+                sdt_version: {type: integer, minimum: 0, maximum: 31}
                 mux_rate_kbps: {type: integer}
                 output: {$ref: '#/components/schemas/UdpTarget'}
                 members:
                   type: array
-                  items:
-                    type: object
-                    required: [channel_id]
-                    properties:
-                      channel_id: {type: string}
-                      service_id: {type: integer}
-                      pid_offset: {type: integer}
+                  items: {$ref: '#/components/schemas/MuxMemberIn'}
                 accept_remap: {type: boolean}
       responses:
         '201':
@@ -638,6 +634,90 @@ paths:
             application/json:
               schema: {$ref: '#/components/schemas/Mux'}
         '409': {$ref: '#/components/responses/Problem'}
+
+  /muxes/{mux_id}:
+    parameters:
+      - {name: mux_id, in: path, required: true, schema: {type: string}}
+    patch:
+      tags: [mpts]
+      summary: >-
+        Alterar o MPTS (exige If-Match). `members` muda as tabelas de cada canal, mas não
+        quais canais nem a ordem. No ar, o processo reinicia com a tabela nova.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                name: {type: string}
+                tsid: {type: integer}
+                onid: {type: integer}
+                pat_version: {type: integer, minimum: 0, maximum: 31}
+                sdt_version: {type: integer, minimum: 0, maximum: 31}
+                mux_rate_kbps: {type: integer}
+                output: {$ref: '#/components/schemas/UdpTarget'}
+                members:
+                  type: array
+                  items: {$ref: '#/components/schemas/MuxMemberIn'}
+                accept_remap: {type: boolean}
+      responses:
+        '200':
+          description: MPTS alterado
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Mux'}
+        '412': {$ref: '#/components/responses/Problem'}
+        '422': {$ref: '#/components/responses/Problem'}
+
+  /muxes/preview:
+    post:
+      tags: [mpts]
+      summary: >-
+        Tabela final (PAT, PMTs e SDT) sem gravar; conflito vem com ok=false e a mensagem.
+        Os PIDs de cada canal (channels) vêm sempre.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [members]
+              additionalProperties: false
+              properties:
+                mux_id: {type: string, description: MPTS em edição}
+                members:
+                  type: array
+                  items: {$ref: '#/components/schemas/MuxMemberIn'}
+      responses:
+        '200':
+          description: Prévia
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/MuxPreview'}
+
+  /muxes/import-backup:
+    post:
+      tags: [mpts]
+      summary: Ler o backup (XML) do mux Hitachi / Linear e devolver a tabela
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [xml]
+              additionalProperties: false
+              properties:
+                xml: {type: string}
+      responses:
+        '200':
+          description: Tabela do mux
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/MuxBackup'}
+        '422': {$ref: '#/components/responses/Problem'}
 
   /muxes/{mux_id}/actions/{action}:
     parameters:
@@ -1409,10 +1489,13 @@ components:
         mux_rate_kbps: {type: integer}
         output: {$ref: '#/components/schemas/UdpTarget'}
         desired_state: {type: string, enum: [running, stopped]}
+        pat_version: {type: integer}
+        sdt_version: {type: integer}
         members:
           type: array
           items:
             type: object
+            required: [channel_id, service_id, pid_offset, service_type]
             properties:
               channel_id: {type: string}
               channel_name: {type: [string, 'null']}
@@ -1420,6 +1503,12 @@ components:
               pid_offset: {type: integer}
               port: {type: integer}
               output_id: {type: string}
+              routes:
+                type: [array, 'null']
+                items: {$ref: '#/components/schemas/MuxRoute'}
+              service_name: {type: [string, 'null']}
+              service_type: {type: integer}
+              pmt_version: {type: [integer, 'null']}
         status:
           type: object
           required: [state, restarts]
@@ -1440,6 +1529,115 @@ components:
                       in_kbps: {type: number}
                       receiving: {type: boolean}
         version: {type: integer}
+
+    MuxRoute:
+      type: object
+      required: [in_pid, out_pid]
+      additionalProperties: false
+      properties:
+        in_pid: {type: integer, description: PID no TS do canal}
+        out_pid: {type: integer, minimum: 32, maximum: 8190, description: PID no MPTS}
+        component_tag: {type: integer, minimum: 0, maximum: 255}
+
+    MuxMemberIn:
+      type: object
+      required: [channel_id]
+      additionalProperties: false
+      properties:
+        channel_id: {type: string}
+        service_id: {type: integer}
+        pid_offset: {type: integer}
+        routes:
+          type: array
+          maxItems: 40
+          description: Tabela de PIDs (filtro e remapeamento); só os listados passam
+          items: {$ref: '#/components/schemas/MuxRoute'}
+        service_name: {type: string, maxLength: 64}
+        service_type: {type: integer, description: 1 TV, 192 dados (1SEG)}
+        pmt_version: {type: integer, minimum: 0, maximum: 31}
+
+    MuxPreview:
+      type: object
+      required: [ok, channels]
+      properties:
+        ok: {type: boolean}
+        field: {type: [string, 'null']}
+        message: {type: string}
+        channels:
+          type: array
+          items:
+            type: object
+            required: [channel_id, name, service_id, pcr_with_video, pids]
+            properties:
+              channel_id: {type: string}
+              name: {type: string}
+              service_id: {type: integer}
+              pcr_with_video: {type: boolean}
+              pids:
+                type: array
+                items:
+                  type: object
+                  required: [label, pid]
+                  properties:
+                    label: {type: string}
+                    pid: {type: integer}
+                    component_tag: {type: [integer, 'null']}
+        services:
+          type: array
+          items:
+            type: object
+            required: [channel_id, channel, service_id, service_type, streams]
+            properties:
+              channel_id: {type: string}
+              channel: {type: string}
+              service_id: {type: integer}
+              service_name: {type: [string, 'null']}
+              service_type: {type: integer}
+              pmt_pid: {type: [integer, 'null']}
+              pcr_pid: {type: [integer, 'null']}
+              streams:
+                type: array
+                items:
+                  type: object
+                  required: [label, in_pid]
+                  properties:
+                    label: {type: string}
+                    in_pid: {type: integer}
+                    out_pid: {type: [integer, 'null'], description: null = não sai}
+                    component_tag: {type: [integer, 'null']}
+
+    MuxBackup:
+      type: object
+      required: [network_name, network_id, pat_version, sdt_version, services]
+      properties:
+        network_name: {type: string}
+        network_id: {type: integer}
+        pat_version: {type: integer}
+        sdt_version: {type: integer}
+        services:
+          type: array
+          items:
+            type: object
+            required: [name, service_id, pmt_pid, pcr_pid, service_type, layer, one_seg, streams]
+            properties:
+              name: {type: string}
+              service_id: {type: integer}
+              pmt_pid: {type: integer}
+              pcr_pid: {type: integer}
+              service_type: {type: integer}
+              layer: {type: string}
+              one_seg: {type: boolean}
+              streams:
+                type: array
+                items:
+                  type: object
+                  required: [name, pid, stream_type, component_tag, kind]
+                  properties:
+                    name: {type: string}
+                    pid: {type: integer}
+                    stream_type: {type: integer}
+                    component_tag: {type: integer}
+                    kind: {type: string, enum: [video, audio, caption, ginga, other]}
 
     HealthSnapshot:
       type: object

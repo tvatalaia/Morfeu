@@ -315,3 +315,35 @@ português ("Atenção", "às") e as linhas centralizadas na parte de baixo da t
 isso, e os testes falhavam desde então. Agora usam pass-through de áudio sem DeckLink.
 
 **Suíte após o F5:** 359 testes Rust e 37 web, todos passando; clippy e oxlint sem avisos.
+
+## 9. Lote G — MPTS com tabela de PIDs (ADR-008)
+
+> **Data:** 2026-12-22 · emulação. Referência: catálogo do ISMUX-004 e o backup do mux
+> principal (`docs/04-qa/mux-hitachi/backup_Mux_Princ_161226.xml`).
+
+| Item | Resultado | Evidência |
+|---|---|---|
+| G1 Filtro e remapeamento por canal (até 40 PIDs, component tag) | ✅ | `tabela_de_pids_filtra_remapeia_e_poe_as_tags`, `conferencia_da_tabela_de_pids`, `mpts_com_tabela_de_pids_previa_edicao_e_no_ar` |
+| G2 Tabelas editáveis (TSID, ONID, versões PAT/PMT/SDT, nome e tipo de serviço) e SDT | ✅ | mesmos testes; `sem_nome_de_servico_nao_sai_sdt` |
+| G2 Prévia ao vivo e conflitos antes de gravar | ✅ | `POST /muxes/preview` no teste da API; `Mpts.test.tsx` |
+| G2 Edição no ar | ✅ o MPTS volta com a tabela nova em menos de 5 s | `mpts_com_tabela_de_pids_previa_edicao_e_no_ar` |
+| G3 Importação do backup da Hitachi | ✅ lê os 2 serviços, PIDs, tags, Network ID 2305 e versões 8 | `le_o_backup_da_tv_atalaia`, `importa_o_backup_da_hitachi`, `muxTable.test.ts`, `ChannelEditor.test.tsx` |
+| Tela no computador e no celular | ✅ | `docs/04-qa/img/telas/30` a `35` (`scripts/tour-mpts-tabela.py`) |
+
+**Conferência independente (TSDuck 3.45)** do TS real do MPTS montado com a tabela da Hitachi
+(HD 8224 e 1SEG 8248): `tstables --brazil` lê a PAT (TSID 2305, versão 8, PMTs 257 e 8136),
+a SDT (versão 8, "TV Atalaia HD" como TV e "TV Atalaia 1SEG" como serviço de dados, ONID 2305)
+e as duas PMTs (PIDs 273/274 e 641/643, tags 0x00/0x10 e 0x81/0x83). `tsanalyze`: nenhum PID
+sem referência; `tsp -P continuity`: nenhuma descontinuidade.
+
+**Defeitos achados e corrigidos:**
+- **PAT vazia no início, com a versão da tabela.** As primeiras PATs saíam antes de o mux
+  conhecer as PMTs dos canais, com o mesmo número de versão das completas. Um receptor que
+  guarda a tabela pela versão podia ficar com a vazia. Agora a PAT espera todos os serviços
+  (até 3 s) e, se a lista mudar depois, a versão sobe (`pat_espera_os_servicos_e_muda_de_versao_se_a_lista_mudar`).
+- **Tabela no celular vazava da tela** (o `fieldset` não encolhe abaixo do conteúdo). Corrigido
+  e conferido nas imagens 34 e 35.
+- No teste de edição no ar, o runtime de uma thread impedia o supervisor de iniciar o
+  processo novo (defeito do teste, não do produto); o teste roda com várias threads.
+
+**Suíte após o Lote G:** 367 testes Rust e 47 web, todos passando; clippy e oxlint sem avisos.

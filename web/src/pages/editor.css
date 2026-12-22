@@ -67,3 +67,60 @@ code.secret {
 .net-section .row {
   margin-top: 12px;
 }
+/* MPTS: tabela de PIDs (Lote G) */
+.table-scroll {
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+}
+.pid-table td {
+  vertical-align: middle;
+}
+/* fieldset não encolhe abaixo do conteúdo por padrão: sem isso a tabela vaza no celular */
+.mux-member,
+fieldset.block {
+  min-width: 0;
+}
+.pid-input.tag {
+  width: 9ch;
+}
+.pid-input {
+  width: 7ch;
+  min-height: 32px;
+  padding: 4px 6px;
+  background: var(--chassis);
+  border: 1px solid var(--seam);
+  border-radius: var(--r-plate);
+  font-variant-numeric: tabular-nums;
+}
+tr.off td {
+  color: var(--ink-dim);
+}
+.mux-mode {
+  display: flex;
+  flex-wrap: wrap;
+  column-gap: 24px;
+}
+.mux-preview + .mux-preview {
+  margin-top: 14px;
+}
+.mux-notes {
+  margin: 8px 0 0;
+  padding-left: 18px;
+}
+@media (max-width: 760px) {
+  .mux-mode {
+    flex-direction: column;
+  }
+  .pid-table th,
+  .pid-table td {
+    padding: 6px 3px;
+  }
+  .pid-input,
+  .pid-input.tag {
+    width: 5.6ch;
+    padding: 4px 5px;
+  }
+  .mux-member {
+    padding: 10px 8px;
+  }
+}

@@ -12,6 +12,7 @@ pub mod cea608;
 pub mod conflicts;
 pub mod decoder;
 pub mod health;
+pub mod hitachi;
 pub mod hls;
 pub mod mpts;
 pub mod prometheus;

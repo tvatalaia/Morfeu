@@ -1219,13 +1219,11 @@ export interface paths {
                         name: string;
                         tsid?: number;
                         onid?: number;
+                        pat_version?: number;
+                        sdt_version?: number;
                         mux_rate_kbps: number;
                         output: components["schemas"]["UdpTarget"];
-                        members: {
-                            channel_id: string;
-                            service_id?: number;
-                            pid_offset?: number;
-                        }[];
+                        members: components["schemas"]["MuxMemberIn"][];
                         accept_remap?: boolean;
                     };
                 };
@@ -1241,6 +1239,149 @@ export interface paths {
                     };
                 };
                 409: components["responses"]["Problem"];
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/muxes/{mux_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                mux_id: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** Alterar o MPTS (exige If-Match). `members` muda as tabelas de cada canal, mas não quais canais nem a ordem. No ar, o processo reinicia com a tabela nova. */
+        patch: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    mux_id: string;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": {
+                        name?: string;
+                        tsid?: number;
+                        onid?: number;
+                        pat_version?: number;
+                        sdt_version?: number;
+                        mux_rate_kbps?: number;
+                        output?: components["schemas"]["UdpTarget"];
+                        members?: components["schemas"]["MuxMemberIn"][];
+                        accept_remap?: boolean;
+                    };
+                };
+            };
+            responses: {
+                /** @description MPTS alterado */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Mux"];
+                    };
+                };
+                412: components["responses"]["Problem"];
+                422: components["responses"]["Problem"];
+            };
+        };
+        trace?: never;
+    };
+    "/muxes/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Tabela final (PAT, PMTs e SDT) sem gravar; conflito vem com ok=false e a mensagem. Os PIDs de cada canal (channels) vêm sempre. */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": {
+                        /** @description MPTS em edição */
+                        mux_id?: string;
+                        members: components["schemas"]["MuxMemberIn"][];
+                    };
+                };
+            };
+            responses: {
+                /** @description Prévia */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["MuxPreview"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/muxes/import-backup": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Ler o backup (XML) do mux Hitachi / Linear e devolver a tabela */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": {
+                        xml: string;
+                    };
+                };
+            };
+            responses: {
+                /** @description Tabela do mux */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["MuxBackup"];
+                    };
+                };
+                422: components["responses"]["Problem"];
             };
         };
         delete?: never;
@@ -2029,13 +2170,19 @@ export interface components {
             output: components["schemas"]["UdpTarget"];
             /** @enum {string} */
             desired_state: "running" | "stopped";
+            pat_version?: number;
+            sdt_version?: number;
             members: {
-                channel_id?: string;
+                channel_id: string;
                 channel_name?: string | null;
-                service_id?: number;
-                pid_offset?: number;
+                service_id: number;
+                pid_offset: number;
                 port?: number;
                 output_id?: string;
+                routes?: components["schemas"]["MuxRoute"][] | null;
+                service_name?: string | null;
+                service_type: number;
+                pmt_version?: number | null;
             }[];
             status: {
                 /** @enum {string} */
@@ -2052,6 +2199,79 @@ export interface components {
                 };
             };
             version: number;
+        };
+        MuxRoute: {
+            /** @description PID no TS do canal */
+            in_pid: number;
+            /** @description PID no MPTS */
+            out_pid: number;
+            component_tag?: number;
+        };
+        MuxMemberIn: {
+            channel_id: string;
+            service_id?: number;
+            pid_offset?: number;
+            /** @description Tabela de PIDs (filtro e remapeamento); só os listados passam */
+            routes?: components["schemas"]["MuxRoute"][];
+            service_name?: string;
+            /** @description 1 TV */
+            service_type?: number;
+            pmt_version?: number;
+        };
+        MuxPreview: {
+            ok: boolean;
+            field?: string | null;
+            message?: string;
+            channels: {
+                channel_id: string;
+                name: string;
+                service_id: number;
+                pcr_with_video: boolean;
+                pids: {
+                    label: string;
+                    pid: number;
+                    component_tag?: number | null;
+                }[];
+            }[];
+            services?: {
+                channel_id: string;
+                channel: string;
+                service_id: number;
+                service_name?: string | null;
+                service_type: number;
+                pmt_pid?: number | null;
+                pcr_pid?: number | null;
+                streams: {
+                    label: string;
+                    in_pid: number;
+                    /** @description null = não sai */
+                    out_pid?: number | null;
+                    component_tag?: number | null;
+                }[];
+            }[];
+        };
+        MuxBackup: {
+            network_name: string;
+            network_id: number;
+            pat_version: number;
+            sdt_version: number;
+            services: {
+                name: string;
+                service_id: number;
+                pmt_pid: number;
+                pcr_pid: number;
+                service_type: number;
+                layer: string;
+                one_seg: boolean;
+                streams: {
+                    name: string;
+                    pid: number;
+                    stream_type: number;
+                    component_tag: number;
+                    /** @enum {string} */
+                    kind: "video" | "audio" | "caption" | "ginga" | "other";
+                }[];
+            }[];
         };
         HealthSnapshot: {
             at: string;

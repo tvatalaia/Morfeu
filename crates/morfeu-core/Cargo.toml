@@ -12,6 +12,7 @@ morfeu-proto.workspace = true
 des.workspace = true
 serde.workspace = true
 thiserror.workspace = true
+roxmltree = "0.21.3"
 
 [dev-dependencies]
 serde_json.workspace = true

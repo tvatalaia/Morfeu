@@ -205,6 +205,8 @@ fn lote_e_routes() -> Router<AppState> {
                 .patch(routes::muxes::patch)
                 .delete(routes::muxes::delete),
         )
+        .route("/muxes/preview", post(routes::muxes::preview))
+        .route("/muxes/import-backup", post(routes::muxes::import_backup))
         .route("/muxes/{id}/actions/start", post(routes::muxes::start))
         .route("/muxes/{id}/actions/stop", post(routes::muxes::stop))
         .route("/system/health", get(system::health))

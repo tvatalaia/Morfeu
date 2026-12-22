@@ -49,6 +49,9 @@ fn dois_canais_num_mpts_com_servico_mantido() {
         v: MPTS_CONFIG_VERSION,
         mux_id: "teste".into(),
         tsid: 0x0A0A,
+        onid: 1,
+        pat_version: 0,
+        sdt_version: 0,
         mux_rate_kbps: 5000,
         members: vec![
             MptsMemberConfig {
@@ -56,12 +59,20 @@ fn dois_canais_num_mpts_com_servico_mantido() {
                 port: port_a,
                 pid_offset: 0,
                 service_id: 7,
+                routes: None,
+                service_name: None,
+                service_type: 1,
+                pmt_version: None,
             },
             MptsMemberConfig {
                 channel_id: "b".into(),
                 port: port_b,
                 pid_offset: 0x100,
                 service_id: 8,
+                routes: None,
+                service_name: None,
+                service_type: 1,
+                pmt_version: None,
             },
         ],
         output: serde_json::from_value(

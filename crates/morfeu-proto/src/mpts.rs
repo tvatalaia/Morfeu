@@ -20,6 +20,39 @@ pub struct MptsMemberConfig {
     pub pid_offset: u16,
     /// Service ID de saída.
     pub service_id: u16,
+    /// Tabela de PIDs (filtro e remapeamento); sem ela vale o deslocamento.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub routes: Option<Vec<MptsRoute>>,
+    /// Nome do serviço na SDT.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub service_name: Option<String>,
+    /// `service_type` na SDT (1 TV, 192 dados/1SEG).
+    #[serde(default = "tv")]
+    pub service_type: u8,
+    /// Versão da PMT na saída (sem ela, a do canal).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pmt_version: Option<u8>,
+}
+
+const fn tv() -> u8 {
+    1
+}
+
+const fn one() -> u16 {
+    1
+}
+
+/// Uma linha da tabela de PIDs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct MptsRoute {
+    /// PID no TS do canal.
+    pub in_pid: u16,
+    /// PID no MPTS.
+    pub out_pid: u16,
+    /// Component tag na PMT (sem ela, a do canal).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub component_tag: Option<u8>,
 }
 
 /// Configuração completa.
@@ -32,6 +65,15 @@ pub struct MptsConfig {
     pub mux_id: String,
     /// `transport_stream_id`.
     pub tsid: u16,
+    /// `original_network_id` (SDT).
+    #[serde(default = "one")]
+    pub onid: u16,
+    /// Versão da PAT.
+    #[serde(default)]
+    pub pat_version: u8,
+    /// Versão da SDT.
+    #[serde(default)]
+    pub sdt_version: u8,
     /// Taxa total, com enchimento (kbit/s).
     pub mux_rate_kbps: u32,
     /// Membros (2 a 4).

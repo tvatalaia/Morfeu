@@ -106,6 +106,20 @@ canal, com **Aplicar agora**.
   levam tudo de um servidor para outro (segredos não vão junto).
 - Menu **MPTS** (Engenharia): junta vários canais num transport stream só (ex.:
   multiprogramação ISDB-T), com PIDs e Service ID de cada programa.
+  - **Tabelas:** TSID, Network ID e versões da PAT e da SDT.
+  - **Cada canal:** Service ID, nome do serviço (vai na SDT), tipo (TV ou Dados/1SEG) e
+    versão da PMT. Em **Deslocar os PIDs automaticamente**, o Morfeu resolve os conflitos
+    sozinho. Em **Tabela de PIDs**, você marca o que sai e escolhe o PID de saída e a
+    component tag de cada componente (até 40); o que fica desmarcado não sai.
+  - **Importar backup do mux:** com os canais escolhidos, carregue o XML do backup da
+    Hitachi. Ele preenche tudo pela tabela e lista o que o canal não tem (PCR próprio,
+    áudios a mais, legenda, Ginga).
+  - **Como vai sair** mostra a tabela final enquanto você edita; um conflito (PID repetido,
+    PCR fora da tabela) aparece em vermelho antes de salvar.
+  - **Editar tabelas** muda um MPTS que já existe. No ar, ele reinicia com a tabela nova
+    (alguns segundos sem sinal).
+- No editor do canal, aba **TS, SCTE e legenda**, **Importar da tabela do mux** preenche o
+  canal pelo serviço escolhido do backup (perfil ISDB-Tb, para alimentar a Hitachi direto).
 
 ## 7. Sistema
 

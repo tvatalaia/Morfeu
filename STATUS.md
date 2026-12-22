@@ -12,6 +12,7 @@
 
 | Data | Decisão |
 |---|---|
+| 2026-12-22 | **Lote G autorizado ("Todos") e entregue (ADR-008):** MPTS com tabela de PIDs (filtro e remapeamento até 40 por canal, com component tag), tabelas editáveis (TSID, ONID, versões PAT/PMT/SDT, nome e tipo de serviço com SDT), prévia ao vivo, edição no ar e importação do backup do mux Hitachi (no MPTS e no editor do canal). Referência: catálogo do ISMUX-004 (Kokusai Denki Electric Linear) |
 | 2026-12-22 | F5 entregue: legenda ABNT NBR 15606-1 gerada do CC1 (SEI A/53 do vídeo), PID e tag configuráveis no perfil ISDB-Tb, conferida com a libaribcaption e pelo `confere_isdb.py` |
 | 2026-12-22 | Lote F autorizado ("Pode seguir"). F1–F4 entregues: perfil ISDB-Tb por canal, PCR em PID próprio no lugar do PCR do vídeo, áudio AAC em LATM, `confere_isdb.py` e teste de ponta a ponta contra o backup da Hitachi |
 | 2026-12-21 | **ADR-007 aceito:** o Morfeu segue a tabela do mux Hitachi; a Hitachi não se altera ("não pode alterar nada", risco para a recepção). H1–H4 ficam só registrados |
@@ -46,6 +47,8 @@
 - [ ] TI: registrar um PEN (Private Enterprise Number) na IANA para a MIB, ou manter a raiz de teste `1.3.6.1.4.1.8072.9999.9999.2026` (troca em `snmp.enterprise_oid`)
 - [ ] TI: e-mail da engenharia para o campo mantenedor do pacote (hoje `engenharia@tvatalaia.local`) e o certificado da CA interna para `morfeuctl tls-instalar`
 - [ ] Lote F (ADR-007): F1 a F5 feitos (perfil ISDB-Tb: PMT, PCR em PID próprio, áudio LATM, teste de conformidade, legenda ABNT nos PIDs 278/530); **aguardando aprovação do gate**. Confirmar o CRC e o DMF da legenda com uma captura do ar da Hitachi
+- [ ] Lote G (ADR-008): MPTS com tabela de PIDs, tabelas editáveis e importação do backup da Hitachi; **aguardando aprovação do gate**
+- [ ] Engenharia: o ISMUX-004 só tem entradas DVB-ASI. Para o Morfeu alimentá-lo é preciso um conversor IP→ASI ou placa com saída ASI no servidor; confirmar como os encoders de hoje entram nele
 - [ ] Revisar as redes de administração e de mídia e as faixas de portas em `/etc/morfeu/nftables.nft` antes de aplicar o firewall no servidor
 
 ## Lote A — prova de conceito (M1)

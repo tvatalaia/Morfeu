@@ -70,6 +70,21 @@ impl ApiError {
         v
     }
 
+    /// O primeiro campo com erro e a mensagem (sem campo: o detalhe ou o título).
+    #[must_use]
+    pub fn first_field(&self) -> (Option<String>, String) {
+        match self.0.errors.first() {
+            Some(e) => (Some(e.field.clone()), e.message.clone()),
+            None => (
+                None,
+                self.0
+                    .detail
+                    .clone()
+                    .unwrap_or_else(|| self.0.title.to_string()),
+            ),
+        }
+    }
+
     /// Acrescenta o detalhe.
     #[must_use]
     pub fn detail(mut self, d: impl Into<String>) -> Self {

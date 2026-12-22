@@ -251,6 +251,81 @@ describe("perfil ISDB-Tb (ADR-007)", () => {
     expect(body.config.ts.caption_component_tag).toBe(48);
   });
 
+  it("importa da tabela do mux: escolhe o serviço e o canal fica com os PIDs e tags dele", async () => {
+    const backup = {
+      network_name: "TV ATALAIA",
+      network_id: 2305,
+      pat_version: 8,
+      sdt_version: 8,
+      services: [
+        {
+          name: "TV Atalaia HD",
+          service_id: 8224,
+          pmt_pid: 257,
+          pcr_pid: 768,
+          service_type: 1,
+          layer: "B",
+          one_seg: false,
+          streams: [
+            { name: "Video", pid: 273, stream_type: 27, component_tag: 0, kind: "video" },
+            { name: "Audio 1", pid: 274, stream_type: 17, component_tag: 16, kind: "audio" },
+            { name: "CC", pid: 278, stream_type: 6, component_tag: 48, kind: "caption" },
+          ],
+        },
+      ],
+    };
+    const calls = mockApi((m, p) =>
+      m === "POST" && p === "muxes/import-backup"
+        ? { json: backup }
+        : m === "POST" && p === "channels"
+          ? { status: 201, json: { id: "ch_1" } }
+          : m === "POST" && p === "channels/validate"
+            ? { json: { ok: true, warnings: [], capacity_warning: null } }
+            : base(m, p),
+    );
+    renderAt(<ChannelEditor />, {
+      path: "/canais/novo",
+      route: "/canais/novo",
+      perms: ["channel.write"],
+    });
+    fireEvent.change(await screen.findByLabelText("Nome do canal"), {
+      target: { value: "TV Atalaia HD" },
+    });
+    fireEvent.mouseDown(screen.getByRole("tab", { name: /^TS/ }));
+    fireEvent.change(await screen.findByLabelText("Arquivo de backup do mux"), {
+      target: { files: [new File(["<TableGenerator/>"], "b.xml")] },
+    });
+    fireEvent.change(await screen.findByLabelText("Serviço da tabela"), {
+      target: { value: "0" },
+    });
+    expect(await screen.findByText(/Legenda ABNT no PID 278/)).toBeInTheDocument();
+    expect(screen.getByLabelText("PID do PCR")).toHaveValue(768);
+    expect(screen.getByLabelText("Perfil ISDB-Tb (mux Hitachi)")).toBeChecked();
+    fireEvent.click(screen.getByRole("button", { name: "Criar canal" }));
+    await waitFor(() =>
+      expect(calls.some((c) => c.method === "POST" && c.path === "channels")).toBe(true),
+    );
+    const body = calls.find((c) => c.method === "POST" && c.path === "channels")!.body as {
+      config: {
+        ts: Record<string, unknown>;
+        audio: Record<string, unknown>[];
+        captions: Record<string, unknown>;
+      };
+    };
+    expect(body.config.ts).toMatchObject({
+      isdb_tb: true,
+      service_id: 8224,
+      pmt_pid: 257,
+      video_pid: 273,
+      pcr_pid: 768,
+      video_component_tag: 0,
+      caption_pid: 278,
+      caption_component_tag: 48,
+    });
+    expect(body.config.audio[0]).toMatchObject({ pid: 274, component_tag: 16 });
+    expect(body.config.captions.passthrough_608_708).toBe(true);
+  });
+
   it("desligado, a aba de áudio não mostra component tag", async () => {
     mockApi((m, p) => base(m, p));
     renderAt(<ChannelEditor />, {
