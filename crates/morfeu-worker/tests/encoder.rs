@@ -262,14 +262,15 @@ fn ffprobe_audio_profile(ts: &[u8], tag: &str) -> Option<String> {
 #[test]
 fn configuracoes_ainda_nao_suportadas_dao_erro_claro() {
     let _g = serial();
-    // o transcoder entrou no M14; segue sem suporte o PCR em PID próprio
-    let (pcr, _) = config("pcr-proprio", |v| {
-        v["spec"]["config"]["ts"]["pcr_pid"] = json!(300);
+    // PCR em PID próprio passou a funcionar no Lote F; sem DeckLink segue sem suporte o
+    // pass-through de áudio
+    let (pt, _) = config("passthrough", |v| {
+        v["spec"]["config"]["audio"][0]["codec"] = json!("passthrough");
     });
-    assert!(runtime::start(&pcr)
+    assert!(runtime::start(&pt)
         .unwrap_err()
         .to_string()
-        .contains("PCR em PID"));
+        .contains("pass-through"));
 }
 
 #[test]

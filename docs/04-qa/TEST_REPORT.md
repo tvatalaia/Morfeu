@@ -309,6 +309,9 @@ português ("Atenção", "às") e as linhas centralizadas na parte de baixo da t
 - o valor inicial do CRC-16 do grupo de dados (usamos 0; a libaribcaption não confere o CRC);
 - o modo de exibição (DMF) e o formato que a emissora usa hoje na gestão da legenda.
 
-**Defeito achado:** dois testes da API (`falha_deterministica…` e `apply_rejeitado…`) usavam
+**Defeito achado:** três testes (`falha_deterministica…` e `apply_rejeitado…` na API,
+`configuracoes_ainda_nao_suportadas_dao_erro_claro` no worker) usavam
 "PCR em PID próprio" como exemplo de configuração que o worker recusa. O F2 passou a aceitar
 isso, e os testes falhavam desde então. Agora usam pass-through de áudio sem DeckLink.
+
+**Suíte após o F5:** 359 testes Rust e 37 web, todos passando; clippy e oxlint sem avisos.
