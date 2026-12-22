@@ -13,6 +13,10 @@ Na PoC, o `mpegtsmux` do GStreamer 1.24.2 travou o processo (falha de segmentaç
 4. **Teste de matriz na CI** (T4.4): todas as combinações permitidas de taxa de mux, bitrate de vídeo e áudio rodam por alguns segundos e passam pelo `scripts/tr101290.py`.
 5. Reavaliar a versão do GStreamer (1.26 ou mais nova) se outro defeito de memória aparecer no mux.
 
+> **Atualização (ADR-007, 2026-12-22):** no perfil ISDB-Tb o PCR pode ir num PID próprio. O
+> intervalo continua o do vídeo (35 ms): cada pacote de vídeo com PCR cede o lugar a um
+> pacote só de PCR com o mesmo valor (`morfeu_core::tsfix`).
+
 ## Consequências
 - ✅ Elimina as combinações que travaram na PoC; o worker isolado (ADR-004) limita o estrago de um defeito não previsto.
 - ⚠️ Perde-se o ajuste fino do intervalo de PCR (não é necessário nos usos do MVP).

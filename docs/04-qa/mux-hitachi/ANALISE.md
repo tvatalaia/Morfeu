@@ -132,6 +132,18 @@ Combine antes com quem gera o Ginga (os carrosséis podem referenciar as tags po
 
 ## 5. O Morfeu alimentando este mux
 
+> **Atualização (2026-12-22, Lote F):** M1, M2, M4 e M5 feitos com o **perfil ISDB-Tb** do
+> canal. A mesma simulação passa no `scripts/qa/confere_isdb.py`:
+> - PMT igual à tabela;
+> - PCR nos PIDs 768 e 512 a cada 32–35 ms, sem jitter acima de 1 µs na saída do canal;
+> - todos os quadros de áudio em LATM.
+>
+> Falta M3 (legenda ABNT). A tabela abaixo é a de antes do Lote F.
+>
+> **Observação O3:** passando pelo MPTS do Morfeu, o PCR ganha cerca de 28 ms de jitter no
+> 1SEG. Isso vale também para o PCR do vídeo, sem o perfil: o MPTS junta os canais sem refazer
+> o PCR. Não afeta o desenho com a Hitachi, que recebe cada serviço direto.
+
 `simula_morfeu.py` montou no Morfeu, em emulação, a mesma programação:
 - **HD:** 8224, PMT 257, vídeo 273, quatro áudios 274–277;
 - **1SEG:** 8248, PMT 0x1FC8, vídeo 641 com H.264 Baseline 320×240, áudio 643 com
