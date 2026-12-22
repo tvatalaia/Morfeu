@@ -313,6 +313,12 @@ pub struct TsConfig {
     /// Component tag do vídeo na PMT.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub video_component_tag: Option<u8>,
+    /// PID da legenda ABNT (perfil ISDB-Tb), gerada do CC1 da entrada.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub caption_pid: Option<u16>,
+    /// Component tag da legenda: 0x30 no full-seg, 0x87 no 1SEG.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub caption_component_tag: Option<u8>,
 }
 
 const fn one() -> u16 {

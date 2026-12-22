@@ -38,6 +38,8 @@ pub struct FixConfig {
     pub component_tags: Vec<(u16, u8)>,
     /// Taxa constante do TS, em bit/s (para dimensionar e conferir).
     pub bitrate_bps: u64,
+    /// PID da legenda ABNT gerada do CC1 do vídeo (tag em `component_tags`).
+    pub caption_pid: Option<u16>,
 }
 
 /// Estado do ajuste de um canal.
@@ -52,6 +54,8 @@ pub struct TsFix {
     cc: HashMap<u16, u8>,
     queue: VecDeque<[u8; 188]>,
     video_queue: VecDeque<[u8; 188]>,
+    captions: Option<crate::abnt_cc::Generator>,
+    video_pes: Vec<u8>,
     /// Pacotes de áudio esperando lugar (para métrica e testes).
     pub max_queue: usize,
 }
@@ -309,6 +313,10 @@ fn rewrite_pmt(section: &[u8], cfg: &FixConfig, tags: &HashMap<u16, u8>) -> Opti
         let pid = (u16::from(section[i + 1] & 0x1F) << 8) | u16::from(section[i + 2]);
         let es_len = (usize::from(section[i + 3] & 0x0F) << 8) | usize::from(section[i + 4]);
         let descs = &section[i + 5..(i + 5 + es_len).min(end)];
+        if Some(pid) == cfg.caption_pid {
+            i += 5 + es_len;
+            continue;
+        }
         if cfg.latm_pids.contains(&pid) {
             stream_type = 0x11;
         }
@@ -335,6 +343,16 @@ fn rewrite_pmt(section: &[u8], cfg: &FixConfig, tags: &HashMap<u16, u8>) -> Opti
         out.extend_from_slice(&new_descs);
         i += 5 + es_len;
     }
+    if let Some(cc) = cfg.caption_pid {
+        // legenda: PES privado com o component tag, como na tabela da Hitachi
+        if !out.is_empty() {
+            out.extend_from_slice(&[0x06, 0xE0 | ((cc >> 8) as u8 & 0x1F), cc as u8, 0xF0]);
+            match tags.get(&cc) {
+                Some(tag) => out.extend_from_slice(&[3, 0x52, 1, *tag]),
+                None => out.push(0),
+            }
+        }
+    }
     let new_len = out.len() - 3 + 4;
     out[1] = (out[1] & 0xF0) | ((new_len >> 8) as u8 & 0x0F);
     out[2] = new_len as u8;
@@ -349,8 +367,12 @@ impl TsFix {
     /// Ajuste novo.
     #[must_use]
     pub fn new(cfg: FixConfig) -> Self {
-        let tags = cfg.component_tags.iter().copied().collect();
-        Self {
+        let tags: HashMap<u16, u8> = cfg.component_tags.iter().copied().collect();
+        let captions = cfg.caption_pid.map(|pid| {
+            let tag = tags.get(&pid).copied().unwrap_or(0x30);
+            crate::abnt_cc::Generator::new(crate::abnt_cc::Plane::from_component_tag(tag))
+        });
+        let mut fix = Self {
             cfg,
             tags,
             pmt_in: Vec::new(),
@@ -360,7 +382,31 @@ impl TsFix {
             cc: HashMap::new(),
             queue: VecDeque::new(),
             video_queue: VecDeque::new(),
+            captions: None,
+            video_pes: Vec::new(),
             max_queue: 0,
+        };
+        fix.captions = captions;
+        fix
+    }
+
+    /// Junta o PES de vídeo; no início do próximo, tira dele a legenda.
+    fn video_for_captions(&mut self, p: &[u8]) {
+        let Some(off) = payload_offset(p) else {
+            return;
+        };
+        if p[1] & 0x40 != 0 {
+            let done = std::mem::take(&mut self.video_pes);
+            if let (Some(g), Some(pid)) = (self.captions.as_mut(), self.cfg.caption_pid) {
+                for pes in g.video_pes(&done) {
+                    let cc = self.cc.entry(pid).or_insert(0);
+                    self.queue.extend(packetize(pid, cc, &pes, false));
+                }
+            }
+        }
+        // só o começo do PES interessa (a SEI vem antes da imagem)
+        if self.video_pes.len() < 4096 && (p[1] & 0x40 != 0 || !self.video_pes.is_empty()) {
+            self.video_pes.extend_from_slice(&p[off..]);
         }
     }
 
@@ -464,8 +510,13 @@ impl TsFix {
                 self.fill_slot(p);
             } else if pid == self.cfg.pmt_pid {
                 self.pmt_packet(p);
-            } else if pid == self.cfg.video_pid && self.dedicated_pcr() {
-                self.video_packet(p);
+            } else if pid == self.cfg.video_pid {
+                if self.captions.is_some() {
+                    self.video_for_captions(p);
+                }
+                if self.dedicated_pcr() {
+                    self.video_packet(p);
+                }
             }
         }
     }
@@ -505,6 +556,7 @@ mod tests {
             latm_pids: vec![274, 275],
             component_tags: vec![(273, 0x00), (274, 0x10), (275, 0x11)],
             bitrate_bps: 2_000_000,
+            caption_pid: None,
         }
     }
 
@@ -764,5 +816,85 @@ mod tests {
         assert_eq!(crc32_mpeg(&out[..len]), 0);
         assert_eq!((u16::from(out[8] & 0x1F) << 8) | u16::from(out[9]), 768);
         assert!(out[12..len].windows(3).any(|w| w == [0x52, 1, 0x10]));
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod caption_tests {
+    use super::*;
+    use crate::abnt_cc::tests::video_pes_with_cc;
+    use crate::cea608::rollup_line;
+
+    fn ts(pid: u16, data: &[u8], cc: &mut u8, section: bool) -> Vec<[u8; 188]> {
+        packetize(pid, cc, data, section)
+    }
+
+    #[test]
+    fn legenda_abnt_sai_no_pid_proprio_e_entra_na_pmt() {
+        let cfg = FixConfig {
+            pmt_pid: 257,
+            video_pid: 273,
+            pcr_pid: 273,
+            latm_pids: vec![],
+            component_tags: vec![(278, 0x30)],
+            bitrate_bps: 2_000_000,
+            caption_pid: Some(278),
+        };
+        let mut fix = TsFix::new(cfg);
+        // PMT do mpegtsmux: só o vídeo
+        let mut s = vec![
+            0x02, 0, 0, 0x20, 0x20, 0xC1, 0, 0, 0xE1, 0x11, 0xF0, 0, 0x1B, 0xE1, 0x11, 0xF0, 0,
+        ];
+        let l = s.len() - 3 + 4;
+        s[2] = l as u8;
+        let crc = crc32_mpeg(&s);
+        s.extend_from_slice(&crc.to_be_bytes());
+        let (mut ccv, mut ccp) = (0, 0);
+        let mut stream: Vec<[u8; 188]> = ts(257, &s, &mut ccp, true);
+        let mut pts = 90_000;
+        let mut line = rollup_line("OLA");
+        line.extend(std::iter::repeat_n([0x80, 0x80], 40));
+        for pair in line {
+            stream.extend(ts(273, &video_pes_with_cc(pts, &[pair]), &mut ccv, false));
+            stream.extend(std::iter::repeat_n(crate::mpts::null_packet(), 3));
+            pts += 3003;
+        }
+        stream.extend(ts(257, &s, &mut ccp, true));
+        let mut data: Vec<u8> = stream.concat();
+        let before = data.len();
+        fix.process(&mut data);
+        assert_eq!(data.len(), before, "o tamanho do TS não muda");
+
+        let packets: Vec<&[u8]> = data.chunks(188).collect();
+        // PMT nova: legenda com stream_type 6 e tag 0x30
+        let pmt = packets.iter().rev().find(|p| pid_of(p) == 257).unwrap();
+        let sec = &pmt[5..];
+        let len = 3 + ((usize::from(sec[1] & 0x0F) << 8) | usize::from(sec[2]));
+        assert_eq!(crc32_mpeg(&sec[..len]), 0);
+        assert!(sec[..len]
+            .windows(9)
+            .any(|w| w == [0x06, 0xE1, 0x16, 0xF0, 3, 0x52, 1, 0x30, w[8]]));
+        // PES de legenda: contínuos e completos
+        let cap: Vec<&&[u8]> = packets.iter().filter(|p| pid_of(p) == 278).collect();
+        assert!(!cap.is_empty(), "saiu legenda");
+        let mut pes_list: Vec<Vec<u8>> = Vec::new();
+        for (i, p) in cap.iter().enumerate() {
+            assert_eq!(p[3] & 0x0F, (i & 0x0F) as u8, "contador de continuidade");
+            let off = payload_offset(p).unwrap();
+            if p[1] & 0x40 != 0 {
+                pes_list.push(Vec::new());
+            }
+            pes_list.last_mut().unwrap().extend_from_slice(&p[off..]);
+        }
+        let groups: Vec<u8> = pes_list.iter().map(|p| p[17] >> 2).collect();
+        assert_eq!(groups[0], 0, "primeiro a gestão");
+        assert!(groups.contains(&1), "e depois o texto");
+        for p in &pes_list {
+            assert_eq!(usize::from(p[4]) << 8 | usize::from(p[5]), p.len() - 6);
+            assert_eq!(crate::abnt_cc::crc16(&p[17..]), 0);
+        }
+        let last = pes_list.iter().rev().find(|p| p[17] >> 2 == 1).unwrap();
+        assert!(last.windows(3).any(|w| w == b"OLA"));
     }
 }

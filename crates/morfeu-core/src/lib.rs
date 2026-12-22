@@ -4,6 +4,7 @@
 //! Nada aqui acessa disco, rede ou relógio do sistema, para que todas as regras
 //! sejam testáveis com testes unitários rápidos.
 
+pub mod abnt_cc;
 pub mod alarm;
 pub mod biss;
 pub mod capacity;

@@ -995,6 +995,18 @@ components:
             (stream_type 0x11), component tags na PMT, sem o descritor "HDMV". Com
             `pcr_pid` diferente do vídeo, o PCR sai em pacotes próprios nesse PID.
         video_component_tag: {type: integer, minimum: 0, maximum: 255}
+        caption_pid:
+          type: integer
+          minimum: 32
+          maximum: 8190
+          description: >-
+            PID da legenda ABNT NBR 15606-1 (perfil ISDB-Tb), gerada do CC1 (CEA-608) da
+            entrada; exige `captions.passthrough_608_708`. 278 no HD e 530 no 1SEG.
+        caption_component_tag:
+          type: integer
+          minimum: 0
+          maximum: 255
+          description: 0x30 (48) no full-seg, 0x87 (135) no 1SEG; define a tela da legenda.
 
     ChannelConfig:
       type: object

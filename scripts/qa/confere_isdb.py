@@ -4,8 +4,10 @@
 Para cada serviço do backup que estiver no TS:
 - PMT: PID da PMT, PCR_PID, PIDs, stream_type e component tag de vídeo e áudio iguais à tabela;
 - PCR: o PID de PCR da tabela tem PCR, no máximo a cada 40 ms;
-- áudio: todo PES dos PIDs de áudio é LOAS/LATM válido (sincronismo e tamanhos batem).
-Legenda e Ginga não entram (o Morfeu ainda não gera; F5).
+- áudio: todo PES dos PIDs de áudio é LOAS/LATM válido (sincronismo e tamanhos batem);
+- legenda (stream_type 6): na PMT como na tabela e todo PES no formato ABNT (0xBD, data_identifier
+  0x80, CRC-16 de cada grupo de dados); sem legenda no TS é só aviso (canal sem CC na entrada).
+Ginga não entra (não é gerado pelo Morfeu).
 Uso: confere_isdb.py <backup.xml> <arquivo.ts>   (sai com 1 se houver diferença)
 """
 import sys
@@ -62,7 +64,28 @@ def parse_pmt(s):
         i += 5 + ln
     return pcr_pid, es
 
-erros, ok = [], []
+def crc16(b):
+    c = 0
+    for x in b:
+        c ^= x << 8
+        for _ in range(8):
+            c = ((c << 1) ^ 0x1021) & 0xFFFF if c & 0x8000 else (c << 1) & 0xFFFF
+    return c
+
+def pes_of(want):
+    out, cur = [], None
+    for p in pk:
+        if pid(p) != want:
+            continue
+        if p[1] & 0x40:
+            if cur is not None:
+                out.append(cur)
+            cur = bytearray(payload(p))
+        elif cur is not None:
+            cur += payload(p)
+    return out
+
+erros, ok, avisos = [], [], []
 for s in tab.find("list"):
     sid, name = int(g(s, "Service__Number")), g(s, "Service__Name")
     if sid not in programs:
@@ -76,8 +99,11 @@ for s in tab.find("list"):
         erros.append(f"{name}: PCR_PID {pcr_pid}, tabela diz {want_pcr}")
     for x in s.find("Streams"):
         epid, st, tag = int(g(x, "PID")), int(g(x, "Stream__Type")), int(g(x, "Component__Tag"))
-        if st not in (27, 17):
-            continue  # legenda e Ginga: F5 / fora do Morfeu
+        if st not in (27, 17, 6):
+            continue  # Ginga: fora do Morfeu
+        if st == 6 and epid not in es:
+            avisos.append(f"{name}: sem legenda no PID {epid} (o canal precisa de CC na entrada)")
+            continue
         if epid not in es:
             erros.append(f"{name}: falta o PID {epid} ({g(x, 'Stream__Name')})")
             continue
@@ -127,6 +153,45 @@ for s in tab.find("list"):
         else:
             ok.append(f"{name}: PID {apid} com {len(pes)} PES e {frames} quadros LATM válidos")
 
+    # legenda ABNT
+    for x in s.find("Streams"):
+        cpid = int(g(x, "PID"))
+        if int(g(x, "Stream__Type")) != 6 or cpid not in es:
+            continue
+        pes = pes_of(cpid)
+        bad, groups, texts = 0, [0, 0], []
+        for b in pes:
+            plen = (b[4] << 8 | b[5]) + 6
+            k = 9 + b[8]
+            grp = bytes(b[k + 3:plen]) if len(b) >= plen else b""
+            if b[:4] != b"\x00\x00\x01\xbd" or not (b[7] & 0x80) or b[k:k + 3] != b"\x80\xff\xf0" \
+                    or len(grp) < 7 or len(grp) != 5 + (grp[3] << 8 | grp[4]) + 2 or crc16(grp):
+                bad += 1
+                continue
+            gid = grp[0] >> 2 & 0x1F
+            groups[min(gid, 1)] += 1
+            if gid and gid != 0x20:
+                body, txt, n = grp[5 + 4 + 5:-2], [], 0
+                while n < len(body):
+                    c = body[n]
+                    if c == 0x1C:  # APS: linha e coluna
+                        txt.append(" / " if txt else "")
+                        n += 3
+                        continue
+                    if 0x20 <= c < 0x7F or c >= 0xA1:
+                        txt.append(bytes([c]).decode("latin-1"))
+                    n += 1
+                t_ = " ".join("".join(txt).split()).strip(" /")
+                if t_ and t_ not in texts:
+                    texts.append(t_)
+        if bad or not groups[0] or not groups[1]:
+            erros.append(f"{name}: legenda no PID {cpid} com {bad} PES fora do formato ABNT "
+                         f"({groups[0]} de gestão, {groups[1]} de texto)")
+        else:
+            ok.append(f"{name}: legenda no PID {cpid} com {groups[0]} PES de gestão e {groups[1]} de texto; "
+                      f"exemplos: {texts[:3]}")
+
 print("\n".join("OK  " + o for o in ok))
-print("\n".join("ERRO " + e for e in erros) or "Nenhuma diferença com a tabela da Hitachi (vídeo, áudio e PCR).")
+print("\n".join("AVISO " + a for a in avisos))
+print("\n".join("ERRO " + e for e in erros) or "Nenhuma diferença com a tabela da Hitachi (vídeo, áudio, PCR e legenda).")
 sys.exit(1 if erros else 0)

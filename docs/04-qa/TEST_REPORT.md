@@ -285,3 +285,30 @@ A primeira rodada achou dois defeitos de limite:
 | O2 estimador de capacidade conservador | Calibrar com NVENC e DeckLink no T1.10 |
 | Quadros perdidos | `dropped_frames` sai sempre 0: a contagem real vem da DeckLink e entra no T4.10 |
 | Alarmes que só o servidor dispara | `FORMATO_INCOMPATIVEL` (T4.9), `PASSTHROUGH_SEM_DOLBY` (T7.4) e `REF_AUSENTE` (T7.7) estão nas regras mas nenhum código os abre ainda; `REDE_SEM_LINK` passou a existir na Fase 6 (US-1.2) |
+
+## 8. Lote F — saída no padrão da tabela do mux Hitachi (ADR-007)
+
+> **Data:** 2026-12-22 · emulação (mesmo ambiente). Conferência contra o backup
+> `docs/04-qa/mux-hitachi/backup_Mux_Princ_161226.xml` com `scripts/qa/confere_isdb.py`.
+
+| Item | Resultado | Evidência |
+|---|---|---|
+| F1 PMT igual à tabela (PIDs, `stream_type`, component tags, sem "HDMV") | ✅ | `pmt_segue_a_tabela_da_hitachi`, `servico_hd_sai_igual_a_tabela_da_hitachi` |
+| F2 PCR em PID próprio (768/512), no lugar e com o valor do PCR do vídeo | ✅ intervalo 32–35 ms, jitter < 1 µs | `pcr_sai_no_pid_proprio_no_lugar_e_com_o_valor_do_pcr_do_video` |
+| F3 Áudio AAC em LATM (`stream_type` 0x11) | ✅ todo quadro LATM válido | `adts_vira_loas…`, `audio_sai_em_latm_sem_mudar_o_tamanho_do_ts` |
+| F4 Conferência automática com a tabela | ✅ | `scripts/qa/confere_isdb.py` (sai com 1 se houver diferença) |
+| F5 Legenda ABNT NBR 15606-1 em PID próprio (278 tag 0x30 no HD; 530 tag 0x87 no 1SEG), gerada do CC1 que chega no SDI | ✅ em emulação; ⏳ confirmação com captura do ar | `cc_da_sei_a53_sai_com_o_pts_do_quadro`, `legenda_abnt_sai_no_pid_proprio_e_entra_na_pmt`, `legenda_do_sdi_sai_em_abnt_no_pid_278`, `legenda_abnt_precisa_do_cc_de_entrada_e_de_pid_e_tag_livres` |
+| TR 101 290 com legenda | ✅ prioridades 1 e 2 sem erro (gestão da legenda a cada 0,5 s para o PID nunca passar 700 ms sem PTS) | `legenda_do_sdi_sai_em_abnt_no_pid_278` |
+
+**Decodificador de referência.** Os PES de legenda tirados do TS real do Morfeu foram lidos
+pela libaribcaption (decodificador ARIB/ABNT de código aberto, usado pelo FFmpeg e pelo
+mpv). Ela reconheceu idioma "por", tela 960x540 (HD) e 320x180 (1SEG), os acentos do
+português ("Atenção", "às") e as linhas centralizadas na parte de baixo da tela.
+
+**O que ainda precisa da captura do ar** (`tstables --brazil` na saída da Hitachi):
+- o valor inicial do CRC-16 do grupo de dados (usamos 0; a libaribcaption não confere o CRC);
+- o modo de exibição (DMF) e o formato que a emissora usa hoje na gestão da legenda.
+
+**Defeito achado:** dois testes da API (`falha_deterministica…` e `apply_rejeitado…`) usavam
+"PCR em PID próprio" como exemplo de configuração que o worker recusa. O F2 passou a aceitar
+isso, e os testes falhavam desde então. Agora usam pass-through de áudio sem DeckLink.

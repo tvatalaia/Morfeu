@@ -1681,6 +1681,10 @@ export interface components {
             /** @description Perfil ISDB-Tb (ADR-007), para alimentar o mux Hitachi: áudio AAC em LATM (stream_type 0x11), component tags na PMT, sem o descritor "HDMV". Com `pcr_pid` diferente do vídeo, o PCR sai em pacotes próprios nesse PID. */
             isdb_tb?: boolean;
             video_component_tag?: number;
+            /** @description PID da legenda ABNT NBR 15606-1 (perfil ISDB-Tb), gerada do CC1 (CEA-608) da entrada; exige `captions.passthrough_608_708`. 278 no HD e 530 no 1SEG. */
+            caption_pid?: number;
+            /** @description 0x30 (48) no full-seg, 0x87 (135) no 1SEG; define a tela da legenda. */
+            caption_component_tag?: number;
         };
         ChannelConfig: {
             video?: components["schemas"]["VideoConfig"];

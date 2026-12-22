@@ -684,15 +684,35 @@ export default function ChannelEditor() {
               }
             />
             {Boolean(getPath(c, "config.ts.isdb_tb")) && (
-              <Bound
-                c={c}
-                set={set}
-                err={err}
-                path="config.ts.video_component_tag"
-                label="Component tag do vídeo"
-                type="number"
-                hint="Como na tabela do mux (ex.: 0)."
-              />
+              <>
+                <Bound
+                  c={c}
+                  set={set}
+                  err={err}
+                  path="config.ts.video_component_tag"
+                  label="Component tag do vídeo"
+                  type="number"
+                  hint="Como na tabela do mux (ex.: 0)."
+                />
+                <Bound
+                  c={c}
+                  set={set}
+                  err={err}
+                  path="config.ts.caption_pid"
+                  label="PID da legenda ABNT"
+                  type="number"
+                  hint="278 no HD, 530 no 1SEG. Vazio = sem legenda."
+                />
+                <Bound
+                  c={c}
+                  set={set}
+                  err={err}
+                  path="config.ts.caption_component_tag"
+                  label="Component tag da legenda"
+                  type="number"
+                  hint="48 (0x30) no HD, 135 (0x87) no 1SEG."
+                />
+              </>
             )}
             <Bound
               c={c}
@@ -715,7 +735,8 @@ export default function ChannelEditor() {
           <Check c={c} set={set} path="config.ts.isdb_tb" label="Perfil ISDB-Tb (mux Hitachi)" />
           <p className="muted small">
             Para alimentar o mux da emissora: áudio AAC em LATM, PCR e component tags como na tabela
-            do mux. Os PIDs e o Service ID têm de ser os da tabela.
+            do mux. Os PIDs e o Service ID têm de ser os da tabela. A legenda ABNT é gerada do
+            closed caption que chega na entrada (ligue o repasse abaixo).
           </p>
           <Check c={c} set={set} path="config.scte.manual" label="Breaks pela API e pelo painel" />
           <Check

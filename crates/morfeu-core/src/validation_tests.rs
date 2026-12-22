@@ -887,3 +887,37 @@ fn perfil_isdb_tb_exige_aac_e_component_tags_unicas() {
     s.config.audio[0].component_tag = Some(0x00);
     assert_ok(&validate_channel(&s));
 }
+
+#[test]
+fn legenda_abnt_precisa_do_cc_de_entrada_e_de_pid_e_tag_livres() {
+    // ADR-007 / F5: legenda ABNT em PID próprio, gerada do CC1 que chega no SDI
+    let mut s = encoder();
+    s.config.ts.isdb_tb = true;
+    s.config.ts.pcr_pid = 768;
+    s.config.ts.video_component_tag = Some(0x00);
+    s.config.captions.passthrough_608_708 = true;
+    s.config.ts.caption_pid = Some(278);
+    s.config.ts.caption_component_tag = Some(0x30);
+    assert_ok(&validate_channel(&s));
+
+    // o texto vem do CC da entrada
+    s.config.captions.passthrough_608_708 = false;
+    assert_has(&validate_channel(&s), "ts.caption_pid", "NEEDS_CC");
+    s.config.captions.passthrough_608_708 = true;
+
+    // PID e tag não podem repetir os do vídeo
+    s.config.ts.caption_pid = Some(s.config.ts.video_pid);
+    assert_has(&validate_channel(&s), "ts.caption_pid", "DUPLICATE_PID");
+    s.config.ts.caption_pid = Some(278);
+    s.config.ts.caption_component_tag = Some(0x00);
+    assert_has(
+        &validate_channel(&s),
+        "ts.caption_component_tag",
+        "DUPLICATE",
+    );
+
+    // sem o perfil a legenda ABNT não sai e não é cobrada
+    s.config.ts.isdb_tb = false;
+    s.config.captions.passthrough_608_708 = false;
+    assert_ok(&validate_channel(&s));
+}

@@ -225,9 +225,15 @@ describe("perfil ISDB-Tb (ADR-007)", () => {
     });
     fireEvent.mouseDown(screen.getByRole("tab", { name: /^TS/ }));
     expect(screen.queryByLabelText("Component tag do vídeo")).toBeNull();
+    expect(screen.queryByLabelText("PID da legenda ABNT")).toBeNull();
     fireEvent.click(await screen.findByLabelText("Perfil ISDB-Tb (mux Hitachi)"));
     fireEvent.change(screen.getByLabelText("Component tag do vídeo"), { target: { value: "0" } });
     fireEvent.change(screen.getByLabelText("PID do PCR"), { target: { value: "768" } });
+    fireEvent.change(screen.getByLabelText("PID da legenda ABNT"), { target: { value: "278" } });
+    fireEvent.change(screen.getByLabelText("Component tag da legenda"), {
+      target: { value: "48" },
+    });
+    fireEvent.click(screen.getByLabelText("Repassar closed caption 608/708"));
     fireEvent.mouseDown(screen.getByRole("tab", { name: /^Áudio/ }));
     fireEvent.change(await screen.findByLabelText("Component tag"), { target: { value: "16" } });
     fireEvent.click(screen.getByRole("button", { name: "Criar canal" }));
@@ -241,6 +247,8 @@ describe("perfil ISDB-Tb (ADR-007)", () => {
     expect(body.config.ts.video_component_tag).toBe(0);
     expect(body.config.ts.pcr_pid).toBe(768);
     expect(body.config.audio[0].component_tag).toBe(16);
+    expect(body.config.ts.caption_pid).toBe(278);
+    expect(body.config.ts.caption_component_tag).toBe(48);
   });
 
   it("desligado, a aba de áudio não mostra component tag", async () => {

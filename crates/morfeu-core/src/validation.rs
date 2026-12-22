@@ -578,6 +578,9 @@ fn validate_ts(r: &mut Report, cfg: &ChannelConfig) {
     if let Some(p) = ts.scte35_pid {
         pids.push(("ts.scte35_pid".into(), p));
     }
+    if let (true, Some(p)) = (ts.isdb_tb, ts.caption_pid) {
+        pids.push(("ts.caption_pid".into(), p));
+    }
     let mut owner: HashMap<u16, &str> = HashMap::new();
     for (field, pid) in &pids {
         if !(PID_MIN..=PID_MAX).contains(pid) {
@@ -1137,8 +1140,21 @@ fn validate_isdb(r: &mut Report, cfg: &ChannelConfig) {
             );
         }
     }
+    if let Some(t) = ts
+        .caption_component_tag
+        .filter(|_| ts.caption_pid.is_some())
+    {
+        tags.push(("ts.caption_component_tag".into(), t));
+    }
     if !ts.isdb_tb {
         return; // sem o perfil as tags não vão para a PMT; ficam guardadas para quando ligar
+    }
+    if ts.caption_pid.is_some() && !cfg.captions.passthrough_608_708 {
+        r.error(
+            "ts.caption_pid",
+            "NEEDS_CC",
+            "A legenda ABNT é gerada do CC que chega na entrada: ligue o repasse de CEA-608/708",
+        );
     }
     let mut seen: HashMap<u8, String> = HashMap::new();
     for (field, tag) in tags {

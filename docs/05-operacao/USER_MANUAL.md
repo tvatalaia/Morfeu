@@ -77,8 +77,14 @@ Mosaico → **Novo canal**, ou no canal → **Editar**. O editor tem cinco abas:
 | **Geral e entrada** | Nome, protegido, iniciar com o servidor, entrada (SDI, SRT, UDP, RTP) |
 | **Vídeo** | Codec, resolução, quadros, taxa, GOP |
 | **Áudio** | Faixas: par SDI, codec (AAC-LC padrão), taxa, idioma, PID |
-| **TS, SCTE e legenda** | PIDs, Service ID, taxa do multiplex, SCTE-35, closed caption |
+| **TS, SCTE e legenda** | PIDs, Service ID, taxa do multiplex, SCTE-35, closed caption e o **perfil ISDB-Tb** (para alimentar o mux Hitachi): component tags, PID do PCR e legenda ABNT |
 | **Saídas** | Destinos: UDP, RTP, SRT, HLS (Íris), SDI |
+
+**Perfil ISDB-Tb (mux Hitachi).** Ligue este perfil nos canais que alimentam o mux da emissora.
+Use os PIDs, o Service ID e as component tags que estão na tabela do mux: o Morfeu se adapta à
+tabela, e a tabela nunca é alterada (ADR-007). Para levar a legenda, preencha "PID da legenda ABNT"
+(278 no HD, 530 no 1SEG) e "Component tag da legenda" (48 no HD, 135 no 1SEG), e ligue
+"Repassar closed caption 608/708". A legenda ABNT sai do closed caption que chega no SDI.
 
 Enquanto você digita, o painel confere cada valor com as regras do servidor. Um valor fora
 da faixa (por exemplo, 200000 kbit/s numa saída HD) fica marcado em vermelho com a

@@ -310,6 +310,13 @@ pub fn ts_fix_config(
                 .filter_map(|a| a.component_tag.map(|t| (a.pid, t))),
         );
     }
+    // legenda ABNT: só no perfil e com o CC da entrada chegando no vídeo (SEI A/53)
+    let caption_pid = ts
+        .caption_pid
+        .filter(|_| ts.isdb_tb && c.captions.passthrough_608_708);
+    if let Some(pid) = caption_pid {
+        tags.push((pid, ts.caption_component_tag.unwrap_or(0x30)));
+    }
     Some(morfeu_core::tsfix::FixConfig {
         pmt_pid: ts.pmt_pid,
         video_pid: ts.video_pid,
@@ -321,6 +328,7 @@ pub fn ts_fix_config(
         },
         component_tags: tags,
         bitrate_bps: u64::from(ts.mux_rate_kbps) * 1000,
+        caption_pid,
     })
 }
 

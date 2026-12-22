@@ -138,7 +138,9 @@ Combine antes com quem gera o Ginga (os carrosséis podem referenciar as tags po
 > - PCR nos PIDs 768 e 512 a cada 32–35 ms, sem jitter acima de 1 µs na saída do canal;
 > - todos os quadros de áudio em LATM.
 >
-> Falta M3 (legenda ABNT). A tabela abaixo é a de antes do Lote F.
+> M3 (legenda ABNT) também feito: o CC1 que chega no SDI sai como legenda ABNT NBR 15606-1
+> no PID 278 (tag 0x30) e no 530 (tag 0x87), conferida com a libaribcaption. Falta confirmar
+> o CRC e o modo de exibição com uma captura do ar. A tabela abaixo é a de antes do Lote F.
 >
 > **Observação O3:** passando pelo MPTS do Morfeu, o PCR ganha cerca de 28 ms de jitter no
 > 1SEG. Isso vale também para o PCR do vídeo, sem o perfil: o MPTS junta os canais sem refazer
