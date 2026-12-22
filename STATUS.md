@@ -12,6 +12,7 @@
 
 | Data | Decisão |
 |---|---|
+| 2026-12-21 | **ADR-007 aceito:** o Morfeu segue a tabela do mux Hitachi; a Hitachi não se altera ("não pode alterar nada", risco para a recepção). H1–H4 ficam só registrados |
 | 2026-12-21 | Análise do backup do mux principal (Hitachi) com simulação das tabelas no TSDuck e comparação com o MPTS do Morfeu: 4 defeitos no Ginga do backup (H1–H4) e 3 lacunas para o Morfeu alimentar o mux (áudio LATM, PCR em PID próprio, legenda ABNT) |
 | 2026-12-10 | **Fase 6 aprovada** ("Sim, aprovo"): fecha o desenvolvimento em emulação (Fases 1 a 6) |
 | 2026-12-09 | Fase 6 autorizada ("Pode começar"), com as **quatro lacunas** da Fase 5: papéis de rede (US-1.2), alerta sonoro (US-9.1), validação enquanto digita (US-2.1) e hardware no assistente (US-1.1) |
@@ -42,7 +43,7 @@
 - [ ] Jurídico: licenciamento de patentes AAC (LC e HE) para codificador próprio (o pacote sai **sem** o plugin HE-AAC até lá; `MORFEU_DEB_FDKAAC=1` inclui)
 - [ ] TI: registrar um PEN (Private Enterprise Number) na IANA para a MIB, ou manter a raiz de teste `1.3.6.1.4.1.8072.9999.9999.2026` (troca em `snmp.enterprise_oid`)
 - [ ] TI: e-mail da engenharia para o campo mantenedor do pacote (hoje `engenharia@tvatalaia.local`) e o certificado da CA interna para `morfeuctl tls-instalar`
-- [ ] Decidir as mudanças M1–M5 para o Morfeu alimentar o mux Hitachi (`docs/04-qa/mux-hitachi/ANALISE.md` §5) e corrigir H1–H4 no backup da Hitachi com quem gera o Ginga
+- [ ] **Autorizar o Lote F** (conformidade com a tabela da Hitachi, ADR-007): PMT e component tags, PCR em PID próprio, áudio LATM, teste de conformidade e legenda ABNT
 - [ ] Revisar as redes de administração e de mídia e as faixas de portas em `/etc/morfeu/nftables.nft` antes de aplicar o firewall no servidor
 
 ## Lote A — prova de conceito (M1)

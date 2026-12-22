@@ -1,5 +1,8 @@
 # Mux principal (Hitachi): análise do backup e simulação das tabelas
 
+> **Decisão (2026-12-21, ADR-007): a tabela da Hitachi não se altera; o Morfeu se adapta a ela.**
+> As correções de H1–H4 abaixo ficam só como registro.
+
 > 2026-12-21. Base: `backup_Mux_Princ_161226.xml` (TableGenerator do remux ISDB-Tb da
 > Hitachi, de 16/12/2026). Tudo nesta pasta se refaz com os scripts ao lado e o TSDuck 3.45
 > (`tsp`, `tstabcomp`, `tstables --brazil`).
@@ -19,7 +22,7 @@
    mesmos Service IDs e PIDs sem pedir remapeamento. Mas faltam três coisas que este mux
    espera (seção 5):
    - **áudio AAC em LATM**: hoje sai em ADTS;
-   - **PCR em PID próprio**, ou ajustar a tabela da Hitachi;
+   - **PCR em PID próprio**;
    - **legenda no formato ABNT**, num PID próprio; hoje sai CEA-708 dentro do vídeo.
 4. **O Morfeu não substitui a Hitachi.** O remux gera NIT, SDT, EIT, TOT e BIT e entrega o
    BTS com TMCC para o transmissor. O MPTS do Morfeu gera só PAT e PMT. O caminho realista é
@@ -92,7 +95,7 @@ Todos na interatividade (Ginga) do serviço HD. Decodificados pelo TSDuck em
 > dela quando já existe um digitado, H2 some, mas H1 e a tag 0x40 repetida continuam. Uma
 > captura de 30 s do ar (seção 6) responde isso.
 
-**Correção sugerida:**
+**Correção possível (não aplicar: a Hitachi não se altera, ADR-007):**
 1. Dar tags únicas às AITs (ex.: 0x44 e 0x45; a faixa de dados vai de 0x40 a 0x7F).
 2. Apagar o `0x52 0x01 0x40` dos descritores digitados dos PIDs 900 e 901.
 3. No PID 900, trocar `0x0A` por `0x08`.
@@ -146,13 +149,13 @@ são PIDs e tabelas. Saída decodificada em `tabelas_morfeu_mpts.txt` e
 | Vídeo do 1SEG | H.264 Baseline, 1SEG | Constrained Baseline, nível 1.3, 320×240 | ✅ |
 | Áudio do 1SEG | HE-AAC | HE-AAC v2 | ✅ (depende da licença, pendência do Jurídico) |
 | **Formato do áudio** | **0x11, AAC em LATM** | **0x0F, AAC em ADTS** | ❌ Receptor que segue a tabela da Hitachi espera LATM |
-| **PCR** | **PID próprio: 768 (HD) e 512 (1SEG)** | No PID do vídeo (273 e 641); PCR em PID próprio é recusado | ❌ Ou o Morfeu passa a ter PCR em PID próprio, ou a tabela da Hitachi aponta o PCR para 273 e 641 |
+| **PCR** | **PID próprio: 768 (HD) e 512 (1SEG)** | No PID do vídeo (273 e 641); PCR em PID próprio é recusado | ❌ O Morfeu passa a ter PCR em PID próprio (a tabela da Hitachi não muda) |
 | **Legenda** | **PES privado, PIDs 278 e 530** (padrão ABNT) | CEA-708 dentro do vídeo; nenhum PID de legenda | ❌ CEA-708 não é a legenda do padrão brasileiro; o receptor procura o PID de legenda |
-| Component tags | Em todos os componentes | Nenhum `stream_identifier` | ⚠️ Pesa se a Hitachi repassar a PMT; não pesa se ela gerar a dela (o backup indica que gera) |
+| Component tags | Em todos os componentes | Nenhum `stream_identifier` | ❌ Segue a tabela (ADR-007) |
 | Ginga (DSM-CC e AIT) | PIDs 500, 501, 900 e 901 | Não tem | ⚠️ Continua vindo do servidor Ginga direto para a Hitachi |
 | NIT, SDT, EIT, TOT, BIT | Gerados pela Hitachi | MPTS do Morfeu não gera (só PAT e PMT) | — A Hitachi continua fazendo |
 | BTS com TMCC e camadas | Saída da Hitachi para o transmissor | Fora do escopo do Morfeu | — A Hitachi continua fazendo |
-| Descritor "HDMV" no vídeo | Não tem | O multiplexador põe (resto do Blu-ray) | ⚠️ Inofensivo, mas convém tirar |
+| Descritor "HDMV" no vídeo | Não tem | O multiplexador põe (resto do Blu-ray) | ❌ Tirar: a tabela não tem (ADR-007) |
 
 ### O que mudar no Morfeu para alimentar este mux (proposta)
 
@@ -161,7 +164,7 @@ Em ordem de prioridade:
 | # | Mudança | Por quê | Tamanho |
 |---|---|---|---|
 | M1 | Áudio AAC em **LATM/LOAS** com `stream_type` 0x11, opcional por canal ("perfil ISDB-Tb") | Sem isso o áudio não toca no receptor | Médio: trocar o empacotamento AAC no pipeline e testar com receptor |
-| M2 | **PCR em PID próprio** | Casar com a tabela atual da Hitachi sem mexer nela | Médio |
+| M2 | **PCR em PID próprio** | A tabela da Hitachi declara 768 e 512 e não muda | Médio |
 | M3 | **Legenda no padrão ABNT** (PES privado com a legenda codificada), convertida do CEA-608/708 que vem do SDI | A emissora já transmite legenda nesses PIDs; sem isso ela some no receptor | Grande: conversão de formato e testes com receptor |
 | M4 | `stream_identifier` (component tag) por componente na PMT | ISDB usa as tags (EIT, Ginga) | Pequeno |
 | M5 | Tirar o descritor "HDMV" | Limpeza | Pequeno |
