@@ -18,6 +18,7 @@ pub mod scte104;
 pub mod scte35;
 pub mod srt;
 pub mod state;
+pub mod tsfix;
 pub mod tsread;
 pub mod validation;
 

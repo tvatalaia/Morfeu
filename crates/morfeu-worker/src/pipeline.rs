@@ -156,11 +156,6 @@ pub fn build(cfg: &WorkerConfig, sh: &Arc<Shared>) -> Result<Built, BuildError> 
     }
     let transcoder = cfg.spec.channel_type == ChannelType::Transcoder;
     let c = &cfg.spec.config;
-    if c.ts.pcr_pid != c.ts.video_pid {
-        return Err(BuildError::Unsupported(
-            "PCR em PID próprio ainda não é suportado; use o PID do vídeo".into(),
-        ));
-    }
     let pipeline = gst::Pipeline::with_name(&format!("canal-{}", cfg.channel_id));
     let caps = video_caps(&c.video);
     let frame_duration = std::time::Duration::from_secs_f64(1.0 / c.video.fps.as_f64());
@@ -229,6 +224,7 @@ pub fn build(cfg: &WorkerConfig, sh: &Arc<Shared>) -> Result<Built, BuildError> 
     // ---------------------------------------------------------------- áudio
     audio_tracks(cfg, &pipeline, &mux, sh, transcoder)?;
 
+    install_ts_fix(&mux, c)?;
     announce_on_mux(&mux, sh)?;
 
     let ttee = ts_tee(&pipeline, &mux)?;
@@ -259,6 +255,75 @@ pub fn build(cfg: &WorkerConfig, sh: &Arc<Shared>) -> Result<Built, BuildError> 
 }
 
 /// Primeiro pacote na saída do mux = pipeline no ar.
+/// Ajuste do TS para o perfil ISDB-Tb e para PCR em PID próprio (ADR-007), na saída do mux.
+fn install_ts_fix(
+    mux: &gst::Element,
+    c: &morfeu_proto::config::ChannelConfig,
+) -> Result<(), BuildError> {
+    let Some(fix_cfg) = ts_fix_config(c) else {
+        return Ok(());
+    };
+    let fix = std::sync::Mutex::new(morfeu_core::tsfix::TsFix::new(fix_cfg));
+    mux.static_pad("src")
+        .ok_or_else(|| BuildError::Gst("mux sem src".into()))?
+        .add_probe(
+            gst::PadProbeType::BUFFER | gst::PadProbeType::BUFFER_LIST,
+            move |_, info| {
+                let mut f = lock(&fix);
+                match info.data {
+                    Some(gst::PadProbeData::Buffer(ref mut buf)) => {
+                        if let Ok(mut map) = buf.make_mut().map_writable() {
+                            f.process(map.as_mut_slice());
+                        }
+                    }
+                    Some(gst::PadProbeData::BufferList(ref mut list)) => {
+                        list.make_mut().foreach_mut(|mut buf, _| {
+                            if let Ok(mut map) = buf.make_mut().map_writable() {
+                                f.process(map.as_mut_slice());
+                            }
+                            std::ops::ControlFlow::Continue(Some(buf))
+                        });
+                    }
+                    _ => {}
+                }
+                gst::PadProbeReturn::Ok
+            },
+        );
+    Ok(())
+}
+
+/// O que ajustar no TS deste canal; `None` quando a saída do `mpegtsmux` já serve.
+#[must_use]
+pub fn ts_fix_config(
+    c: &morfeu_proto::config::ChannelConfig,
+) -> Option<morfeu_core::tsfix::FixConfig> {
+    let ts = &c.ts;
+    if !ts.isdb_tb && ts.pcr_pid == ts.video_pid {
+        return None;
+    }
+    let mut tags: Vec<(u16, u8)> = Vec::new();
+    if ts.isdb_tb {
+        tags.extend(ts.video_component_tag.map(|t| (ts.video_pid, t)));
+        tags.extend(
+            c.audio
+                .iter()
+                .filter_map(|a| a.component_tag.map(|t| (a.pid, t))),
+        );
+    }
+    Some(morfeu_core::tsfix::FixConfig {
+        pmt_pid: ts.pmt_pid,
+        video_pid: ts.video_pid,
+        pcr_pid: ts.pcr_pid,
+        latm_pids: if ts.isdb_tb {
+            c.audio.iter().map(|a| a.pid).collect()
+        } else {
+            Vec::new()
+        },
+        component_tags: tags,
+        bitrate_bps: u64::from(ts.mux_rate_kbps) * 1000,
+    })
+}
+
 fn announce_on_mux(mux: &gst::Element, sh: &Arc<Shared>) -> Result<(), BuildError> {
     let sh_up = Arc::clone(sh);
     let fired = std::sync::atomic::AtomicBool::new(false);

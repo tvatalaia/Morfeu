@@ -272,6 +272,9 @@ pub struct AudioTrack {
     pub lang: Option<String>,
     /// PID no TS.
     pub pid: u16,
+    /// Component tag (`stream_identifier_descriptor`) na PMT, como na tabela do mux.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub component_tag: Option<u8>,
 }
 
 /// Configuração do transport stream.
@@ -303,6 +306,13 @@ pub struct TsConfig {
     pub scte35_pid: Option<u16>,
     /// Taxa total do TS em kbit/s (CBR).
     pub mux_rate_kbps: u32,
+    /// Perfil ISDB-Tb (ADR-007): áudio AAC em LATM, PMT com component tags e sem
+    /// descritores que o mux não declara. Para alimentar o mux Hitachi.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub isdb_tb: bool,
+    /// Component tag do vídeo na PMT.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub video_component_tag: Option<u8>,
 }
 
 const fn one() -> u16 {

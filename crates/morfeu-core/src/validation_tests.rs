@@ -255,6 +255,7 @@ fn he_aac_v2_e_mp2_sao_so_estereo() {
         bitrate_kbps: Some(192),
         lang: None,
         pid: 258,
+        component_tag: None,
     };
     assert_has(&validate_channel(&s), "audio[0].pairs", "TOO_MANY");
 }
@@ -298,6 +299,7 @@ fn mais_de_8_faixas_e_recusado() {
             bitrate_kbps: Some(96),
             lang: None,
             pid: 300 + i,
+            component_tag: None,
         })
         .collect();
     assert_has(&validate_channel(&s), "audio", "TOO_MANY");
@@ -859,4 +861,29 @@ fn saidas_sdi_do_decoder_no_mesmo_formato() {
         sdi.format = "1080i59.94".into();
     }
     assert_ok(&validate_channel(&d));
+}
+
+#[test]
+fn perfil_isdb_tb_exige_aac_e_component_tags_unicas() {
+    // ADR-007: a saída segue a tabela do mux Hitachi
+    let mut s = encoder();
+    s.config.ts.isdb_tb = true;
+    s.config.ts.pcr_pid = 768;
+    s.config.ts.video_component_tag = Some(0x00);
+    s.config.audio[0].component_tag = Some(0x10);
+    assert_ok(&validate_channel(&s));
+
+    // LATM só existe para AAC
+    s.config.audio[0].codec = AudioCodec::Mp2;
+    assert_has(&validate_channel(&s), "audio[0].codec", "NOT_ISDB");
+    s.config.audio[0].codec = AudioCodec::AacLc;
+
+    // tag repetida no mesmo serviço
+    s.config.audio[0].component_tag = Some(0x00);
+    assert_has(&validate_channel(&s), "audio[0].component_tag", "DUPLICATE");
+
+    // sem o perfil as tags ficam guardadas e não atrapalham
+    s.config.ts.isdb_tb = false;
+    s.config.audio[0].component_tag = Some(0x00);
+    assert_ok(&validate_channel(&s));
 }

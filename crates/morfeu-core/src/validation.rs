@@ -624,6 +624,8 @@ fn validate_ts(r: &mut Report, cfg: &ChannelConfig) {
         }
     }
 
+    validate_isdb(r, cfg);
+
     if cfg.scte.enabled() && ts.scte35_pid.is_none() {
         r.error(
             "ts.scte35_pid",
@@ -1110,3 +1112,47 @@ fn biss_settings(r: &mut Report, base: &str, b: &BissSettings, es_pids: Option<&
 #[cfg(test)]
 #[path = "validation_tests.rs"]
 mod tests;
+
+/// Perfil ISDB-Tb (ADR-007): áudio só AAC (sai em LATM) e component tags únicas.
+fn validate_isdb(r: &mut Report, cfg: &ChannelConfig) {
+    let ts = &cfg.ts;
+    let mut tags: Vec<(String, u8)> = Vec::new();
+    if let Some(t) = ts.video_component_tag {
+        tags.push(("ts.video_component_tag".into(), t));
+    }
+    for (i, a) in cfg.audio.iter().enumerate() {
+        if let Some(t) = a.component_tag {
+            tags.push((format!("audio[{i}].component_tag"), t));
+        }
+        if ts.isdb_tb
+            && !matches!(
+                a.codec,
+                AudioCodec::AacLc | AudioCodec::HeAacV1 | AudioCodec::HeAacV2
+            )
+        {
+            r.error(
+                format!("audio[{i}].codec"),
+                "NOT_ISDB",
+                "No perfil ISDB-Tb o áudio é AAC (sai em LATM, como o mux espera)",
+            );
+        }
+    }
+    if !ts.isdb_tb {
+        return; // sem o perfil as tags não vão para a PMT; ficam guardadas para quando ligar
+    }
+    let mut seen: HashMap<u8, String> = HashMap::new();
+    for (field, tag) in tags {
+        if let Some(other) = seen.get(&tag) {
+            r.error(
+                field.clone(),
+                "DUPLICATE",
+                format!(
+                    "Component tag 0x{tag:02X} já usada por {}",
+                    short_name(other)
+                ),
+            );
+        } else {
+            seen.insert(tag, field);
+        }
+    }
+}
