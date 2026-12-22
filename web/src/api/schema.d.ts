@@ -1664,6 +1664,8 @@ export interface components {
             bitrate_kbps?: number;
             lang?: string;
             pid?: number;
+            /** @description Component tag na PMT; só vale com `ts.isdb_tb` (ADR-007) */
+            component_tag?: number;
         };
         TsConfig: {
             tsid?: number;
@@ -1676,6 +1678,9 @@ export interface components {
             video_pid?: number;
             scte35_pid?: number;
             mux_rate_kbps: number;
+            /** @description Perfil ISDB-Tb (ADR-007), para alimentar o mux Hitachi: áudio AAC em LATM (stream_type 0x11), component tags na PMT, sem o descritor "HDMV". Com `pcr_pid` diferente do vídeo, o PCR sai em pacotes próprios nesse PID. */
+            isdb_tb?: boolean;
+            video_component_tag?: number;
         };
         ChannelConfig: {
             video?: components["schemas"]["VideoConfig"];

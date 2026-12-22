@@ -968,6 +968,11 @@ components:
         bitrate_kbps: {type: integer, minimum: 32, maximum: 640}
         lang: {type: string, pattern: '^[a-z]{3}$'}
         pid: {type: integer, minimum: 32, maximum: 8190}
+        component_tag:
+          type: integer
+          minimum: 0
+          maximum: 255
+          description: Component tag na PMT; só vale com `ts.isdb_tb` (ADR-007)
 
     TsConfig:
       type: object
@@ -983,6 +988,13 @@ components:
         video_pid: {type: integer, minimum: 32, maximum: 8190}
         scte35_pid: {type: integer, minimum: 32, maximum: 8190}
         mux_rate_kbps: {type: integer, minimum: 500, maximum: 100000}
+        isdb_tb:
+          type: boolean
+          description: >-
+            Perfil ISDB-Tb (ADR-007), para alimentar o mux Hitachi: áudio AAC em LATM
+            (stream_type 0x11), component tags na PMT, sem o descritor "HDMV". Com
+            `pcr_pid` diferente do vídeo, o PCR sai em pacotes próprios nesse PID.
+        video_component_tag: {type: integer, minimum: 0, maximum: 255}
 
     ChannelConfig:
       type: object

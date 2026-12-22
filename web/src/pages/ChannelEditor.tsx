@@ -585,6 +585,17 @@ export default function ChannelEditor() {
                   label="PID"
                   type="number"
                 />
+                {Boolean(getPath(c, "config.ts.isdb_tb")) && (
+                  <Bound
+                    c={c}
+                    set={set}
+                    err={err}
+                    path={`config.audio[${i}].component_tag`}
+                    label="Component tag"
+                    type="number"
+                    hint="Como na tabela do mux (ex.: 16 = 0x10)."
+                  />
+                )}
               </div>
               <button
                 className="btn ghost"
@@ -666,8 +677,23 @@ export default function ChannelEditor() {
               path="config.ts.pcr_pid"
               label="PID do PCR"
               type="number"
-              hint="Use o mesmo do vídeo."
+              hint={
+                getPath(c, "config.ts.isdb_tb")
+                  ? "O da tabela do mux (pode ser um PID só de PCR)."
+                  : "Use o mesmo do vídeo."
+              }
             />
+            {Boolean(getPath(c, "config.ts.isdb_tb")) && (
+              <Bound
+                c={c}
+                set={set}
+                err={err}
+                path="config.ts.video_component_tag"
+                label="Component tag do vídeo"
+                type="number"
+                hint="Como na tabela do mux (ex.: 0)."
+              />
+            )}
             <Bound
               c={c}
               set={set}
@@ -686,6 +712,11 @@ export default function ChannelEditor() {
               hint="Vazio = sem SCTE-35."
             />
           </div>
+          <Check c={c} set={set} path="config.ts.isdb_tb" label="Perfil ISDB-Tb (mux Hitachi)" />
+          <p className="muted small">
+            Para alimentar o mux da emissora: áudio AAC em LATM, PCR e component tags como na tabela
+            do mux. Os PIDs e o Service ID têm de ser os da tabela.
+          </p>
           <Check c={c} set={set} path="config.scte.manual" label="Breaks pela API e pelo painel" />
           <Check
             c={c}

@@ -205,3 +205,53 @@ describe("validação enquanto digita (US-2.1)", () => {
     expect(calls.some((c) => c.method === "POST" && c.path === "channels")).toBe(false);
   });
 });
+
+describe("perfil ISDB-Tb (ADR-007)", () => {
+  it("ligado, pede as component tags e manda tudo no canal", async () => {
+    const calls = mockApi((m, p) =>
+      m === "POST" && p === "channels"
+        ? { status: 201, json: { id: "ch_1" } }
+        : m === "POST" && p === "channels/validate"
+          ? { json: { ok: true, warnings: [], capacity_warning: null } }
+          : base(m, p),
+    );
+    renderAt(<ChannelEditor />, {
+      path: "/canais/novo",
+      route: "/canais/novo",
+      perms: ["channel.write"],
+    });
+    fireEvent.change(await screen.findByLabelText("Nome do canal"), {
+      target: { value: "TV Atalaia HD" },
+    });
+    fireEvent.mouseDown(screen.getByRole("tab", { name: /^TS/ }));
+    expect(screen.queryByLabelText("Component tag do vídeo")).toBeNull();
+    fireEvent.click(await screen.findByLabelText("Perfil ISDB-Tb (mux Hitachi)"));
+    fireEvent.change(screen.getByLabelText("Component tag do vídeo"), { target: { value: "0" } });
+    fireEvent.change(screen.getByLabelText("PID do PCR"), { target: { value: "768" } });
+    fireEvent.mouseDown(screen.getByRole("tab", { name: /^Áudio/ }));
+    fireEvent.change(await screen.findByLabelText("Component tag"), { target: { value: "16" } });
+    fireEvent.click(screen.getByRole("button", { name: "Criar canal" }));
+    await waitFor(() =>
+      expect(calls.some((c) => c.method === "POST" && c.path === "channels")).toBe(true),
+    );
+    const body = calls.find((c) => c.method === "POST" && c.path === "channels")!.body as {
+      config: { ts: Record<string, unknown>; audio: Record<string, unknown>[] };
+    };
+    expect(body.config.ts.isdb_tb).toBe(true);
+    expect(body.config.ts.video_component_tag).toBe(0);
+    expect(body.config.ts.pcr_pid).toBe(768);
+    expect(body.config.audio[0].component_tag).toBe(16);
+  });
+
+  it("desligado, a aba de áudio não mostra component tag", async () => {
+    mockApi((m, p) => base(m, p));
+    renderAt(<ChannelEditor />, {
+      path: "/canais/novo",
+      route: "/canais/novo",
+      perms: ["channel.write"],
+    });
+    fireEvent.mouseDown(await screen.findByRole("tab", { name: /^Áudio/ }));
+    await screen.findByLabelText("PID");
+    expect(screen.queryByLabelText("Component tag")).toBeNull();
+  });
+});
