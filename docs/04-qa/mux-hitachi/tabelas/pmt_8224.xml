@@ -1,0 +1,45 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<tsduck>
+  <PMT version="8" service_id="8224" PCR_PID="768">
+    <component elementary_PID="273" stream_type="27">
+      <stream_identifier_descriptor component_tag="0"/>
+    </component>
+    <component elementary_PID="274" stream_type="17">
+      <stream_identifier_descriptor component_tag="16"/>
+    </component>
+    <component elementary_PID="275" stream_type="17">
+      <stream_identifier_descriptor component_tag="17"/>
+    </component>
+    <component elementary_PID="276" stream_type="17">
+      <stream_identifier_descriptor component_tag="18"/>
+    </component>
+    <component elementary_PID="277" stream_type="17">
+      <stream_identifier_descriptor component_tag="19"/>
+    </component>
+    <component elementary_PID="278" stream_type="6">
+      <stream_identifier_descriptor component_tag="48"/>
+    </component>
+    <component elementary_PID="901" stream_type="11">
+      <stream_identifier_descriptor component_tag="66"/>
+      <generic_descriptor tag="0x14">004000000880000000FFFFFFFF</generic_descriptor>
+      <generic_descriptor tag="0x13">00000001</generic_descriptor>
+      <generic_descriptor tag="0x52">40</generic_descriptor>
+      <generic_descriptor tag="0xFD">00A0</generic_descriptor>
+    </component>
+    <component elementary_PID="501" stream_type="5">
+      <stream_identifier_descriptor component_tag="0"/>
+      <generic_descriptor tag="0xFD">00A30009E3</generic_descriptor>
+    </component>
+    <component elementary_PID="500" stream_type="5">
+      <stream_identifier_descriptor component_tag="0"/>
+      <generic_descriptor tag="0xFD">00A30009E1</generic_descriptor>
+    </component>
+    <component elementary_PID="900" stream_type="11">
+      <stream_identifier_descriptor component_tag="67"/>
+      <generic_descriptor tag="0x14">001000000A80000000FFFFFFFF</generic_descriptor>
+      <generic_descriptor tag="0x52">40</generic_descriptor>
+      <generic_descriptor tag="0x13">0000000100</generic_descriptor>
+      <generic_descriptor tag="0xFD">00A0A40000000A0064000000011F</generic_descriptor>
+    </component>
+  </PMT>
+</tsduck>

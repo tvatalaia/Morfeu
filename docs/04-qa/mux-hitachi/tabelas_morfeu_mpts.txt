@@ -1,0 +1,31 @@
+
+* PAT, TID 0x00 (0), PID 0x0000 (0)
+  Version: 0, sections: 1, total size: 20 bytes
+  - Section 0:
+    TS id:    2305 (0x0901)
+    Program:  8224 (0x2020)  PID:  257 (0x0101)
+    Program:  8248 (0x2038)  PID: 8136 (0x1FC8)
+
+* PMT, TID 0x02 (2), PID 0x0101 (257)
+  Version: 0, sections: 1, total size: 51 bytes
+  - Section 0:
+    Program: 0x2020 (8224), PCR PID: 0x0111 (273)
+    Elementary stream: type 0x1B (AVC video), PID: 0x0111 (273)
+    - Descriptor 0: Registration (0x05, 5), 8 bytes
+      Format identifier: 0x48444D56 ("HDMV")
+      Additional identification info (4 bytes): FF 1B 44 3F
+    Elementary stream: type 0x0F (MPEG-2 AAC Audio), PID: 0x0112 (274)
+    Elementary stream: type 0x0F (MPEG-2 AAC Audio), PID: 0x0113 (275)
+    Elementary stream: type 0x0F (MPEG-2 AAC Audio), PID: 0x0114 (276)
+    Elementary stream: type 0x0F (MPEG-2 AAC Audio), PID: 0x0115 (277)
+
+* PMT, TID 0x02 (2), PID 0x1FC8 (8136)
+  Version: 0, sections: 1, total size: 36 bytes
+  - Section 0:
+    Program: 0x2038 (8248), PCR PID: 0x0281 (641)
+    Elementary stream: type 0x1B (AVC video), PID: 0x0281 (641)
+    - Descriptor 0: Registration (0x05, 5), 8 bytes
+      Format identifier: 0x48444D56 ("HDMV")
+      Additional identification info (4 bytes): FF 1B 44 3F
+    Elementary stream: type 0x0F (MPEG-2 AAC Audio), PID: 0x0283 (643)
+

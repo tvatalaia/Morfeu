@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<tsduck>
+  <PMT version="9" service_id="8248" PCR_PID="512">
+    <component elementary_PID="641" stream_type="27">
+      <stream_identifier_descriptor component_tag="129"/>
+    </component>
+    <component elementary_PID="643" stream_type="17">
+      <stream_identifier_descriptor component_tag="131"/>
+    </component>
+    <component elementary_PID="530" stream_type="6">
+      <stream_identifier_descriptor component_tag="135"/>
+    </component>
+  </PMT>
+</tsduck>

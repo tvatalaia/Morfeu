@@ -1,0 +1,208 @@
+{
+ "rede": {
+  "Network__Name": "TV ATALAIA",
+  "TS__Name": "TV ATALAIA",
+  "Network__ID": "2305",
+  "Area__Code": "1803",
+  "Virtual__Channel": "8",
+  "RF__Channel": "35.0"
+ },
+ "servicos": [
+  {
+   "nome": "TV Atalaia 1SEG",
+   "camada": "A",
+   "service_id": 8248,
+   "service_id_hex": "0x2038",
+   "sid_rede": 257,
+   "sid_tipo": 3,
+   "sid_tipo_nome": "recepção parcial (1SEG)",
+   "sid_numero": 0,
+   "sid_bate_com_network_id": true,
+   "pmt": 8136,
+   "pmt_hex": "0x1FC8",
+   "pcr": 512,
+   "pcr_em_pid_proprio": true,
+   "versao_pmt": 9,
+   "service_type": "Data",
+   "recepcao_parcial": "true",
+   "eit": {
+    "EIT__Schedule": "false",
+    "EIT__PF": "true",
+    "EIT-H": "false",
+    "EIT-M": "false",
+    "EIT-L": "true"
+   },
+   "streams": [
+    {
+     "pid": 641,
+     "tipo": 27,
+     "tipo_nome": "H.264 vídeo",
+     "component_tag": 129,
+     "nome": "Video 1SEG",
+     "descritores": ""
+    },
+    {
+     "pid": 643,
+     "tipo": 17,
+     "tipo_nome": "AAC (LATM) áudio",
+     "component_tag": 131,
+     "nome": "Audio 1SEG",
+     "descritores": ""
+    },
+    {
+     "pid": 530,
+     "tipo": 6,
+     "tipo_nome": "PES privado (legenda ARIB/ABNT)",
+     "component_tag": 135,
+     "nome": "CC",
+     "descritores": ""
+    }
+   ]
+  },
+  {
+   "nome": "TV Atalaia HD",
+   "camada": "B",
+   "service_id": 8224,
+   "service_id_hex": "0x2020",
+   "sid_rede": 257,
+   "sid_tipo": 0,
+   "sid_tipo_nome": "TV (full-seg)",
+   "sid_numero": 0,
+   "sid_bate_com_network_id": true,
+   "pmt": 257,
+   "pmt_hex": "0x0101",
+   "pcr": 768,
+   "pcr_em_pid_proprio": true,
+   "versao_pmt": 8,
+   "service_type": "TV",
+   "recepcao_parcial": "false",
+   "eit": {
+    "EIT__Schedule": "true",
+    "EIT__PF": "true",
+    "EIT-H": "true",
+    "EIT-M": "false",
+    "EIT-L": "false"
+   },
+   "streams": [
+    {
+     "pid": 273,
+     "tipo": 27,
+     "tipo_nome": "H.264 vídeo",
+     "component_tag": 0,
+     "nome": "Video",
+     "descritores": ""
+    },
+    {
+     "pid": 274,
+     "tipo": 17,
+     "tipo_nome": "AAC (LATM) áudio",
+     "component_tag": 16,
+     "nome": "Audio 1",
+     "descritores": ""
+    },
+    {
+     "pid": 275,
+     "tipo": 17,
+     "tipo_nome": "AAC (LATM) áudio",
+     "component_tag": 17,
+     "nome": "Audio 2",
+     "descritores": ""
+    },
+    {
+     "pid": 276,
+     "tipo": 17,
+     "tipo_nome": "AAC (LATM) áudio",
+     "component_tag": 18,
+     "nome": "Audio 3",
+     "descritores": ""
+    },
+    {
+     "pid": 277,
+     "tipo": 17,
+     "tipo_nome": "AAC (LATM) áudio",
+     "component_tag": 19,
+     "nome": "Audio 4",
+     "descritores": ""
+    },
+    {
+     "pid": 278,
+     "tipo": 6,
+     "tipo_nome": "PES privado (legenda ARIB/ABNT)",
+     "component_tag": 48,
+     "nome": "CC",
+     "descritores": ""
+    },
+    {
+     "pid": 901,
+     "tipo": 11,
+     "tipo_nome": "DSM-CC (carrossel de dados Ginga)",
+     "component_tag": 66,
+     "nome": "CCxB1",
+     "descritores": "0x14 0x0D 0x00 0x40 0x00 0x00 0x08 0x80 0x00 0x00 0x00 0xFF 0xFF 0xFF 0xFF 0x13 0x04 0x00 0x00 0x00 0x01 0x52 0x01 0x40 0xFD 0x02 0x00 0xA0"
+    },
+    {
+     "pid": 501,
+     "tipo": 5,
+     "tipo_nome": "seções privadas (AIT Ginga)",
+     "component_tag": 0,
+     "nome": "AITx2",
+     "descritores": "0xFD 0x05 0x00 0xA3 0x00 0x09 0xE3"
+    },
+    {
+     "pid": 500,
+     "tipo": 5,
+     "tipo_nome": "seções privadas (AIT Ginga)",
+     "component_tag": 0,
+     "nome": "AITx1",
+     "descritores": "0xFD 0x05 0x00 0xA3 0x00 0x09 0xE1"
+    },
+    {
+     "pid": 900,
+     "tipo": 11,
+     "tipo_nome": "DSM-CC (carrossel de dados Ginga)",
+     "component_tag": 67,
+     "nome": "CCxB2",
+     "descritores": "0x14 0x0D 0x00 0x10 0x00 0x00 0x0A 0x80 0x00 0x00 0x00 0xFF 0xFF 0xFF 0xFF 0x52 0x01 0x40 0x13 0x05 0x00 0x00 0x00 0x01 0x00 0xFD 0x0E 0x00 0xA0 0xA4 0x00 0x00 0x00 0x0A 0x00 0x64 0x00 0x00 0x00 0x01 0x1F"
+    }
+   ]
+  }
+ ],
+ "tmcc": {
+  "modo": "mode_3",
+  "intervalo_de_guarda": "guardInterval_1_16",
+  "recepcao_parcial": "true",
+  "camadas": [
+   {
+    "camada": "A",
+    "segmentos": 1,
+    "modulacao": "QPSK",
+    "fec": "FEC_2_3",
+    "intercalamento": "timeIntervealing_3",
+    "kbps_por_segmento": 440.56,
+    "kbps_camada": 440.6
+   },
+   {
+    "camada": "B",
+    "segmentos": 12,
+    "modulacao": "QAM16",
+    "fec": "FEC_3_4",
+    "intercalamento": "timeIntervealing_2",
+    "kbps_por_segmento": 991.27,
+    "kbps_camada": 11895.2
+   }
+  ],
+  "total_util_kbps": 12335.8,
+  "bloco_LayerA_legado": {
+   "FEC": "FEC_1_2",
+   "Modulation": "QPSK",
+   "Number__Segments": "Segments_13"
+  }
+ },
+ "versoes": {
+  "Version__SDT": "8",
+  "Version__PAT": "8",
+  "Version__CAT": "0",
+  "Version__BIT": "8",
+  "Version__NIT": "8"
+ }
+}

@@ -1,0 +1,143 @@
+
+* PAT, TID 0x00 (0), PID 0x0000 (0)
+  Version: 8, sections: 1, total size: 24 bytes
+  - Section 0:
+    TS id:    2305 (0x0901)
+    NIT:         0 (0x0000)  PID:   16 (0x0010)
+    Program:  8224 (0x2020)  PID:  257 (0x0101)
+    Program:  8248 (0x2038)  PID: 8136 (0x1FC8)
+
+* PMT, TID 0x02 (2), PID 0x0101 (257)
+  Version: 8, sections: 1, total size: 179 bytes
+  - Section 0:
+    Program: 0x2020 (8224), PCR PID: 0x0300 (768)
+    Elementary stream: type 0x1B (AVC video), PID: 0x0111 (273)
+    - Descriptor 0: Stream Identifier (0x52, 82), 1 bytes
+      Component tag: 0x00 (0)
+    Elementary stream: type 0x11 (MPEG-4 AAC Audio), PID: 0x0112 (274)
+    - Descriptor 0: Stream Identifier (0x52, 82), 1 bytes
+      Component tag: 0x10 (16)
+    Elementary stream: type 0x11 (MPEG-4 AAC Audio), PID: 0x0113 (275)
+    - Descriptor 0: Stream Identifier (0x52, 82), 1 bytes
+      Component tag: 0x11 (17)
+    Elementary stream: type 0x11 (MPEG-4 AAC Audio), PID: 0x0114 (276)
+    - Descriptor 0: Stream Identifier (0x52, 82), 1 bytes
+      Component tag: 0x12 (18)
+    Elementary stream: type 0x11 (MPEG-4 AAC Audio), PID: 0x0115 (277)
+    - Descriptor 0: Stream Identifier (0x52, 82), 1 bytes
+      Component tag: 0x13 (19)
+    Elementary stream: type 0x06 (MPEG-2 PES private data), PID: 0x0116 (278)
+    - Descriptor 0: Stream Identifier (0x52, 82), 1 bytes
+      Component tag: 0x30 (48)
+    Elementary stream: type 0x0B (DSM-CC U-N), PID: 0x0385 (901)
+    - Descriptor 0: Stream Identifier (0x52, 82), 1 bytes
+      Component tag: 0x42 (66)
+    - Descriptor 1: DSM-CC Association Tag (0x14, 20), 13 bytes
+      Association tag: 0x0040 (64), use: 0x0000 (0)
+      Selector bytes (8 bytes): 80 00 00 00 FF FF FF FF
+    - Descriptor 2: DSM-CC Carousel Identifier (0x13, 19), 4 bytes
+      Carousel id: 0x00000001 (1)
+    - Descriptor 3: Stream Identifier (0x52, 82), 1 bytes
+      Component tag: 0x40 (64)
+    - Descriptor 4: ISDB Data Component (0xFD, 253), 2 bytes
+      Data component id: 0x00A0 (unknown)
+    Elementary stream: type 0x05 (MPEG-2 Private sections), PID: 0x01F5 (501)
+    - Descriptor 0: Stream Identifier (0x52, 82), 1 bytes
+      Component tag: 0x00 (0)
+    - Descriptor 1: ISDB Data Component (0xFD, 253), 5 bytes
+      Data component id: 0x00A3 (unknown)
+      Additional data component info (3 bytes): 00 09 E3
+    Elementary stream: type 0x05 (MPEG-2 Private sections), PID: 0x01F4 (500)
+    - Descriptor 0: Stream Identifier (0x52, 82), 1 bytes
+      Component tag: 0x00 (0)
+    - Descriptor 1: ISDB Data Component (0xFD, 253), 5 bytes
+      Data component id: 0x00A3 (unknown)
+      Additional data component info (3 bytes): 00 09 E1
+    Elementary stream: type 0x0B (DSM-CC U-N), PID: 0x0384 (900)
+    - Descriptor 0: Stream Identifier (0x52, 82), 1 bytes
+      Component tag: 0x43 (67)
+    - Descriptor 1: DSM-CC Association Tag (0x14, 20), 13 bytes
+      Association tag: 0x0010 (16), use: 0x0000 (0)
+      Selector bytes (8 bytes): 80 00 00 00 FF FF FF FF
+    - Descriptor 2: Stream Identifier (0x52, 82), 1 bytes
+      Component tag: 0x40 (64)
+    - Descriptor 3: DSM-CC Carousel Identifier (0x13, 19), 5 bytes
+      Carousel id: 0x00000001 (1)
+      Private data (1 bytes): 00
+    - Descriptor 4: ISDB Data Component (0xFD, 253), 14 bytes
+      Data component id: 0x00A0 (unknown)
+      Additional data component info (12 bytes):
+        0000:  A4 00 00 00 0A 00 64 00 00 00 01 1F              ......d.....
+
+* PMT, TID 0x02 (2), PID 0x1FC8 (8136)
+  Version: 9, sections: 1, total size: 40 bytes
+  - Section 0:
+    Program: 0x2038 (8248), PCR PID: 0x0200 (512)
+    Elementary stream: type 0x1B (AVC video), PID: 0x0281 (641)
+    - Descriptor 0: Stream Identifier (0x52, 82), 1 bytes
+      Component tag: 0x81 (129)
+    Elementary stream: type 0x11 (MPEG-4 AAC Audio), PID: 0x0283 (643)
+    - Descriptor 0: Stream Identifier (0x52, 82), 1 bytes
+      Component tag: 0x83 (131)
+    Elementary stream: type 0x06 (MPEG-2 PES private data), PID: 0x0212 (530)
+    - Descriptor 0: Stream Identifier (0x52, 82), 1 bytes
+      Component tag: 0x87 (135)
+
+* NIT Actual, TID 0x40 (64), PID 0x0010 (16)
+  Version: 8, sections: 1, total size: 78 bytes
+  - Section 0:
+    Network Id: 0x0901 (2305)
+    Network information:
+    - Descriptor 0: Network Name (0x40, 64), 10 bytes
+      Name: "TV ATALAIA"
+    - Descriptor 1: ISDB System Management (0xFE, 254), 2 bytes
+      Broadcasting flag: 0 (Broadcasting)
+      Broadcasting identifier: 3 (Terrestrial television)
+      Additional broadcasting id: 0x00 (0)
+    Transport Stream Id: 0x0901 (2305), Original Network Id: 0x0901 (2305)
+    - Descriptor 0: Service List (0x41, 65), 6 bytes
+      Service id: 0x2038 (8248), Type: 0xC0 (Data service)
+      Service id: 0x2020 (8224), Type: 0x01 (Digital television service)
+    - Descriptor 1: ISDB Terrestrial Delivery System (0xFA, 250), 4 bytes
+      Area code: 0x70B (1803)
+      Guard interval: 1 (1/16)
+      Transmission mode: 2 (8k)
+      Frequency: 599,142,857 Hz
+    - Descriptor 2: ISDB Partial Reception (0xFB, 251), 2 bytes
+      Service id: 0x2038 (8248)
+    - Descriptor 3: ISDB TS Information (0xCD, 205), 20 bytes
+      Remote control key id: 0x08 (8)
+      TS name: "TV ATALAIA"
+      - Transmission type info: 0x2F (47) (Type a, QPSK)
+        Service id: 0x2038 (8248)
+      - Transmission type info: 0x5F (95) (Type b, 16QAM)
+        Service id: 0x2020 (8224)
+
+* SDT Actual, TID 0x42 (66), PID 0x0011 (17)
+  Version: 8, sections: 1, total size: 83 bytes
+  - Section 0:
+    Transport Stream Id: 0x0901 (2305)
+    Original Network Id: 0x0901 (2305)
+    Service Id: 0x2020 (8224), EITs: yes, EITp/f: yes, CA mode: free
+    Running status: running
+    - Descriptor 0: Service (0x48, 72), 26 bytes
+      Service type: 0x01 (Digital television service)
+      Service: "TV Atalaia HD", Provider: "TV ATALAIA"
+    Service Id: 0x2038 (8248), EITs: no, EITp/f: yes, CA mode: free
+    Running status: running
+    - Descriptor 0: Service (0x48, 72), 28 bytes
+      Service type: 0xC0 (Data service)
+      Service: "TV Atalaia 1SEG", Provider: "TV ATALAIA"
+
+* TOT, TID 0x73 (115), PID 0x0014 (20)
+  Short section, total size: 29 bytes
+  - Section 0:
+    UTC-3 time: 2026/12/21 19:00:00 (UTC: 2026/12/21 22:00:00)
+    - Descriptor 0: Local Time Offset (0x58, 88), 13 bytes
+      Country code: BRA
+      Region id: 0x00 (0), polarity: west of Greenwich
+      Local time offset: -03:00
+      Next change: 2027/12/31 00:00:00
+      Next time offset: -03:00
+    CRC32: 0x8E73AB3C (OK)
+

@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<tsduck>
+  <PAT version="8" transport_stream_id="2305" network_PID="0x0010">
+    <service service_id="8248" program_map_PID="8136"/>
+    <service service_id="8224" program_map_PID="257"/>
+  </PAT>
+</tsduck>
