@@ -697,6 +697,94 @@ paths:
             application/json:
               schema: {$ref: '#/components/schemas/MuxPreview'}
 
+  /remuxes:
+    get:
+      tags: [remux]
+      summary: Re-mux de BTS para retransmissora (ADR-009)
+      responses:
+        '200':
+          description: Lista
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items: {$ref: '#/components/schemas/Remux'}
+    post:
+      tags: [remux]
+      summary: Criar re-mux (BTS que chega → BTS com a NIT do novo canal)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/RemuxIn'}
+      responses:
+        '201':
+          description: Criado
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Remux'}
+        '422': {$ref: '#/components/responses/Problem'}
+
+  /remuxes/{remux_id}:
+    parameters:
+      - {name: remux_id, in: path, required: true, schema: {type: string}}
+    get:
+      tags: [remux]
+      summary: Um re-mux, com o relatório (taxas e de/para da NIT)
+      responses:
+        '200':
+          description: Re-mux
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Remux'}
+    patch:
+      tags: [remux]
+      summary: Alterar (exige If-Match); no ar, o processo reinicia
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                name: {type: string}
+                input: {$ref: '#/components/schemas/UdpTarget'}
+                output: {$ref: '#/components/schemas/UdpTarget'}
+                output_rtp: {type: boolean}
+                patch: {$ref: '#/components/schemas/NitPatch'}
+      responses:
+        '200':
+          description: Alterado
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Remux'}
+        '412': {$ref: '#/components/responses/Problem'}
+        '422': {$ref: '#/components/responses/Problem'}
+    delete:
+      tags: [remux]
+      summary: Remover (exige If-Match)
+      responses:
+        '204': {description: Removido}
+
+  /remuxes/{remux_id}/actions/{action}:
+    parameters:
+      - {name: remux_id, in: path, required: true, schema: {type: string}}
+      - {name: action, in: path, required: true, schema: {type: string, enum: [start, stop]}}
+    post:
+      tags: [remux]
+      summary: Pôr no ar ou tirar do ar
+      responses:
+        '200':
+          description: Re-mux
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Remux'}
+
   /muxes/import-backup:
     post:
       tags: [mpts]
@@ -1477,6 +1565,80 @@ components:
         address: {type: string}
         port: {type: integer}
         interface: {type: string}
+
+    NitPatch:
+      type: object
+      additionalProperties: false
+      description: O que muda na NIT para o novo canal; campo ausente = fica como veio
+      properties:
+        channel: {type: integer, minimum: 7, maximum: 51, description: Canal físico (VHF 7 a 13, UHF 14 a 51)}
+        area_code: {type: integer, minimum: 0, maximum: 4095}
+        remote_control_key: {type: integer, minimum: 1, maximum: 255, description: Canal virtual}
+        ts_name: {type: string, maxLength: 63}
+        network_name: {type: string, maxLength: 64}
+
+    NitInfo:
+      type: object
+      required: [network_id, version]
+      properties:
+        network_id: {type: integer}
+        version: {type: integer}
+        frequency_hz: {type: integer}
+        channel: {type: integer}
+        area_code: {type: integer}
+        remote_control_key: {type: integer}
+        ts_name: {type: string}
+        network_name: {type: string}
+
+    RemuxIn:
+      type: object
+      required: [name, input, output]
+      additionalProperties: false
+      properties:
+        name: {type: string, maxLength: 64}
+        input: {$ref: '#/components/schemas/UdpTarget'}
+        output: {$ref: '#/components/schemas/UdpTarget'}
+        output_rtp: {type: boolean}
+        patch: {$ref: '#/components/schemas/NitPatch'}
+
+    Remux:
+      type: object
+      required: [id, name, input, output, output_rtp, patch, desired_state, version, status]
+      properties:
+        id: {type: string}
+        name: {type: string}
+        input: {$ref: '#/components/schemas/UdpTarget'}
+        output: {$ref: '#/components/schemas/UdpTarget'}
+        output_rtp: {type: boolean}
+        patch: {$ref: '#/components/schemas/NitPatch'}
+        frequency_hz: {type: [integer, 'null'], description: Frequência do canal físico pedido}
+        desired_state: {type: string, enum: [running, stopped]}
+        version: {type: integer}
+        created_at: {type: string}
+        updated_at: {type: string}
+        status:
+          type: object
+          required: [state, restarts]
+          properties:
+            state: {type: string, enum: [running, restarting, stopped]}
+            restarts: {type: integer}
+            last_error: {type: string}
+            stats:
+              type: object
+              required: [in_mbps, out_mbps, receiving, not_bts, input_rtp, packets, nit_sections, nit_overflow, nit_dropped]
+              properties:
+                in_mbps: {type: number}
+                out_mbps: {type: number}
+                receiving: {type: boolean}
+                not_bts: {type: boolean}
+                input_rtp: {type: boolean}
+                packets: {type: integer}
+                nit_sections: {type: integer}
+                nit_overflow: {type: integer}
+                nit_dropped: {type: integer}
+                parity: {type: boolean}
+                nit_in: {$ref: '#/components/schemas/NitInfo'}
+                nit_out: {$ref: '#/components/schemas/NitInfo'}
 
     Mux:
       type: object

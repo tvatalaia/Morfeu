@@ -17,6 +17,7 @@ const NAV: { to: string; label: string; perm?: string }[] = [
   { to: "/alarmes", label: "Alarmes" },
   { to: "/presets", label: "Presets" },
   { to: "/mpts", label: "MPTS" },
+  { to: "/remux", label: "Re-mux BTS" },
   { to: "/sistema", label: "Sistema" },
   { to: "/usuarios", label: "Usuários", perm: "user.manage" },
   { to: "/tokens", label: "Tokens", perm: "token.manage" },

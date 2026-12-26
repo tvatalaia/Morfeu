@@ -1,0 +1,434 @@
+//! Re-mux de BTS para retransmissora (ADR-009, `docs/02-arquitetura/REMUX_BTS.md`).
+//!
+//! H1: recebe o BTS do mux da emissora por UDP e entrega o mesmo BTS com a NIT do novo canal
+//! (canal físico, código de área, canal virtual, nome do TS e da rede), sem mexer em camadas,
+//! contador nem posição dos pacotes. O processo é o `morfeu-worker remux`, filho da API.
+
+use axum::extract::{Path, State};
+use axum::http::{HeaderMap, StatusCode};
+use axum::response::IntoResponse;
+use axum::Json;
+use morfeu_proto::io::UdpSettings;
+use morfeu_proto::remux::{NitPatch, RemuxConfig, REMUX_CONFIG_VERSION};
+use serde::Deserialize;
+use serde_json::{json, Value};
+
+use crate::audit::{self, Entry};
+use crate::error::{ApiError, ApiResult};
+use crate::extract::JsonBody;
+use crate::principal::Principal;
+use crate::rbac::Permission;
+use crate::state::AppState;
+use crate::util::{etag, if_match, new_id};
+
+#[derive(Debug, sqlx::FromRow)]
+struct Row {
+    id: String,
+    name: String,
+    input: String,
+    output: String,
+    output_rtp: i64,
+    patch: String,
+    desired_state: String,
+    version: i64,
+    created_at: String,
+    updated_at: String,
+}
+
+impl Row {
+    fn input(&self) -> UdpSettings {
+        serde_json::from_str(&self.input).unwrap_or_else(|_| empty_udp())
+    }
+    fn output(&self) -> UdpSettings {
+        serde_json::from_str(&self.output).unwrap_or_else(|_| empty_udp())
+    }
+    fn patch(&self) -> NitPatch {
+        serde_json::from_str(&self.patch).unwrap_or_default()
+    }
+}
+
+fn empty_udp() -> UdpSettings {
+    UdpSettings {
+        address: String::new(),
+        port: 0,
+        interface: None,
+        ttl: 16,
+    }
+}
+
+async fn load(st: &AppState, id: &str) -> Result<Option<Row>, sqlx::Error> {
+    sqlx::query_as(
+        "SELECT id, name, input, output, output_rtp, patch, desired_state, version, created_at, updated_at
+         FROM remux WHERE id = ? AND deleted_at IS NULL",
+    )
+    .bind(id)
+    .fetch_optional(&st.db)
+    .await
+}
+
+fn view(st: &AppState, r: &Row) -> Value {
+    let patch = r.patch();
+    json!({
+        "id": r.id, "name": r.name, "input": r.input(), "output": r.output(),
+        "output_rtp": r.output_rtp != 0, "patch": patch,
+        "frequency_hz": patch.channel.and_then(morfeu_core::bts::channel_frequency_hz),
+        "desired_state": r.desired_state, "version": r.version,
+        "created_at": r.created_at, "updated_at": r.updated_at,
+        "status": st.remuxes.status(&r.id),
+    })
+}
+
+fn process_config(r: &Row) -> RemuxConfig {
+    RemuxConfig {
+        version: REMUX_CONFIG_VERSION,
+        remux_id: r.id.clone(),
+        input: r.input(),
+        output: r.output(),
+        output_rtp: r.output_rtp != 0,
+        patch: r.patch(),
+    }
+}
+
+fn check_udp(field: &str, u: &UdpSettings) -> Result<(), ApiError> {
+    if u.address.parse::<std::net::Ipv4Addr>().is_err() || u.port == 0 {
+        return Err(ApiError::field(
+            field,
+            "INVALID_VALUE",
+            "Informe o IP (IPv4, unicast ou multicast) e a porta",
+        ));
+    }
+    Ok(())
+}
+
+fn check_all(
+    name: &str,
+    input: &UdpSettings,
+    output: &UdpSettings,
+    patch: &NitPatch,
+) -> Result<(), ApiError> {
+    if name.trim().is_empty() || name.chars().count() > 64 {
+        return Err(ApiError::field(
+            "name",
+            "INVALID_VALUE",
+            "Use de 1 a 64 caracteres",
+        ));
+    }
+    check_udp("input", input)?;
+    check_udp("output", output)?;
+    if input.address == output.address && input.port == output.port {
+        return Err(ApiError::field(
+            "output",
+            "INVALID_VALUE",
+            "A saída não pode ser o mesmo endereço e porta da entrada",
+        ));
+    }
+    morfeu_core::bts::check_patch(patch)
+        .map_err(|(f, m)| ApiError::field(&format!("patch.{f}"), "INVALID_VALUE", m))
+}
+
+/// Corpo de criação.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CreateRemux {
+    name: String,
+    input: UdpSettings,
+    output: UdpSettings,
+    #[serde(default)]
+    output_rtp: bool,
+    #[serde(default)]
+    patch: NitPatch,
+}
+
+/// Corpo de alteração (exige `If-Match`).
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PatchRemux {
+    #[serde(default)]
+    name: Option<String>,
+    #[serde(default)]
+    input: Option<UdpSettings>,
+    #[serde(default)]
+    output: Option<UdpSettings>,
+    #[serde(default)]
+    output_rtp: Option<bool>,
+    #[serde(default)]
+    patch: Option<NitPatch>,
+}
+
+fn unique(e: sqlx::Error) -> ApiError {
+    match &e {
+        sqlx::Error::Database(d) if d.message().contains("UNIQUE") => {
+            ApiError::field("name", "DUPLICATE", "Já existe um re-mux com esse nome")
+        }
+        _ => e.into(),
+    }
+}
+
+/// `GET /remuxes`.
+pub async fn list(State(st): State<AppState>, p: Principal) -> ApiResult<Json<Value>> {
+    p.require(Permission::ChannelRead)?;
+    let rows: Vec<Row> = sqlx::query_as(
+        "SELECT id, name, input, output, output_rtp, patch, desired_state, version, created_at, updated_at
+         FROM remux WHERE deleted_at IS NULL ORDER BY name",
+    )
+    .fetch_all(&st.db)
+    .await?;
+    Ok(Json(
+        json!({"items": rows.iter().map(|r| view(&st, r)).collect::<Vec<_>>()}),
+    ))
+}
+
+/// `GET /remuxes/{id}`.
+pub async fn get(
+    State(st): State<AppState>,
+    p: Principal,
+    Path(id): Path<String>,
+) -> ApiResult<impl IntoResponse> {
+    p.require(Permission::ChannelRead)?;
+    let r = load(&st, &id).await?.ok_or_else(ApiError::not_found)?;
+    Ok(([etag(r.version)], Json(view(&st, &r))))
+}
+
+/// `POST /remuxes`.
+pub async fn create(
+    State(st): State<AppState>,
+    p: Principal,
+    JsonBody(b): JsonBody<CreateRemux>,
+) -> ApiResult<impl IntoResponse> {
+    p.require(Permission::PresetWrite)?;
+    check_all(&b.name, &b.input, &b.output, &b.patch)?;
+    let id = new_id();
+    let now = st.now_iso();
+    {
+        let _g = st.write_lock.lock().await;
+        let mut tx = st.db.begin().await?;
+        sqlx::query(
+            "INSERT INTO remux (id, name, input, output, output_rtp, patch, created_by, created_at, updated_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        )
+        .bind(&id)
+        .bind(b.name.trim())
+        .bind(serde_json::to_string(&b.input).unwrap_or_default())
+        .bind(serde_json::to_string(&b.output).unwrap_or_default())
+        .bind(i64::from(b.output_rtp))
+        .bind(serde_json::to_string(&b.patch).unwrap_or_default())
+        .bind((p.via == crate::principal::Via::Session).then(|| p.id.clone()))
+        .bind(&now)
+        .bind(&now)
+        .execute(&mut *tx)
+        .await
+        .map_err(unique)?;
+        audit::record(
+            &mut tx,
+            &now,
+            &p.actor(),
+            Entry {
+                action: "remux.create",
+                object_type: Some("remux"),
+                object_id: Some(&id),
+                before: None,
+                after: Some(
+                    json!({"name": b.name.trim(), "input": b.input, "output": b.output,
+                                   "output_rtp": b.output_rtp, "patch": b.patch}),
+                ),
+            },
+        )
+        .await?;
+        tx.commit().await?;
+    }
+    let r = load(&st, &id).await?.ok_or_else(ApiError::not_found)?;
+    Ok((StatusCode::CREATED, [etag(r.version)], Json(view(&st, &r))))
+}
+
+/// `PATCH /remuxes/{id}` (exige `If-Match`); no ar, o processo reinicia com a configuração nova.
+pub async fn patch(
+    State(st): State<AppState>,
+    p: Principal,
+    Path(id): Path<String>,
+    headers: HeaderMap,
+    JsonBody(b): JsonBody<PatchRemux>,
+) -> ApiResult<impl IntoResponse> {
+    p.require(Permission::PresetWrite)?;
+    let expected = if_match(&headers)?;
+    let cur = load(&st, &id).await?.ok_or_else(ApiError::not_found)?;
+    if cur.version != expected {
+        return Err(ApiError::version_mismatch(cur.version, &cur.updated_at));
+    }
+    let name = b.name.clone().unwrap_or_else(|| cur.name.clone());
+    let input = b.input.clone().unwrap_or_else(|| cur.input());
+    let output = b.output.clone().unwrap_or_else(|| cur.output());
+    let patch = b.patch.clone().unwrap_or_else(|| cur.patch());
+    let rtp = b.output_rtp.unwrap_or(cur.output_rtp != 0);
+    check_all(&name, &input, &output, &patch)?;
+    let now = st.now_iso();
+    {
+        let _g = st.write_lock.lock().await;
+        let mut tx = st.db.begin().await?;
+        sqlx::query(
+            "UPDATE remux SET name = ?, input = ?, output = ?, output_rtp = ?, patch = ?,
+                 version = version + 1, updated_at = ? WHERE id = ?",
+        )
+        .bind(name.trim())
+        .bind(serde_json::to_string(&input).unwrap_or_default())
+        .bind(serde_json::to_string(&output).unwrap_or_default())
+        .bind(i64::from(rtp))
+        .bind(serde_json::to_string(&patch).unwrap_or_default())
+        .bind(&now)
+        .bind(&id)
+        .execute(&mut *tx)
+        .await
+        .map_err(unique)?;
+        audit::record(
+            &mut tx,
+            &now,
+            &p.actor(),
+            Entry {
+                action: "remux.update",
+                object_type: Some("remux"),
+                object_id: Some(&id),
+                before: Some(view(&st, &cur)),
+                after: Some(
+                    json!({"name": name.trim(), "input": input, "output": output,
+                                   "output_rtp": rtp, "patch": patch}),
+                ),
+            },
+        )
+        .await?;
+        tx.commit().await?;
+    }
+    let r = load(&st, &id).await?.ok_or_else(ApiError::not_found)?;
+    if r.desired_state == "running" {
+        st.remuxes
+            .start(process_config(&r))
+            .await
+            .map_err(|e| ApiError::internal(&e))?;
+    }
+    Ok(([etag(r.version)], Json(view(&st, &r))))
+}
+
+/// `DELETE /remuxes/{id}` (exige `If-Match`).
+pub async fn delete(
+    State(st): State<AppState>,
+    p: Principal,
+    Path(id): Path<String>,
+    headers: HeaderMap,
+) -> ApiResult<StatusCode> {
+    p.require(Permission::PresetWrite)?;
+    let expected = if_match(&headers)?;
+    let cur = load(&st, &id).await?.ok_or_else(ApiError::not_found)?;
+    if cur.version != expected {
+        return Err(ApiError::version_mismatch(cur.version, &cur.updated_at));
+    }
+    st.remuxes.stop(&id).await;
+    let now = st.now_iso();
+    let _g = st.write_lock.lock().await;
+    let mut tx = st.db.begin().await?;
+    sqlx::query(
+        "UPDATE remux SET deleted_at = ?, desired_state = 'stopped', updated_at = ?, version = version + 1 WHERE id = ?",
+    )
+    .bind(&now)
+    .bind(&now)
+    .bind(&id)
+    .execute(&mut *tx)
+    .await?;
+    audit::record(
+        &mut tx,
+        &now,
+        &p.actor(),
+        Entry {
+            action: "remux.delete",
+            object_type: Some("remux"),
+            object_id: Some(&id),
+            before: Some(view(&st, &cur)),
+            after: None,
+        },
+    )
+    .await?;
+    tx.commit().await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn set_desired(
+    st: &AppState,
+    p: &Principal,
+    id: &str,
+    running: bool,
+) -> Result<Value, ApiError> {
+    let r = load(st, id).await?.ok_or_else(ApiError::not_found)?;
+    if running {
+        st.remuxes
+            .start(process_config(&r))
+            .await
+            .map_err(|e| ApiError::internal(&e))?;
+    } else {
+        st.remuxes.stop(id).await;
+    }
+    let now = st.now_iso();
+    {
+        let _g = st.write_lock.lock().await;
+        let mut tx = st.db.begin().await?;
+        sqlx::query("UPDATE remux SET desired_state = ?, updated_at = ? WHERE id = ?")
+            .bind(if running { "running" } else { "stopped" })
+            .bind(&now)
+            .bind(id)
+            .execute(&mut *tx)
+            .await?;
+        audit::record(
+            &mut tx,
+            &now,
+            &p.actor(),
+            Entry {
+                action: if running { "remux.start" } else { "remux.stop" },
+                object_type: Some("remux"),
+                object_id: Some(id),
+                before: None,
+                after: Some(json!({"name": r.name})),
+            },
+        )
+        .await?;
+        tx.commit().await?;
+    }
+    let r = load(st, id).await?.ok_or_else(ApiError::not_found)?;
+    Ok(view(st, &r))
+}
+
+/// `POST /remuxes/{id}/actions/start`.
+pub async fn start(
+    State(st): State<AppState>,
+    p: Principal,
+    Path(id): Path<String>,
+) -> ApiResult<Json<Value>> {
+    p.require(Permission::ChannelStartStop)?;
+    Ok(Json(set_desired(&st, &p, &id, true).await?))
+}
+
+/// `POST /remuxes/{id}/actions/stop`.
+pub async fn stop(
+    State(st): State<AppState>,
+    p: Principal,
+    Path(id): Path<String>,
+) -> ApiResult<Json<Value>> {
+    p.require(Permission::ChannelStartStop)?;
+    Ok(Json(set_desired(&st, &p, &id, false).await?))
+}
+
+/// Retoma os re-mux que estavam no ar (boot da API).
+///
+/// # Errors
+/// Erro do banco.
+pub async fn resume_on_boot(st: &AppState) -> Result<usize, ApiError> {
+    let ids: Vec<String> = sqlx::query_scalar(
+        "SELECT id FROM remux WHERE deleted_at IS NULL AND desired_state = 'running'",
+    )
+    .fetch_all(&st.db)
+    .await?;
+    let mut n = 0;
+    for id in ids {
+        if let Some(r) = load(st, &id).await? {
+            if st.remuxes.start(process_config(&r)).await.is_ok() {
+                n += 1;
+            }
+        }
+    }
+    Ok(n)
+}

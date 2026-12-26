@@ -1,5 +1,6 @@
-//! Supervisor dos processos de MPTS (US-2.5): um `morfeu-worker mpts <config.json>` por
-//! MPTS no ar, reiniciado em 1 s se cair; o relatório de 1 em 1 s vem pela saída padrão.
+//! Supervisor dos processos auxiliares do worker: MPTS (US-2.5, `morfeu-worker mpts`) e
+//! re-mux de BTS (ADR-009, `morfeu-worker remux`). Um processo por item no ar, reiniciado
+//! em 1 s se cair; o relatório de 1 em 1 s vem pela saída padrão.
 
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -7,18 +8,20 @@ use std::sync::{Arc, Mutex as StdMutex};
 use std::time::Duration;
 
 use morfeu_proto::mpts::{MptsConfig, MptsStats};
+use morfeu_proto::remux::{RemuxConfig, RemuxStats};
+use serde::de::DeserializeOwned;
 use serde::Serialize;
 use tokio::io::{AsyncBufReadExt, BufReader};
 use tokio::sync::watch;
 
-/// Estado de um MPTS.
+/// Estado de um processo.
 #[derive(Debug, Clone, Default, Serialize)]
-pub struct MuxStatus {
+pub struct ProcStatus<S> {
     /// `running`, `restarting` ou `stopped`.
     pub state: &'static str,
     /// Último relatório.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub stats: Option<MptsStats>,
+    pub stats: Option<S>,
     /// Reinícios desde o início.
     pub restarts: u32,
     /// Último erro do processo.
@@ -26,45 +29,40 @@ pub struct MuxStatus {
     pub last_error: Option<String>,
 }
 
+/// Estado de um MPTS.
+pub type MuxStatus = ProcStatus<MptsStats>;
+/// Estado de um re-mux.
+pub type RemuxStatus = ProcStatus<RemuxStats>;
+
 #[derive(Debug)]
-struct Running {
+struct Running<S> {
     stop: watch::Sender<bool>,
-    status: Arc<StdMutex<MuxStatus>>,
+    status: Arc<StdMutex<ProcStatus<S>>>,
 }
 
-/// Supervisor.
+/// Supervisor de um tipo de processo (`kind` é o subcomando do worker).
 #[derive(Debug)]
-pub struct Muxes {
+pub struct Procs<S> {
+    kind: &'static str,
     worker_bin: PathBuf,
     run_dir: PathBuf,
-    running: StdMutex<HashMap<String, Running>>,
+    running: StdMutex<HashMap<String, Running<S>>>,
 }
+
+/// Supervisor dos MPTS.
+pub type Muxes = Procs<MptsStats>;
+/// Supervisor dos re-mux.
+pub type Remuxes = Procs<RemuxStats>;
 
 fn lock<T>(m: &StdMutex<T>) -> std::sync::MutexGuard<'_, T> {
     m.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
 impl Muxes {
-    /// Novo supervisor.
+    /// Novo supervisor de MPTS.
     #[must_use]
     pub fn new(worker_bin: PathBuf, run_dir: PathBuf) -> Self {
-        Self {
-            worker_bin,
-            run_dir,
-            running: StdMutex::default(),
-        }
-    }
-
-    /// Estado de um MPTS.
-    #[must_use]
-    pub fn status(&self, id: &str) -> MuxStatus {
-        lock(&self.running).get(id).map_or_else(
-            || MuxStatus {
-                state: "stopped",
-                ..MuxStatus::default()
-            },
-            |r| lock(&r.status).clone(),
-        )
+        Procs::with_kind("mpts", worker_bin, run_dir)
     }
 
     /// Põe no ar (ou reinicia com a configuração nova).
@@ -72,24 +70,78 @@ impl Muxes {
     /// # Errors
     /// Falha ao gravar a configuração.
     pub async fn start(&self, cfg: MptsConfig) -> std::io::Result<()> {
-        self.stop(&cfg.mux_id).await;
-        let dir = self.run_dir.join(format!("mpts-{}", cfg.mux_id));
+        let id = cfg.mux_id.clone();
+        self.launch(&id, &cfg).await
+    }
+}
+
+impl Remuxes {
+    /// Novo supervisor de re-mux.
+    #[must_use]
+    pub fn new(worker_bin: PathBuf, run_dir: PathBuf) -> Self {
+        Procs::with_kind("remux", worker_bin, run_dir)
+    }
+
+    /// Põe no ar (ou reinicia com a configuração nova).
+    ///
+    /// # Errors
+    /// Falha ao gravar a configuração.
+    pub async fn start(&self, cfg: RemuxConfig) -> std::io::Result<()> {
+        let id = cfg.remux_id.clone();
+        self.launch(&id, &cfg).await
+    }
+}
+
+impl<S> Procs<S>
+where
+    S: DeserializeOwned + Serialize + Clone + Default + Send + 'static,
+{
+    fn with_kind(kind: &'static str, worker_bin: PathBuf, run_dir: PathBuf) -> Self {
+        Self {
+            kind,
+            worker_bin,
+            run_dir,
+            running: StdMutex::default(),
+        }
+    }
+
+    /// Estado de um item.
+    #[must_use]
+    pub fn status(&self, id: &str) -> ProcStatus<S> {
+        lock(&self.running).get(id).map_or_else(
+            || ProcStatus {
+                state: "stopped",
+                ..ProcStatus::default()
+            },
+            |r| lock(&r.status).clone(),
+        )
+    }
+
+    async fn launch<C: Serialize>(&self, id: &str, cfg: &C) -> std::io::Result<()> {
+        self.stop(id).await;
+        let dir = self.run_dir.join(format!("{}-{id}", self.kind));
         std::fs::create_dir_all(&dir)?;
         let path = dir.join("config.json");
-        std::fs::write(&path, serde_json::to_vec(&cfg).unwrap_or_default())?;
+        std::fs::write(&path, serde_json::to_vec(cfg).unwrap_or_default())?;
         let (tx, rx) = watch::channel(false);
-        let status = Arc::new(StdMutex::new(MuxStatus {
+        let status = Arc::new(StdMutex::new(ProcStatus {
             state: "running",
-            ..MuxStatus::default()
+            ..ProcStatus::default()
         }));
         lock(&self.running).insert(
-            cfg.mux_id.clone(),
+            id.to_string(),
             Running {
                 stop: tx,
                 status: Arc::clone(&status),
             },
         );
-        tokio::spawn(supervise(self.worker_bin.clone(), path, rx, status));
+        tokio::spawn(supervise(
+            self.kind,
+            self.worker_bin.clone(),
+            path,
+            rx,
+            status,
+        ));
         Ok(())
     }
 
@@ -117,15 +169,16 @@ impl Muxes {
     }
 }
 
-async fn supervise(
+async fn supervise<S: DeserializeOwned + Send + 'static>(
+    kind: &'static str,
     bin: PathBuf,
     config: PathBuf,
     mut stop: watch::Receiver<bool>,
-    status: Arc<StdMutex<MuxStatus>>,
+    status: Arc<StdMutex<ProcStatus<S>>>,
 ) {
     loop {
         let child = tokio::process::Command::new(&bin)
-            .arg("mpts")
+            .arg(kind)
             .arg(&config)
             .stdout(std::process::Stdio::piped())
             .stderr(std::process::Stdio::piped())
@@ -147,7 +200,7 @@ async fn supervise(
             tokio::spawn(async move {
                 let mut lines = BufReader::new(out).lines();
                 while let Ok(Some(l)) = lines.next_line().await {
-                    if let Ok(s) = serde_json::from_str::<MptsStats>(&l) {
+                    if let Ok(s) = serde_json::from_str::<S>(&l) {
                         lock(&st).stats = Some(s);
                     }
                 }
@@ -158,7 +211,7 @@ async fn supervise(
             tokio::spawn(async move {
                 let mut lines = BufReader::new(err).lines();
                 while let Ok(Some(l)) = lines.next_line().await {
-                    tracing::warn!("mpts: {l}");
+                    tracing::warn!("{kind}: {l}");
                     lock(&st).last_error = Some(l);
                 }
             });

@@ -1,0 +1,329 @@
+/**
+ * Re-mux de BTS para retransmissora (ADR-009, H1): recebe o BTS do mux da emissora e entrega
+ * o mesmo sinal com a NIT do novo canal (canal físico, código de área, canal virtual, nomes).
+ * Camadas, modulação e serviços não mudam nesta etapa.
+ */
+import { useState } from "react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { ApiError, del, get, patch, post } from "../api/client";
+import type { components } from "../api/schema";
+import { useAuth } from "../auth/context";
+import { Confirm, ErrorNotice, Field } from "../components/ui";
+import { bodyFrom, channelMHz, draftFrom, num, s, type Draft } from "./remuxForm";
+import "./editor.css";
+
+type Remux = components["schemas"]["Remux"];
+type NitInfo = components["schemas"]["NitInfo"];
+
+const STATE: Record<string, string> = {
+  running: "No ar",
+  restarting: "Reiniciando",
+  stopped: "Parado",
+};
+
+const mhz = (hz?: number | null) =>
+  hz == null ? "—" : `${(hz / 1e6).toLocaleString("pt-BR", { minimumFractionDigits: 6 })} MHz`;
+
+function RemuxForm({ editing, onDone }: { editing?: Remux; onDone: () => void }) {
+  const qc = useQueryClient();
+  const [d, setD] = useState<Draft>(draftFrom(editing));
+  const [err, setErr] = useState<ApiError | null>(null);
+  const [other, setOther] = useState<unknown>(null);
+  const set = (p: Partial<Draft>) => setD({ ...d, ...p });
+  const ch = num(d.channel);
+  const freq = ch === undefined ? null : channelMHz(ch);
+  const text = (
+    k: keyof Draft,
+    label: string,
+    field: string,
+    opts: { hint?: string; numeric?: boolean; placeholder?: string } = {},
+  ) => (
+    <Field label={label} hint={opts.hint} error={err?.fieldMessage(field)}>
+      {(id, invalid) => (
+        <input
+          id={id}
+          aria-invalid={invalid}
+          inputMode={opts.numeric ? "numeric" : undefined}
+          placeholder={opts.placeholder}
+          value={d[k] as string}
+          onChange={(e) => set({ [k]: e.target.value })}
+        />
+      )}
+    </Field>
+  );
+  const submit = async () => {
+    setErr(null);
+    setOther(null);
+    try {
+      if (editing) await patch(`remuxes/${editing.id}`, bodyFrom(d), editing.version);
+      else await post("remuxes", bodyFrom(d));
+      await qc.invalidateQueries({ queryKey: ["remuxes"] });
+      onDone();
+    } catch (e) {
+      if (e instanceof ApiError && e.errors.length) setErr(e);
+      else setOther(e);
+    }
+  };
+  return (
+    <div className="block">
+      <h2>{editing ? `Editar ${editing.name}` : "Novo re-mux"}</h2>
+      <div className="form-grid">{text("name", "Nome", "name")}</div>
+      <fieldset className="block">
+        <legend>Entrada: BTS do mux da emissora</legend>
+        <div className="form-grid">
+          {text("inAddress", "IP (multicast ou unicast)", "input")}
+          {text("inPort", "Porta", "input.port", { numeric: true })}
+          {text("inIface", "Interface de rede", "input.interface", {
+            hint: "Vazio = a padrão. Ex.: eth1",
+          })}
+        </div>
+      </fieldset>
+      <fieldset className="block">
+        <legend>Saída: BTS para a retransmissora</legend>
+        <div className="form-grid">
+          {text("outAddress", "IP de destino", "output")}
+          {text("outPort", "Porta", "output.port", { numeric: true })}
+          {text("outIface", "Interface de rede", "output.interface", { hint: "Vazio = a padrão." })}
+        </div>
+        <label className="check">
+          <input type="checkbox" checked={d.rtp} onChange={(e) => set({ rtp: e.target.checked })} />
+          Enviar com cabeçalho RTP
+        </label>
+        <p className="muted">
+          Se o transmissor só tem entrada ASI, use um conversor IP→ASI na retransmissora.
+        </p>
+      </fieldset>
+      <fieldset className="block">
+        <legend>Novo canal (vazio = como vem do mux)</legend>
+        <div className="form-grid">
+          <Field
+            label="Canal físico"
+            hint={
+              freq == null
+                ? "VHF 7 a 13 ou UHF 14 a 51."
+                : `Frequência: ${freq.toLocaleString("pt-BR", { minimumFractionDigits: 6 })} MHz`
+            }
+            error={err?.fieldMessage("patch.channel")}
+          >
+            {(id, invalid) => (
+              <input
+                id={id}
+                inputMode="numeric"
+                aria-invalid={invalid}
+                value={d.channel}
+                onChange={(e) => set({ channel: e.target.value })}
+              />
+            )}
+          </Field>
+          {text("area", "Código de área", "patch.area_code", { numeric: true, hint: "0 a 4095." })}
+          {text("rcKey", "Canal virtual", "patch.remote_control_key", {
+            numeric: true,
+            hint: "O número no controle remoto.",
+          })}
+          {text("tsName", "Nome do TS", "patch.ts_name", { hint: "Até 63 caracteres." })}
+          {text("netName", "Nome da rede", "patch.network_name", { hint: "Até 64 caracteres." })}
+        </div>
+        <p className="muted">
+          Só a NIT muda. Camadas, modulação, serviços e o restante do sinal saem como chegam.
+        </p>
+      </fieldset>
+      <ErrorNotice error={other} />
+      {editing?.desired_state === "running" && (
+        <p className="muted">Este re-mux está no ar: ao salvar, ele reinicia (cerca de 1 s).</p>
+      )}
+      <div className="row">
+        <button className="btn ghost" onClick={onDone}>
+          Cancelar
+        </button>
+        <button className="btn primary" onClick={() => void submit()}>
+          {editing ? "Salvar" : "Criar re-mux"}
+        </button>
+      </div>
+    </div>
+  );
+}
+
+function FromTo({ a, b }: { a?: NitInfo; b?: NitInfo }) {
+  const rows: [string, (x?: NitInfo) => string][] = [
+    ["Canal físico", (x) => s(x?.channel) || "—"],
+    ["Frequência", (x) => mhz(x?.frequency_hz)],
+    ["Código de área", (x) => s(x?.area_code) || "—"],
+    ["Canal virtual", (x) => s(x?.remote_control_key) || "—"],
+    ["Nome do TS", (x) => x?.ts_name ?? "—"],
+    ["Nome da rede", (x) => x?.network_name ?? "—"],
+  ];
+  return (
+    <div className="table-scroll">
+      <table className="grid">
+        <thead>
+          <tr>
+            <th>NIT</th>
+            <th>Do mux</th>
+            <th>Para a retransmissora</th>
+          </tr>
+        </thead>
+        <tbody>
+          {rows.map(([label, f]) => (
+            <tr key={label} className={f(a) !== f(b) ? undefined : "off"}>
+              <td>{label}</td>
+              <td>{f(a)}</td>
+              <td>
+                <strong>{f(b)}</strong>
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+export default function RemuxPage() {
+  const { can } = useAuth();
+  const qc = useQueryClient();
+  const q = useQuery({
+    queryKey: ["remuxes"],
+    queryFn: () => get<{ items: Remux[] }>("remuxes"),
+    refetchInterval: 3_000,
+  });
+  const [creating, setCreating] = useState(false);
+  const [editing, setEditing] = useState<Remux | null>(null);
+  const [removing, setRemoving] = useState<Remux | null>(null);
+  const [stopping, setStopping] = useState<Remux | null>(null);
+  const [err, setErr] = useState<unknown>(null);
+  const canWrite = can("preset.write");
+  const busy = creating || editing !== null;
+  const act = async (r: Remux, a: "start" | "stop") => {
+    setErr(null);
+    try {
+      await post(`remuxes/${r.id}/actions/${a}`);
+      await qc.invalidateQueries({ queryKey: ["remuxes"] });
+    } catch (e) {
+      setErr(e);
+    }
+  };
+  const items = q.data?.items ?? [];
+  return (
+    <>
+      <div className="page-head">
+        <div>
+          <h1>Re-mux BTS</h1>
+          <p className="muted">
+            O sinal do mux da emissora com a NIT do novo canal, para uma retransmissora.
+          </p>
+        </div>
+        {canWrite && !busy && (
+          <button className="btn primary" onClick={() => setCreating(true)}>
+            Novo re-mux
+          </button>
+        )}
+      </div>
+      {creating && <RemuxForm onDone={() => setCreating(false)} />}
+      {editing && <RemuxForm key={editing.id} editing={editing} onDone={() => setEditing(null)} />}
+      <ErrorNotice error={err} />
+      {q.isSuccess && items.length === 0 && !creating && (
+        <p className="muted">Nenhum re-mux configurado.</p>
+      )}
+      {!editing &&
+        items.map((r) => {
+          const st = r.status.stats;
+          return (
+            <section key={r.id} className="block">
+              <div className="page-head">
+                <div>
+                  <h2>{r.name}</h2>
+                  <p className="muted">
+                    {STATE[r.status.state]} · {r.input.address}:{r.input.port} → {r.output.address}:
+                    {r.output.port}
+                    {r.output_rtp ? " (RTP)" : ""}
+                    {st ? ` · entrada ${st.in_mbps} Mb/s · saída ${st.out_mbps} Mb/s` : ""}
+                  </p>
+                  {r.status.state !== "stopped" && st && !st.receiving && (
+                    <p className="error">Sem sinal na entrada.</p>
+                  )}
+                  {st?.not_bts && (
+                    <p className="error">
+                      Chega TS comum (188 bytes), não BTS: confira a saída do mux.
+                    </p>
+                  )}
+                  {r.status.last_error && (
+                    <p className="error">Último erro: {r.status.last_error}</p>
+                  )}
+                </div>
+                <div className="row">
+                  {can("channel.start_stop") &&
+                    (r.status.state === "stopped" ? (
+                      <button className="btn primary" onClick={() => void act(r, "start")}>
+                        Iniciar
+                      </button>
+                    ) : (
+                      <button className="btn danger" onClick={() => setStopping(r)}>
+                        Parar
+                      </button>
+                    ))}
+                  {canWrite && !busy && (
+                    <button className="btn ghost" onClick={() => setEditing(r)}>
+                      Editar
+                    </button>
+                  )}
+                  {canWrite && (
+                    <button className="btn ghost" onClick={() => setRemoving(r)}>
+                      Remover
+                    </button>
+                  )}
+                </div>
+              </div>
+              {st?.nit_in ? (
+                <FromTo a={st.nit_in} b={st.nit_out} />
+              ) : (
+                <p className="muted">
+                  Pedido: canal {r.patch.channel ?? "como vem"}
+                  {r.frequency_hz ? ` (${mhz(r.frequency_hz)})` : ""}
+                  {r.patch.area_code != null ? ` · área ${r.patch.area_code}` : ""}. O de/para
+                  aparece quando a NIT do mux chegar.
+                </p>
+              )}
+              {st && (
+                <p className="muted small">
+                  {st.packets.toLocaleString("pt-BR")} pacotes · {st.nit_sections} NIT reescritas
+                  {st.parity == null ? "" : st.parity ? " · paridade RS" : " · sem paridade"}
+                  {st.nit_dropped ? ` · ${st.nit_dropped} NIT não couberam` : ""}
+                </p>
+              )}
+            </section>
+          );
+        })}
+      {stopping && (
+        <Confirm
+          open
+          onOpenChange={(v) => !v && setStopping(null)}
+          title={`Parar ${stopping.name}?`}
+          actionLabel="Parar re-mux"
+          danger
+          onConfirm={async () => {
+            await act(stopping, "stop");
+            setStopping(null);
+          }}
+        >
+          A retransmissora deixa de receber o sinal.
+        </Confirm>
+      )}
+      {removing && (
+        <Confirm
+          open
+          onOpenChange={(v) => !v && setRemoving(null)}
+          title={`Remover ${removing.name}?`}
+          actionLabel="Remover re-mux"
+          danger
+          onConfirm={async () => {
+            await del(`remuxes/${removing.id}`, removing.version);
+            await qc.invalidateQueries({ queryKey: ["remuxes"] });
+            setRemoving(null);
+          }}
+        >
+          O re-mux sai do ar e a configuração é removida.
+        </Confirm>
+      )}
+    </>
+  );
+}

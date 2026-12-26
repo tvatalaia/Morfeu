@@ -31,12 +31,18 @@ fn main() -> ExitCode {
             Some(path) => mpts(path),
             None => usage(),
         },
+        Some("remux") => match args.get(2) {
+            Some(path) => remux(path),
+            None => usage(),
+        },
         _ => usage(),
     }
 }
 
 fn usage() -> ExitCode {
-    eprintln!("uso: morfeu-worker [--version | check | run <config.json> | mpts <config.json>]");
+    eprintln!(
+        "uso: morfeu-worker [--version | check | run <config.json> | mpts <config.json> | remux <config.json>]"
+    );
     ExitCode::from(2)
 }
 
@@ -110,6 +116,37 @@ fn mpts(path: &str) -> ExitCode {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
             eprintln!("morfeu-worker: MPTS {}: {e}", cfg.mux_id);
+            ExitCode::from(5)
+        }
+    }
+}
+
+fn remux(path: &str) -> ExitCode {
+    let cfg: morfeu_proto::remux::RemuxConfig = match std::fs::read(path)
+        .map_err(|e| e.to_string())
+        .and_then(|b| serde_json::from_slice(&b).map_err(|e| e.to_string()))
+    {
+        Ok(c) => c,
+        Err(e) => {
+            eprintln!("morfeu-worker: configuração de re-mux inválida em {path}: {e}");
+            return ExitCode::from(2);
+        }
+    };
+    if cfg.version != morfeu_proto::remux::REMUX_CONFIG_VERSION {
+        eprintln!(
+            "morfeu-worker: versão de configuração de re-mux {} não suportada",
+            cfg.version
+        );
+        return ExitCode::from(2);
+    }
+    let stop = Arc::new(AtomicBool::new(false));
+    for sig in [signal_hook::consts::SIGTERM, signal_hook::consts::SIGINT] {
+        let _ = signal_hook::flag::register(sig, Arc::clone(&stop));
+    }
+    match morfeu_worker::remux::run(&cfg, &stop) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(e) => {
+            eprintln!("morfeu-worker: re-mux {}: {e}", cfg.remux_id);
             ExitCode::from(5)
         }
     }

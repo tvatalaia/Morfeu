@@ -1,0 +1,140 @@
+# Re-mux BTS para retransmissora (H0)
+
+> Documento técnico do re-mux de BTS do ISDB-Tb (ADR-009). Etapas H1 a H5 na seção 7.
+> Referências: ABNT NBR 15601 (transmissão), ABNT NBR 15603 (SI), ARIB STD-B31 anexo
+> (estrutura do BTS e IIP), ARIB STD-B10 (descritores). PIDs em decimal com o hexadecimal
+> entre parênteses.
+
+## 1. Para que serve
+Levar o sinal que sai do mux da emissora (Hitachi) para uma **retransmissora em outro
+canal**, ajustando só o que é do novo canal. O Morfeu recebe o BTS por IP, troca o que a
+retransmissora precisa e entrega o BTS novo para o excitador dela, por IP (e, mais adiante,
+ASI). A Hitachi não muda (ADR-007).
+
+```
+Hitachi ──BTS multicast──► Morfeu (re-mux) ──BTS por IP/SRT/ASI──► excitador da retransmissora
+                              │
+                              └── Chronos monitora a entrada e a saída
+```
+
+### O transmissor das retransmissoras
+Teletronix TE7040H-1K-250D (250 W digital, catálogo recebido em 26/12/2026):
+- **entrada digital só por ASI** (ASI-1 e ASI-2, BNC 75 ohms, formato BTS) e saída ASI de
+  passagem; não tem entrada de BTS por IP;
+- ISDB-Tb com DQPSK, QPSK, 16QAM e 64QAM, FEC 1/2 a 7/8, guarda 1/4 a 1/32, IFFT 2K/4K/8K;
+- VHF 7 a 13 e UHF 14 a 68; GPS interno com 10 MHz e 1PPS (MFN e SFN).
+
+Consequência: na retransmissora o BTS que chega por IP precisa virar ASI antes do transmissor
+(conversor IP→ASI ou o Morfeu em modo receptor com placa ASI). Por isso o H4 (ASI) é
+necessário para estas retransmissoras. Os modos do transmissor cobrem tudo o que o H2 gera.
+
+## 2. O pacote do BTS (204 bytes)
+
+| Bytes | Conteúdo |
+|---|---|
+| 0–187 | Pacote TS (sincronismo 0x47) |
+| 188–195 | Informação ISDB-T (8 bytes, abaixo) |
+| 196–203 | Paridade Reed-Solomon (204,196) dos 196 primeiros, **ou** bytes de enchimento |
+
+Informação ISDB-T (ARIB STD-B31, anexo 5.5):
+
+| Bits | Campo |
+|---|---|
+| byte 188: 7–6 | `TMCC_identifier` (2 = terrestre) |
+| byte 188: 4 | `buffer_reset_control_flag` |
+| byte 188: 3 | `switch-on_control_flag_for_emergency_broadcasting` |
+| byte 188: 2 | `initialization_timing_head_packet_flag` |
+| byte 188: 1 | `frame_head_packet_flag` (primeiro pacote do quadro) |
+| byte 188: 0 | `frame_indicator` |
+| byte 189: 7–4 | `layer_indicator`: 0 nulo (não vai ao ar), 1 A, 2 B, 3 C, 4 dados AC, 8 IIP |
+| byte 189: 3–0 | `count_down_index` |
+| bytes 190–191 | `AC_data_invalid_flag`, `AC_data_effective_bytes`, `TSP_counter` (13 bits) |
+| bytes 192–195 | dados AC ou reservado |
+
+Paridade: Reed-Solomon sobre GF(256) com polinômio 0x11D e raízes α⁰ a α⁷. É a mesma conta
+que o Chronos usa para dizer se a paridade "confere".
+
+**Regra de ouro do re-mux:** o número de pacotes, a ordem, a camada de cada posição, o
+contador TSP e o início de quadro definem o sincronismo com o modulador. Mexer em qualquer
+um deles exige remontar o quadro inteiro (seção 5). No H1 nenhum deles muda.
+
+## 3. O que muda numa retransmissora
+
+Hoje, na NIT da Hitachi (PID 16 (0x0010), `table_id` 0x40, versão 8, Network ID 2305):
+
+| Campo | Onde | Valor hoje |
+|---|---|---|
+| Frequência | `ISDB_terrestrial_delivery_system_descriptor` (0xFA), unidade 1/7 MHz | 599,142857 MHz (canal 35) |
+| Código de área | mesmo descritor, 12 bits | 1803 |
+| Modo e guarda | mesmo descritor (têm de bater com o TMCC) | modo 3, 1/16 |
+| Canal virtual | `TS_information_descriptor` (0xCD), `remote_control_key_id` | 8 |
+| Nome do TS | mesmo descritor | TV ATALAIA |
+| Tipo de transmissão por camada | mesmo descritor, `transmission_type_info` | 0x2F (camada A, QPSK) e 0x5F (camada B, 16QAM) |
+| Nome da rede | `network_name_descriptor` (0x40) | TV ATALAIA |
+
+Frequência central do canal físico (canais de 6 MHz, deslocamento de +1/7 MHz):
+- VHF alto, canais 7 a 13: 177 + 6 × (canal − 7) + 1/7 MHz;
+- UHF, canais 14 a 51: 473 + 6 × (canal − 14) + 1/7 MHz. Exemplo: canal 35 → 599,142857 MHz.
+
+No descritor vai `frequência × 7` (canal 35 → 4194).
+
+**Ficam iguais no H1:** TSID e Network ID. Eles definem os Service IDs (regra do SBTVD: bits
+15–5 do Service ID vêm do Network ID). Trocar o Network ID muda os Service IDs em todas as
+tabelas (PAT, PMT, SDT, EIT, NIT) e depende da outorga da retransmissora (Anatel). Fica para
+depois da resposta da engenharia.
+
+## 4. H1 — re-mux leve (troca de tabelas no lugar)
+
+Entrada: BTS por UDP (multicast ou unicast), com ou sem RTP. Saída: BTS por UDP, com ou sem
+RTP (tipo 33), 7 pacotes por datagrama (1428 bytes).
+
+Processamento, pacote a pacote, **sem mudar a quantidade nem a ordem dos pacotes**:
+1. Pacotes fora do PID 16 (0x0010) passam iguais, com os 16 bytes do fim intactos.
+2. As seções da NIT (`table_id` 0x40) são lidas, reescritas com os campos do novo canal e
+   recebem o CRC novo. A reescrita de cada seção (por versão e número de seção) fica
+   guardada; a partir da segunda repetição ela sai **na mesma posição** da original.
+3. A NIT nova ocupa as posições do PID 16 (0x0010). Se ficar maior (nome mais longo), usa os
+   pacotes nulos (PID 8191 (0x1FFF)) **da mesma camada** que vêm logo depois. Se ficar menor,
+   as posições que sobram viram pacotes nulos da mesma camada. Nunca usa os pacotes de camada
+   0 (não vão ao ar).
+4. A camada, o contador TSP e os flags de cada posição não mudam. Nos pacotes alterados, a
+   paridade é recalculada quando a entrada traz paridade de verdade; quando a entrada traz
+   enchimento, fica o enchimento.
+5. O contador de continuidade do PID 16 (0x0010) é do Morfeu (os pacotes saem na sequência).
+
+O ritmo da saída é o da entrada: cada datagrama sai assim que é processado (atraso de
+microssegundos). O ritmo constante com relógio próprio entra no H2, quando os quadros
+passam a ser montados pelo Morfeu.
+
+O IIP, o TMCC, a EIT, a SDT, a PAT, as PMTs e os serviços passam como estão.
+
+## 5. H2 — re-mux completo (troca de modulação e camadas)
+
+Quando a retransmissora usa outra modulação, outro intervalo de guarda ou outra divisão de
+segmentos, a capacidade de cada camada muda e o BTS é remontado:
+- capacidade por camada (pacotes por quadro) pela configuração nova; o painel recusa se os
+  serviços não couberem e mostra quanto falta;
+- quadros com a quantidade certa de pacotes (modo 3, guarda 1/16: 4352 por quadro), cada
+  camada nas suas posições e nulos de camada 0 no resto;
+- IIP novo (TMCC atual e próximo, sem SFN);
+- PCR recalculado pela posição nova de cada pacote;
+- NIT com modo, guarda e `transmission_type_info` novos;
+- saída com relógio próprio a 512/63 × 4 Mb/s (≈ 32,5079 Mb/s).
+
+## 6. Como se confere
+- Testes de unidade com BTS gerado no teste: quadros, camadas, IIP, NIT e paridade.
+- TSDuck: `tsp -I file --format RS204 … -P isdbinfo` e `tstables --brazil` na saída.
+- Analisador de BTS do Chronos (`servidor/chronos/bts.py`) na entrada e na saída: contador
+  TSP, camadas, quadro, IIP e paridade iguais; só a NIT diferente.
+- Contador de pacotes de entrada = saída; posição de cada camada igual.
+
+## 7. Etapas
+
+| Etapa | Entrega |
+|---|---|
+| H0 | Este documento e o ADR-009 |
+| H1 | Re-mux leve: NIT do novo canal (canal, área, canal virtual, nomes), saída BTS por IP, tela no painel |
+| H2 | Re-mux completo: modulação, camadas, IIP, PCR, relógio próprio |
+| H3 | SRT, alarmes, Chronos monitorando a saída |
+| H4 | ASI de entrada e saída (placa DekTec ou similar): **necessário** para o Teletronix TE7040H, que só recebe BTS por ASI |
+| H5 | Teste em campo com o transmissor da retransmissora (Teletronix TE7040H, entrada ASI) |

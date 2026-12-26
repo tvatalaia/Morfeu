@@ -7,6 +7,7 @@ pub mod config;
 pub mod io;
 pub mod ipc;
 pub mod mpts;
+pub mod remux;
 pub mod secret;
 pub mod state;
 pub mod worker;

@@ -17,6 +17,7 @@ pub mod ipc;
 pub mod mpts;
 pub mod outputs;
 pub mod pipeline;
+pub mod remux;
 pub mod runtime;
 pub mod scte;
 pub mod shared;

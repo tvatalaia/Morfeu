@@ -347,3 +347,37 @@ sem referência; `tsp -P continuity`: nenhuma descontinuidade.
   processo novo (defeito do teste, não do produto); o teste roda com várias threads.
 
 **Suíte após o Lote G:** 367 testes Rust e 47 web, todos passando; clippy e oxlint sem avisos.
+
+## 10. Re-mux BTS — H1 (ADR-009)
+
+> **Data:** 2026-12-26 · emulação. BTS de teste montado como o da emissora (modo 3, guarda
+> 1/16, 4352 pacotes por quadro, camada A 1 segmento QPSK 2/3 com 64 pacotes por quadro,
+> camada B 12 segmentos 16QAM 3/4 com 1728, IIP a cada quadro e a NIT do backup da Hitachi).
+
+| Item | Resultado | Evidência |
+|---|---|---|
+| Paridade RS (204,196) igual à conta do Chronos | ✅ | `paridade_rs_fecha_as_sindromes` |
+| Frequência pelo canal (canal 35 = 599,142857 MHz, como na NIT da Hitachi) | ✅ | `frequencia_do_canal_como_na_nit_da_hitachi` |
+| NIT do novo canal muda só o pedido; sem pedido sai idêntica | ✅ | `nit_do_novo_canal_muda_so_o_pedido` |
+| Só a NIT muda; camada, contador TSP, flags e paridade de todos os pacotes certos | ✅ | `remux_troca_a_nit_e_nao_mexe_em_mais_nada` |
+| NIT maior usa os nulos da mesma camada, nunca os de camada 0 | ✅ | `nit_maior_usa_os_nulos_da_mesma_camada_e_nunca_os_de_camada_zero` |
+| Processo de ponta a ponta por UDP, com e sem RTP, sem perder pacote | ✅ | `crates/morfeu-worker/tests/remux.rs` |
+| API: criar, validar, permissões, no ar, de/para no relatório, editar no ar, remover, auditoria | ✅ | `crates/morfeu-api/tests/remux.rs` |
+| Tela no computador e no celular | ✅ | `docs/04-qa/img/telas/40` a `43` (`scripts/tour-remux.py`); `Remux.test.tsx`, `remuxForm.test.ts` |
+
+**Conferência independente** (40 quadros, 174.080 pacotes, entrada e saída gravadas pelo
+exemplo `bts_remux`):
+- TSDuck 3.45, `tsp --format RS204 -P isdbinfo --iip --continuity`: saída **idêntica** à da
+  entrada (40 IIPs nas mesmas posições, TMCC igual).
+- TSDuck, `tables --brazil` no PID 16 (0x0010): a frequência passa de 599.142.857 Hz para
+  521.142.857 Hz (canal 22); guarda e modo iguais.
+- Analisador de BTS do Chronos (`servidor/chronos/bts.py`): entrada e saída com o mesmo
+  resultado (contador TSP 100%, 40 quadros de 4352 pacotes, paridade confere, camadas A 0,441
+  Mb/s e B 11,89 Mb/s, IIP igual, sem erro de continuidade).
+- No painel, o re-mux no ar recebe e entrega 32,51 Mb/s (a taxa do BTS).
+
+**Achado no sinal de teste** (não no re-mux): na primeira versão o IIP de teste não contava a
+continuidade e a camada B levava mais pacotes que a capacidade do TMCC. Corrigido para o
+sinal de teste ser fiel (base do H2).
+
+**Suíte após o H1:** 381 testes Rust e 51 web, todos passando; clippy e oxlint sem avisos.

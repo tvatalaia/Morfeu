@@ -17,6 +17,7 @@ const ChannelEditor = lazy(() => import("./pages/ChannelEditor"));
 const Alarms = lazy(() => import("./pages/Alarms"));
 const Presets = lazy(() => import("./pages/Presets"));
 const Mpts = lazy(() => import("./pages/Mpts"));
+const RemuxPage = lazy(() => import("./pages/Remux"));
 const System = lazy(() => import("./pages/System"));
 const Users = lazy(() => import("./pages/Admin").then((m) => ({ default: m.Users })));
 const Tokens = lazy(() => import("./pages/Admin").then((m) => ({ default: m.Tokens })));
@@ -46,6 +47,7 @@ function Gate() {
         <Route path="alarmes" element={<Alarms />} />
         <Route path="presets" element={<Presets />} />
         <Route path="mpts" element={<Mpts />} />
+        <Route path="remux" element={<RemuxPage />} />
         <Route path="sistema" element={<System />} />
         <Route path="usuarios" element={<Users />} />
         <Route path="tokens" element={<Tokens />} />

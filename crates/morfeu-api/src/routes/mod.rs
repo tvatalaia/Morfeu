@@ -15,6 +15,7 @@ pub mod notifications;
 pub mod ops;
 pub mod outputs;
 pub mod presets;
+pub mod remuxes;
 pub mod secrets;
 pub mod setup;
 pub mod slates;

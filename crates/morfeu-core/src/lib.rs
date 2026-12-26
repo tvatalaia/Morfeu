@@ -7,6 +7,7 @@
 pub mod abnt_cc;
 pub mod alarm;
 pub mod biss;
+pub mod bts;
 pub mod capacity;
 pub mod cea608;
 pub mod conflicts;

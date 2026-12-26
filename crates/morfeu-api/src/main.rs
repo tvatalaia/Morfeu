@@ -35,9 +35,14 @@ async fn main() -> anyhow::Result<()> {
             Ok(n) => tracing::info!(mpts = n, "MPTS retomados"),
             Err(e) => tracing::error!(error = ?e.code(), "retomada dos MPTS falhou"),
         }
+        match morfeu_api::routes::remuxes::resume_on_boot(&boot).await {
+            Ok(n) => tracing::info!(remux = n, "re-mux retomados"),
+            Err(e) => tracing::error!(error = ?e.code(), "retomada dos re-mux falhou"),
+        }
     });
     let manager = std::sync::Arc::clone(&st.manager);
     let muxes = std::sync::Arc::clone(&st.muxes);
+    let remuxes = std::sync::Arc::clone(&st.remuxes);
     let emulation = st.cfg.emulation;
     let served = axum::serve(listener, morfeu_api::router(st))
         .with_graceful_shutdown(stop_signal())
@@ -50,6 +55,7 @@ async fn main() -> anyhow::Result<()> {
     }
     // os MPTS são filhos da API (ver ARCHITECTURE.md): param junto
     muxes.stop_all().await;
+    remuxes.stop_all().await;
     served
 }
 

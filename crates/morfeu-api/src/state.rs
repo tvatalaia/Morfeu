@@ -41,6 +41,8 @@ pub struct AppState {
     pub health: Arc<crate::health::Health>,
     /// Processos de MPTS (M14).
     pub muxes: Arc<crate::mpts::Muxes>,
+    /// Processos de re-mux de BTS (ADR-009).
+    pub remuxes: Arc<crate::mpts::Remuxes>,
     /// Respostas por `Idempotency-Key` (breaks SCTE-35).
     pub idempotency: Arc<crate::routes::splices::IdempotencyStore>,
 }

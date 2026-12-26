@@ -118,6 +118,14 @@ canal, com **Aplicar agora**.
     PCR fora da tabela) aparece em vermelho antes de salvar.
   - **Editar tabelas** muda um MPTS que já existe. No ar, ele reinicia com a tabela nova
     (alguns segundos sem sinal).
+- Menu **Re-mux BTS** (Engenharia): leva o sinal do mux da emissora para uma retransmissora
+  em outro canal. Informe a **Entrada** (IP e porta do BTS que o mux envia), a **Saída** (IP e
+  porta do destino, com ou sem RTP) e, em **Novo canal**, só o que muda: canal físico (a
+  frequência aparece ao lado), código de área, canal virtual e nomes. Campo vazio fica como
+  vem do mux. No ar, o cartão mostra a entrada e a saída em Mb/s e a tabela **Do mux / Para a
+  retransmissora**, lida do próprio sinal. Nesta etapa só a NIT muda (camadas e modulação
+  iguais). O transmissor Teletronix das retransmissoras recebe só ASI: use um conversor
+  IP→ASI no site até a etapa ASI do Morfeu.
 - No editor do canal, aba **TS, SCTE e legenda**, **Importar da tabela do mux** preenche o
   canal pelo serviço escolhido do backup (perfil ISDB-Tb, para alimentar a Hitachi direto).
 

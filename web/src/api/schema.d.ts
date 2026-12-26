@@ -1347,6 +1347,205 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/remuxes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Re-mux de BTS para retransmissora (ADR-009) */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Lista */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            items: components["schemas"]["Remux"][];
+                        };
+                    };
+                };
+            };
+        };
+        put?: never;
+        /** Criar re-mux (BTS que chega → BTS com a NIT do novo canal) */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["RemuxIn"];
+                };
+            };
+            responses: {
+                /** @description Criado */
+                201: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Remux"];
+                    };
+                };
+                422: components["responses"]["Problem"];
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/remuxes/{remux_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                remux_id: string;
+            };
+            cookie?: never;
+        };
+        /** Um re-mux, com o relatório (taxas e de/para da NIT) */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    remux_id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Re-mux */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Remux"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        /** Remover (exige If-Match) */
+        delete: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    remux_id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Removido */
+                204: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        options?: never;
+        head?: never;
+        /** Alterar (exige If-Match); no ar, o processo reinicia */
+        patch: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    remux_id: string;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": {
+                        name?: string;
+                        input?: components["schemas"]["UdpTarget"];
+                        output?: components["schemas"]["UdpTarget"];
+                        output_rtp?: boolean;
+                        patch?: components["schemas"]["NitPatch"];
+                    };
+                };
+            };
+            responses: {
+                /** @description Alterado */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Remux"];
+                    };
+                };
+                412: components["responses"]["Problem"];
+                422: components["responses"]["Problem"];
+            };
+        };
+        trace?: never;
+    };
+    "/remuxes/{remux_id}/actions/{action}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                remux_id: string;
+                action: "start" | "stop";
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Pôr no ar ou tirar do ar */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    remux_id: string;
+                    action: "start" | "stop";
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Re-mux */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Remux"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/muxes/import-backup": {
         parameters: {
             query?: never;
@@ -2160,6 +2359,68 @@ export interface components {
             address: string;
             port: number;
             interface?: string;
+        };
+        /** @description O que muda na NIT para o novo canal; campo ausente = fica como veio */
+        NitPatch: {
+            /** @description Canal físico (VHF 7 a 13 */
+            channel?: number;
+            area_code?: number;
+            /** @description Canal virtual */
+            remote_control_key?: number;
+            ts_name?: string;
+            network_name?: string;
+        };
+        NitInfo: {
+            network_id: number;
+            version: number;
+            frequency_hz?: number;
+            channel?: number;
+            area_code?: number;
+            remote_control_key?: number;
+            ts_name?: string;
+            network_name?: string;
+        };
+        RemuxIn: {
+            name: string;
+            input: components["schemas"]["UdpTarget"];
+            output: components["schemas"]["UdpTarget"];
+            output_rtp?: boolean;
+            patch?: components["schemas"]["NitPatch"];
+        };
+        Remux: {
+            id: string;
+            name: string;
+            input: components["schemas"]["UdpTarget"];
+            output: components["schemas"]["UdpTarget"];
+            output_rtp: boolean;
+            patch: components["schemas"]["NitPatch"];
+            /** @description Frequência do canal físico pedido */
+            frequency_hz?: number | null;
+            /** @enum {string} */
+            desired_state: "running" | "stopped";
+            version: number;
+            created_at?: string;
+            updated_at?: string;
+            status: {
+                /** @enum {string} */
+                state: "running" | "restarting" | "stopped";
+                restarts: number;
+                last_error?: string;
+                stats?: {
+                    in_mbps: number;
+                    out_mbps: number;
+                    receiving: boolean;
+                    not_bts: boolean;
+                    input_rtp: boolean;
+                    packets: number;
+                    nit_sections: number;
+                    nit_overflow: number;
+                    nit_dropped: number;
+                    parity?: boolean;
+                    nit_in?: components["schemas"]["NitInfo"];
+                    nit_out?: components["schemas"]["NitInfo"];
+                };
+            };
         };
         Mux: {
             id: string;

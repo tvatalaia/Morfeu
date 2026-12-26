@@ -97,8 +97,13 @@ pub async fn build_state(cfg: Config, clock: Arc<dyn Clock>) -> anyhow::Result<A
         cfg.worker_bin.clone(),
         cfg.run_dir.clone(),
     ));
+    let remuxes = Arc::new(mpts::Remuxes::new(
+        cfg.worker_bin.clone(),
+        cfg.run_dir.clone(),
+    ));
     let st = AppState {
         muxes,
+        remuxes,
         alarms,
         notifier,
         health,
@@ -205,6 +210,18 @@ fn lote_e_routes() -> Router<AppState> {
                 .patch(routes::muxes::patch)
                 .delete(routes::muxes::delete),
         )
+        .route(
+            "/remuxes",
+            get(routes::remuxes::list).post(routes::remuxes::create),
+        )
+        .route(
+            "/remuxes/{id}",
+            get(routes::remuxes::get)
+                .patch(routes::remuxes::patch)
+                .delete(routes::remuxes::delete),
+        )
+        .route("/remuxes/{id}/actions/start", post(routes::remuxes::start))
+        .route("/remuxes/{id}/actions/stop", post(routes::remuxes::stop))
         .route("/muxes/preview", post(routes::muxes::preview))
         .route("/muxes/import-backup", post(routes::muxes::import_backup))
         .route("/muxes/{id}/actions/start", post(routes::muxes::start))

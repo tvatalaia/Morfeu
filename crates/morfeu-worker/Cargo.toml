@@ -15,7 +15,7 @@ gstreamer-app.workspace = true
 gstreamer-video.workspace = true
 time.workspace = true
 gio.workspace = true
-nix.workspace = true
+nix = { workspace = true, features = ["fs", "net"] }
 gst-plugin-fallbackswitch.workspace = true
 anyhow.workspace = true
 thiserror.workspace = true
