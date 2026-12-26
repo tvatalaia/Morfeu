@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
-"""Telas do re-mux de BTS (ADR-009, H1), em emulação.
+"""Telas do re-mux de BTS (ADR-009, H1 e H2), em emulação.
 
 Cria um re-mux (canal 35 do mux → canal 22 da retransmissora), manda o BTS de teste em
 tempo real para a entrada dele, coloca no ar e fotografa a lista (com o de/para da NIT lido
-do sinal) e o formulário, também no celular. Imagens em `docs/04-qa/img/telas/` (40 a 43).
+do sinal) e o formulário, também no celular. Depois muda a transmissão (H2: camada B em
+64QAM 3/4) e fotografa o uso de cada camada e o editor. Imagens em `docs/04-qa/img/telas/`
+(40 a 47).
 
 Uso: scripts/tour-remux.py [pasta]   (binários de depuração, `npm ci` em web/, Playwright)
 """
@@ -149,6 +151,31 @@ try:
         phone.get_by_role("button", name="Editar").click()
         phone.wait_for_timeout(500)
         shot(phone, "43-remux-editar-celular", full=True)
+
+        # H2: transmissão nova com B em 64QAM 3/4
+        cur = s.get(f"{B}/remuxes/{rid}").json()
+        layout = {"mode": 3, "guard": "1/16", "partial": True, "layers": [
+            {"segments": 1, "modulation": "QPSK", "code_rate": "2/3", "interleaving": 2, "source": "A"},
+            {"segments": 12, "modulation": "64QAM", "code_rate": "3/4", "interleaving": 2, "source": "B"}]}
+        r = s.patch(f"{B}/remuxes/{rid}", json={"layout": layout},
+                    headers={"If-Match": f'"{cur["version"]}"'})
+        assert r.status_code == 200, r.text
+        page.goto(base + "/remux")
+        expect(page.get_by_text("Descartados")).to_be_visible(timeout=20000)
+        page.wait_for_timeout(3500)
+        shot(page, "44-remux-remontando", full=True)
+        page.get_by_role("button", name="Editar").click()
+        page.get_by_label("Modulação").nth(1).select_option("QPSK")
+        page.get_by_label("Código (FEC)").nth(1).select_option("1/2")
+        page.wait_for_timeout(300)
+        shot(page, "45-remux-transmissao-nova", full=True)
+        phone.goto(base + "/remux")
+        expect(phone.get_by_text("Descartados")).to_be_visible(timeout=20000)
+        phone.wait_for_timeout(3500)
+        shot(phone, "46-remux-remontando-celular", full=True)
+        phone.get_by_role("button", name="Editar").click()
+        phone.wait_for_timeout(500)
+        shot(phone, "47-remux-transmissao-celular", full=True)
         b.close()
     running = False
     print("ok")

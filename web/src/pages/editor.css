@@ -124,3 +124,15 @@ tr.off td {
     padding: 10px 8px;
   }
 }
+/* Re-mux: transmissão nova (H2) */
+.layout-editor > .btn {
+  margin: 8px 0;
+}
+.layer-card + .layer-card {
+  margin-top: 12px;
+}
+.layout-editor .row {
+  align-items: center;
+  margin-top: 12px;
+  flex-wrap: wrap;
+}

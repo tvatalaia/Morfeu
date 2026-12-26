@@ -123,8 +123,14 @@ canal, com **Aplicar agora**.
   porta do destino, com ou sem RTP) e, em **Novo canal**, só o que muda: canal físico (a
   frequência aparece ao lado), código de área, canal virtual e nomes. Campo vazio fica como
   vem do mux. No ar, o cartão mostra a entrada e a saída em Mb/s e a tabela **Do mux / Para a
-  retransmissora**, lida do próprio sinal. Nesta etapa só a NIT muda (camadas e modulação
-  iguais). O transmissor Teletronix das retransmissoras recebe só ASI: use um conversor
+  retransmissora**, lida do próprio sinal. Sem mais nada, só a NIT muda.
+  - **Transmissão → Mudar modulação e camadas** remonta o sinal numa transmissão nova: modo,
+    guarda, recepção parcial e, por camada, segmentos, modulação, código, entrelaçamento e de
+    qual camada da entrada vem o conteúdo. Cada camada mostra quanto leva (Mbit/s) e, se o que
+    chega não cabe, avisa em vermelho (no ar, o salvamento é recusado). **Copiar a transmissão
+    que está chegando** parte da configuração atual do mux. No ar, o cartão mostra por camada
+    o que chega, quanto leva, o que sai e o que foi descartado.
+  - O transmissor Teletronix das retransmissoras recebe só ASI: use um conversor
   IP→ASI no site até a etapa ASI do Morfeu.
 - No editor do canal, aba **TS, SCTE e legenda**, **Importar da tabela do mux** preenche o
   canal pelo serviço escolhido do backup (perfil ISDB-Tb, para alimentar a Hitachi direto).

@@ -381,3 +381,39 @@ continuidade e a camada B levava mais pacotes que a capacidade do TMCC. Corrigid
 sinal de teste ser fiel (base do H2).
 
 **Suíte após o H1:** 381 testes Rust e 51 web, todos passando; clippy e oxlint sem avisos.
+
+## 11. Re-mux BTS — H2: modulação e camadas (ADR-009)
+
+> **Data:** 2026-12-26 · emulação. Mesmo BTS de teste do H1, agora com PCR no PID 273 (0x0111).
+
+| Item | Resultado | Evidência |
+|---|---|---|
+| Capacidade pela norma bate com o sinal de hoje (A 64 e B 1728 pacotes por quadro) | ✅ | `capacidade_pela_norma_bate_com_o_sinal_de_hoje` |
+| Validação da transmissão (13 segmentos, entrelaçamento do modo, origem, 1SEG) | ✅ | `conferencia_da_transmissao` |
+| Quadro com a capacidade de cada camada e o IIP; IIP gerado e lido de volta | ✅ | `quadro_tem_a_capacidade_de_cada_camada_e_o_iip`, `iip_gerado_e_lido_de_volta` |
+| Mesma transmissão remontada leva todo o conteúdo e o PCR bate | ✅ | `mesma_transmissao_remontada_leva_todo_o_conteudo_e_o_pcr_bate` |
+| Modulação maior cabe; menor descarta e conta | ✅ | `modulacao_maior_cabe_e_menor_descarta_e_avisa` |
+| Camada da entrada vai para outra camada ou fica de fora | ✅ | `camada_da_entrada_pode_ir_para_outra_ou_ficar_de_fora` |
+| NIT com modo, guarda e modulação novos | ✅ | `nit_leva_modo_guarda_e_modulacao_da_transmissao_nova` |
+| Processo em tempo real: saída a 32,5 Mb/s (±5%), B com 2592 posições por quadro (64QAM 3/4), conteúdo de B inteiro e na ordem | ✅ | `transmissao_nova_remonta_o_bts_no_relogio_proprio` |
+| API: validação, TMCC que chega no relatório, recusa `DOES_NOT_FIT` com as taxas, remontagem no ar, `null` volta ao H1 | ✅ | `transmissao_nova_pela_api_valida_confere_capacidade_e_remonta` |
+| Tela: capacidade ao vivo, aviso de excesso, 13 segmentos, copiar o que chega, uso por camada | ✅ | `Remux.test.tsx`, `remuxForm.test.ts`; imagens `44` a `47` (computador e celular) |
+
+**Conferência independente** (exemplo `bts_rebuild`: 40 quadros, B em 64QAM 3/4, canal 22):
+- TSDuck 3.45, `isdbinfo --iip`: modo 3, guarda 1/16, A QPSK 2/3 1 segmento, **B 64QAM 3/4**
+  12 segmentos, C sem uso; atual = próximo; sem erro de continuidade.
+- TSDuck, `tables --brazil`: frequência 521.142.857 Hz, guarda 1/16, modo 8k,
+  `transmission_type_info` 0x2F (A QPSK) e **0x4F (B 64QAM)**.
+- TSDuck, `pcrverify --jitter-max 50` (taxa de 188 bytes equivalente): **1.803 PCR, todos
+  dentro de 50 µs**.
+- Analisador do Chronos: contador TSP 100%, 40 quadros de 4352, paridade confere, IIP com B
+  64QAM e **B a 17,84 Mb/s**, quadro confere, sem erro de continuidade.
+
+**Achados na implementação:** (1) a leitura do UDP esperava dentro das travas e derrubava a
+entrada; (2) sem otimização, a paridade RS de cada pacote não acompanhava 32,5 Mb/s nos
+testes: núcleo e processo passam a compilar otimizados também em desenvolvimento.
+
+**Ponto em aberto:** comparar o arranjo das camadas no quadro e o ponteiro do IIP com uma
+captura do BTS real da Hitachi.
+
+**Suíte após o H2:** 391 testes Rust e 57 web, todos passando; clippy e oxlint sem avisos.

@@ -1,11 +1,23 @@
-//! Processo do re-mux de BTS (ADR-009, H1): recebe o BTS por UDP (multicast ou unicast, com
-//! ou sem RTP), troca a NIT do novo canal com o `morfeu_core::bts::Remux` e envia o BTS por
-//! UDP (com ou sem RTP), 7 pacotes por datagrama, assim que processa: o ritmo é o da entrada.
+//! Processo do re-mux de BTS (ADR-009): recebe o BTS por UDP (multicast ou unicast, com ou
+//! sem RTP) e envia por UDP (com ou sem RTP), 7 pacotes por datagrama.
+//!
+//! - H1 (sem `layout`): troca só a NIT do novo canal e envia assim que processa (o ritmo é o
+//!   da entrada).
+//! - H2 (com `layout`): troca a NIT (com modo, guarda e modulação novos) e remonta o BTS na
+//!   transmissão nova com o `morfeu_core::isdb_frame::Rebuilder`. Uma linha de execução recebe;
+//!   outra envia no relógio próprio (512/63 × 4 Mbit/s), acelerando ou desacelerando até
+//!   100 ppm para seguir o relógio da entrada. Sem entrada, a saída continua (quadros com IIP e
+//!   nulos), para o transmissor não perder o sincronismo.
+//!
 //! Um relatório JSON por segundo sai na saída padrão.
 
 // O carimbo do RTP dá a volta de propósito (32 bits); as contagens de bytes por segundo
 // ficam muito abaixo de 2^52.
-#![allow(clippy::cast_possible_truncation, clippy::cast_precision_loss)]
+#![allow(
+    clippy::cast_possible_truncation,
+    clippy::cast_precision_loss,
+    clippy::cast_possible_wrap
+)]
 
 use std::io::Write as _;
 use std::net::{Ipv4Addr, SocketAddr, ToSocketAddrs, UdpSocket};
@@ -13,9 +25,12 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use morfeu_core::bts::{Remux, BTS};
+use std::sync::Mutex;
+
+use morfeu_core::bts::{layer, pid, Remux, TxParams, BTS, LAYER_IIP, NULL_PID};
+use morfeu_core::isdb_frame::{layer_mbps, layer_name, tmcc_from_iip, Rebuilder, RATE_BPS};
 use morfeu_proto::io::UdpSettings;
-use morfeu_proto::remux::{RemuxConfig, RemuxStats};
+use morfeu_proto::remux::{LayerUse, RemuxConfig, RemuxStats, TmccInfo};
 
 /// Pacotes por datagrama na saída (1428 bytes).
 const PER_DATAGRAM: usize = 7;
@@ -156,85 +171,375 @@ impl Aligner {
     }
 }
 
+/// Envia um trecho em datagramas de 7 pacotes (com RTP, se pedido).
+struct Sender {
+    sock: UdpSocket,
+    dest: SocketAddr,
+    rtp: bool,
+    seq: u16,
+    ssrc: u32,
+    t0: Instant,
+    bytes: u64,
+}
+
+impl Sender {
+    fn send(&mut self, packets: &[u8]) {
+        for chunk in packets.chunks(PER_DATAGRAM * BTS) {
+            let sent = if self.rtp {
+                let ts = (self.t0.elapsed().as_micros() * 9 / 100) as u32;
+                let mut d = Vec::with_capacity(12 + chunk.len());
+                d.extend_from_slice(&[0x80, RTP_MP2T]);
+                d.extend_from_slice(&self.seq.to_be_bytes());
+                d.extend_from_slice(&ts.to_be_bytes());
+                d.extend_from_slice(&self.ssrc.to_be_bytes());
+                d.extend_from_slice(chunk);
+                self.seq = self.seq.wrapping_add(1);
+                self.sock.send_to(&d, self.dest)
+            } else {
+                self.sock.send_to(chunk, self.dest)
+            };
+            if sent.is_ok() {
+                self.bytes += chunk.len() as u64;
+            }
+        }
+    }
+}
+
+/// O que a recepção conta (compartilhado com o relatório).
+#[derive(Debug, Default)]
+struct InputSide {
+    bytes: u64,
+    got: bool,
+    rtp: bool,
+    not_bts: bool,
+    /// Pacotes de conteúdo (sem nulos) por camada da entrada.
+    content: [u64; 3],
+    /// Camadas que aparecem na entrada (mesmo só com nulos).
+    seen: [bool; 3],
+    tmcc: Option<TmccInfo>,
+}
+
+/// Lê um datagrama (sem trava nenhuma: a leitura espera até 100 ms).
+fn recv_one(input: &UdpSocket, buf: &mut [u8]) -> Result<Option<usize>, RemuxError> {
+    match input.recv(buf) {
+        Ok(n) => Ok(Some(n)),
+        Err(e)
+            if matches!(
+                e.kind(),
+                std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
+            ) =>
+        {
+            Ok(None)
+        }
+        Err(e) => Err(RemuxError(format!("entrada: {e}"))),
+    }
+}
+
+/// Trata um datagrama: tira o RTP, alinha, conta por camada, lê o IIP e troca a NIT.
+fn handle(
+    datagram: &[u8],
+    align: &mut Aligner,
+    remux: &mut Remux,
+    side: &mut InputSide,
+) -> Vec<u8> {
+    let (payload, rtp) = strip_rtp(datagram);
+    side.rtp = rtp;
+    side.got = true;
+    let mut packets = align.push(payload);
+    side.not_bts = align.ts188;
+    side.bytes += packets.len() as u64;
+    for p in packets.chunks_exact(BTS) {
+        let l = layer(p);
+        if (1..=3).contains(&l) {
+            side.seen[usize::from(l - 1)] = true;
+            if pid(p) != NULL_PID {
+                side.content[usize::from(l - 1)] += 1;
+            }
+        } else if l == LAYER_IIP {
+            if let Some(t) = tmcc_from_iip(&p[..188]) {
+                side.tmcc = Some(t);
+            }
+        }
+    }
+    remux.process(&mut packets);
+    packets
+}
+
+fn emit(s: &RemuxStats) {
+    if let Ok(l) = serde_json::to_string(s) {
+        let mut o = std::io::stdout().lock();
+        let _ = writeln!(o, "{l}");
+        let _ = o.flush();
+    }
+}
+
+/// Conteúdo que chegou em cada camada desde o último relatório.
+fn input_layers(side: &InputSide, prev: &mut [u64; 3], secs: f64) -> Vec<LayerUse> {
+    let v = (0..3)
+        .filter(|i| side.seen[*i])
+        .map(|i| LayerUse {
+            layer: layer_name(i).into(),
+            in_mbps: mbps(side.content[i] - prev[i], secs),
+            ..LayerUse::default()
+        })
+        .collect();
+    *prev = side.content;
+    v
+}
+
+fn mbps(packets: u64, secs: f64) -> f64 {
+    round2(packets as f64 * 188.0 * 8.0 / secs / 1e6)
+}
+
 /// Roda até `stop` ficar verdadeiro.
 ///
 /// # Errors
-/// Sockets que não abrem.
+/// Sockets que não abrem ou configuração inválida.
 pub fn run(cfg: &RemuxConfig, stop: &Arc<AtomicBool>) -> Result<(), RemuxError> {
     if let Err((f, m)) = morfeu_core::bts::check_patch(&cfg.patch) {
         return Err(RemuxError(format!("{f}: {m}")));
     }
+    if let Some(l) = &cfg.layout {
+        if let Err((f, m)) = morfeu_core::isdb_frame::check_layout(l) {
+            return Err(RemuxError(format!("{f}: {m}")));
+        }
+    }
     let input = open_input(&cfg.input)?;
-    let (out, dest) = open_output(&cfg.output)?;
+    let (sock, dest) = open_output(&cfg.output)?;
+    let sender = Sender {
+        sock,
+        dest,
+        rtp: cfg.output_rtp,
+        seq: 0,
+        ssrc: rand_ssrc(),
+        t0: Instant::now(),
+        bytes: 0,
+    };
+    match &cfg.layout {
+        None => run_light(cfg, stop, &input, sender),
+        Some(_) => run_rebuild(cfg, stop, input, sender),
+    }
+}
+
+/// H1: troca a NIT e envia no ritmo da entrada.
+fn run_light(
+    cfg: &RemuxConfig,
+    stop: &Arc<AtomicBool>,
+    input: &UdpSocket,
+    mut sender: Sender,
+) -> Result<(), RemuxError> {
     let mut remux = Remux::new(cfg.patch.clone());
     let mut align = Aligner::default();
     let mut buf = vec![0u8; 65_536];
-    let (mut seq, ssrc, t0) = (0u16, rand_ssrc(), Instant::now());
-    let mut last_report = Instant::now();
-    let (mut in_bytes, mut out_bytes, mut got, mut rtp_in) = (0u64, 0u64, false, false);
+    let mut side = InputSide::default();
+    let mut last = Instant::now();
+    let mut prev = [0u64; 3];
     while !stop.load(Ordering::SeqCst) {
-        match input.recv(&mut buf) {
-            Ok(n) => {
-                let (payload, rtp) = strip_rtp(&buf[..n]);
-                rtp_in = rtp;
-                got = true;
-                let mut packets = align.push(payload);
-                in_bytes += packets.len() as u64;
-                remux.process(&mut packets);
-                for chunk in packets.chunks(PER_DATAGRAM * BTS) {
-                    let sent = if cfg.output_rtp {
-                        let ts = (t0.elapsed().as_micros() * 9 / 100) as u32;
-                        let mut d = Vec::with_capacity(12 + chunk.len());
-                        d.extend_from_slice(&[0x80, RTP_MP2T]);
-                        d.extend_from_slice(&seq.to_be_bytes());
-                        d.extend_from_slice(&ts.to_be_bytes());
-                        d.extend_from_slice(&ssrc.to_be_bytes());
-                        d.extend_from_slice(chunk);
-                        seq = seq.wrapping_add(1);
-                        out.send_to(&d, dest)
-                    } else {
-                        out.send_to(chunk, dest)
-                    };
-                    if sent.is_ok() {
-                        out_bytes += chunk.len() as u64;
-                    }
-                }
-            }
-            Err(e)
-                if matches!(
-                    e.kind(),
-                    std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
-                ) => {}
-            Err(e) => return Err(RemuxError(format!("entrada: {e}"))),
+        if let Some(n) = recv_one(input, &mut buf)? {
+            let packets = handle(&buf[..n], &mut align, &mut remux, &mut side);
+            sender.send(&packets);
         }
-        if last_report.elapsed() >= Duration::from_secs(1) {
-            let secs = last_report.elapsed().as_secs_f64();
-            let c = remux.counters();
-            let (nin, nout) = remux.nit();
-            let s = RemuxStats {
-                in_mbps: round2(in_bytes as f64 * 8.0 / secs / 1e6),
-                out_mbps: round2(out_bytes as f64 * 8.0 / secs / 1e6),
-                receiving: got,
-                not_bts: align.ts188,
-                input_rtp: rtp_in,
-                packets: c.packets,
-                nit_sections: c.nit_sections,
-                nit_overflow: c.nit_overflow,
-                nit_dropped: c.nit_dropped,
-                parity: c.parity,
-                nit_in: nin.cloned(),
-                nit_out: nout.cloned(),
-            };
-            if let Ok(l) = serde_json::to_string(&s) {
-                let mut o = std::io::stdout().lock();
-                let _ = writeln!(o, "{l}");
-                let _ = o.flush();
-            }
-            (in_bytes, out_bytes, got) = (0, 0, false);
-            last_report = Instant::now();
+        if last.elapsed() >= Duration::from_secs(1) {
+            let secs = last.elapsed().as_secs_f64();
+            let layers = input_layers(&side, &mut prev, secs);
+            emit(&stats(
+                &remux,
+                &side,
+                secs,
+                sender.bytes,
+                (layers.clone(), layers),
+                false,
+            ));
+            (side.bytes, side.got, sender.bytes) = (0, false, 0);
+            last = Instant::now();
         }
     }
     Ok(())
+}
+
+fn stats(
+    remux: &Remux,
+    side: &InputSide,
+    secs: f64,
+    out_bytes: u64,
+    layers: (Vec<LayerUse>, Vec<LayerUse>),
+    rebuilt: bool,
+) -> RemuxStats {
+    let (input_layers, layers) = layers;
+    let c = remux.counters();
+    let (nin, nout) = remux.nit();
+    RemuxStats {
+        in_mbps: round2(side.bytes as f64 * 8.0 / secs / 1e6),
+        out_mbps: round2(out_bytes as f64 * 8.0 / secs / 1e6),
+        receiving: side.got,
+        not_bts: side.not_bts,
+        input_rtp: side.rtp,
+        packets: c.packets,
+        nit_sections: c.nit_sections,
+        nit_overflow: c.nit_overflow,
+        nit_dropped: c.nit_dropped,
+        parity: c.parity,
+        nit_in: nin.cloned(),
+        nit_out: nout.cloned(),
+        tmcc_in: side.tmcc.clone(),
+        input_layers,
+        layers,
+        rebuilt,
+    }
+}
+
+/// Máximo de correção do relógio da saída para seguir a entrada.
+const MAX_PPM: f64 = 100e-6;
+
+/// H2: remonta o BTS na transmissão nova e envia no relógio próprio.
+fn run_rebuild(
+    cfg: &RemuxConfig,
+    stop: &Arc<AtomicBool>,
+    input: UdpSocket,
+    mut sender: Sender,
+) -> Result<(), RemuxError> {
+    let layout = cfg
+        .layout
+        .clone()
+        .unwrap_or_else(morfeu_core::isdb_frame::hitachi_layout);
+    let rb = Arc::new(Mutex::new(Rebuilder::new(layout.clone(), true)));
+    let remux = Arc::new(Mutex::new(Remux::with_tx(
+        cfg.patch.clone(),
+        Some(TxParams::from_layout(&layout)),
+    )));
+    let side = Arc::new(Mutex::new(InputSide::default()));
+    let failed: Arc<Mutex<Option<RemuxError>>> = Arc::default();
+    let n = { lock(&rb).slots_per_frame() } as i64;
+    // um quadro de folga entre a entrada e a saída
+    let target_lag = n;
+    let rx = {
+        let (rb, remux, side, failed, stop) = (
+            Arc::clone(&rb),
+            Arc::clone(&remux),
+            Arc::clone(&side),
+            Arc::clone(&failed),
+            Arc::clone(stop),
+        );
+        std::thread::spawn(move || {
+            let mut align = Aligner::default();
+            let mut buf = vec![0u8; 65_536];
+            while !stop.load(Ordering::SeqCst) {
+                match recv_one(&input, &mut buf) {
+                    Ok(Some(n)) => {
+                        let p = {
+                            let mut r = lock(&remux);
+                            let mut s = lock(&side);
+                            handle(&buf[..n], &mut align, &mut r, &mut s)
+                        };
+                        lock(&rb).feed(&p);
+                    }
+                    Ok(None) => {}
+                    Err(e) => {
+                        *lock(&failed) = Some(e);
+                        stop.store(true, Ordering::SeqCst);
+                    }
+                }
+            }
+        })
+    };
+    let period = (PER_DATAGRAM * BTS * 8) as f64 / RATE_BPS;
+    let start = Instant::now();
+    // espera a folga (ou 2 s: sem entrada, a saída sai assim mesmo, com nulos)
+    while !stop.load(Ordering::SeqCst)
+        && lock(&rb).lag() < target_lag
+        && start.elapsed() < Duration::from_secs(2)
+    {
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    let mut next = Instant::now();
+    let mut last = Instant::now();
+    let mut chunk = vec![0u8; PER_DATAGRAM * BTS];
+    let mut prev = Prev::default();
+    while !stop.load(Ordering::SeqCst) {
+        let lag = {
+            let mut r = lock(&rb);
+            for k in 0..PER_DATAGRAM {
+                chunk[k * BTS..(k + 1) * BTS].copy_from_slice(&r.next_slot());
+            }
+            let lag = r.lag();
+            // a entrada sumiu e voltou (ou adiantou demais): recomeça com um quadro de folga
+            if lag > 4 * n || (lag < -n && r.queued() > 0) {
+                r.resync(target_lag);
+            }
+            lag
+        };
+        sender.send(&chunk);
+        // relógio da saída segue o da entrada: mais distância, envia um pouco mais rápido
+        let adj = ((lag - target_lag) as f64 / n as f64 * MAX_PPM).clamp(-MAX_PPM, MAX_PPM);
+        next += Duration::from_secs_f64(period / (1.0 + adj));
+        let now = Instant::now();
+        if next > now {
+            std::thread::sleep(next - now);
+        } else if now - next > Duration::from_millis(200) {
+            next = now; // atrasou demais (máquina parada): não manda rajada
+        }
+        if last.elapsed() >= Duration::from_secs(1) {
+            let secs = last.elapsed().as_secs_f64();
+            report(
+                &layout,
+                &lock(&rb),
+                &lock(&remux),
+                &mut lock(&side),
+                &mut sender,
+                &mut prev,
+                secs,
+            );
+            last = Instant::now();
+        }
+    }
+    let _ = rx.join();
+    let err = lock(&failed).take();
+    err.map_or(Ok(()), Err)
+}
+
+/// Contadores do relatório anterior (para as taxas do segundo que passou).
+#[derive(Default)]
+struct Prev {
+    input: [u64; 3],
+    sent: [u64; 3],
+    dropped: [u64; 3],
+}
+
+/// Relatório da remontagem: o que chega, a capacidade e o que sai em cada camada.
+fn report(
+    layout: &morfeu_proto::remux::Layout,
+    r: &Rebuilder,
+    rm: &Remux,
+    s: &mut InputSide,
+    sender: &mut Sender,
+    prev: &mut Prev,
+    secs: f64,
+) {
+    let counts = *r.counts();
+    let mut layers = Vec::new();
+    for (i, x) in layout.layers.iter().enumerate() {
+        let src = x
+            .source
+            .as_deref()
+            .and_then(|v| ["A", "B", "C"].iter().position(|n| *n == v));
+        let in_now = src.map_or(0, |k| s.content[k] - prev.input[k]);
+        layers.push(LayerUse {
+            layer: layer_name(i).into(),
+            in_mbps: mbps(in_now, secs),
+            capacity_mbps: Some(round2(layer_mbps(layout.mode, layout.guard, x))),
+            out_mbps: Some(mbps(counts[i].sent - prev.sent[i], secs)),
+            dropped: counts[i].dropped - prev.dropped[i],
+        });
+        prev.sent[i] = counts[i].sent;
+        prev.dropped[i] = counts[i].dropped;
+    }
+    let inl = input_layers(s, &mut prev.input, secs);
+    emit(&stats(rm, s, secs, sender.bytes, (inl, layers), true));
+    (s.bytes, s.got, sender.bytes) = (0, false, 0);
+}
+
+fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
 fn round2(x: f64) -> f64 {

@@ -91,4 +91,93 @@ describe("Re-mux BTS", () => {
       patch: { channel: 22, area_code: 1802 },
     });
   });
+
+  it("edita a transmissão: capacidade ao vivo, aviso de excesso e copiar o que chega", async () => {
+    const tmcc = {
+      mode: 3,
+      guard: "1/16",
+      partial: true,
+      layers: [
+        { segments: 1, modulation: "QPSK", code_rate: "2/3", interleaving: 2 },
+        { segments: 12, modulation: "16QAM", code_rate: "3/4", interleaving: 2 },
+      ],
+    };
+    const r = {
+      ...remux,
+      status: {
+        ...remux.status,
+        stats: {
+          ...remux.status.stats,
+          tmcc_in: tmcc,
+          input_layers: [
+            { layer: "A", in_mbps: 0.3, dropped: 0 },
+            { layer: "B", in_mbps: 8.93, dropped: 0 },
+          ],
+        },
+      },
+    };
+    const calls = mockApi((m, p) =>
+      p === "remuxes" && m === "GET"
+        ? { json: { items: [r] } }
+        : p === "remuxes/r1" && m === "PATCH"
+          ? { json: r }
+          : undefined,
+    );
+    renderAt(<RemuxPage />, { perms: ["preset.write"] });
+    fireEvent.click(await screen.findByRole("button", { name: "Editar" }));
+    fireEvent.click(screen.getByLabelText("Mudar modulação e camadas"));
+    expect(screen.getByText(/Leva 11,9 Mbit\/s · a camada B chega com 8,93/)).toBeInTheDocument();
+    const mods = screen.getAllByLabelText("Modulação");
+    fireEvent.change(mods[1], { target: { value: "QPSK" } });
+    fireEvent.change(screen.getAllByLabelText("Código (FEC)")[1], { target: { value: "1/2" } });
+    expect(screen.getByText(/o excesso seria descartado/)).toBeInTheDocument();
+    fireEvent.change(screen.getAllByLabelText("Segmentos")[1], { target: { value: "11" } });
+    expect(screen.getByText(/12 de 13 segmentos/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Copiar a transmissão que está chegando" }));
+    expect(screen.getByText(/13 de 13 segmentos/)).toBeInTheDocument();
+    fireEvent.change(screen.getAllByLabelText("Modulação")[1], { target: { value: "64QAM" } });
+    expect(screen.getByText(/Leva 17,84 Mbit\/s/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Salvar" }));
+    await waitFor(() => expect(calls.some((c) => c.method === "PATCH")).toBe(true));
+    const body = calls.find((c) => c.method === "PATCH")!.body as { layout: typeof tmcc };
+    expect(body.layout.layers[1]).toEqual({
+      segments: 12,
+      modulation: "64QAM",
+      code_rate: "3/4",
+      interleaving: 2,
+      source: "B",
+    });
+  });
+
+  it("no ar remontando, mostra o uso de cada camada", async () => {
+    const layout = {
+      mode: 3,
+      guard: "1/16",
+      partial: true,
+      layers: [
+        { segments: 1, modulation: "QPSK", code_rate: "2/3", interleaving: 2, source: "A" },
+        { segments: 12, modulation: "64QAM", code_rate: "3/4", interleaving: 2, source: "B" },
+      ],
+    };
+    const r = {
+      ...remux,
+      layout,
+      capacity_mbps: [0.44, 17.84],
+      status: {
+        ...remux.status,
+        stats: {
+          ...remux.status.stats,
+          rebuilt: true,
+          layers: [
+            { layer: "A", in_mbps: 0, capacity_mbps: 0.44, out_mbps: 0, dropped: 0 },
+            { layer: "B", in_mbps: 8.93, capacity_mbps: 17.84, out_mbps: 8.93, dropped: 0 },
+          ],
+        },
+      },
+    };
+    mockApi((m, p) => (p === "remuxes" && m === "GET" ? { json: { items: [r] } } : undefined));
+    renderAt(<RemuxPage />, { perms: [] });
+    expect(await screen.findByText("17,84")).toBeInTheDocument();
+    expect(screen.getByText("12 seg · 64QAM 3/4 · TI 2")).toBeInTheDocument();
+  });
 });

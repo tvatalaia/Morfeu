@@ -121,6 +121,34 @@ segmentos, a capacidade de cada camada muda e o BTS é remontado:
 - NIT com modo, guarda e `transmission_type_info` novos;
 - saída com relógio próprio a 512/63 × 4 Mb/s (≈ 32,5079 Mb/s).
 
+### Como ficou (entregue em 2026-12-26)
+- **Configuração:** `layout` no re-mux (modo, guarda, recepção parcial e, por camada,
+  segmentos, modulação, FEC, entrelaçamento e `source`: de qual camada da entrada vem o
+  conteúdo; sem `source`, a camada sai só com nulos). Sem `layout`, continua o H1.
+  Validação (`isdb_frame::check_layout`): 1 a 3 camadas, soma de 13 segmentos, entrelaçamento
+  válido no modo, cada camada de origem usada uma vez, recepção parcial ⇒ A com 1 segmento.
+- **Capacidade** (ABNT NBR 15601): pacotes por segmento por quadro no modo 1 (QPSK/DQPSK
+  12-16-18-20-21, 16QAM 24-32-36-40-42, 64QAM 36-48-54-60-63 para FEC 1/2 a 7/8), dobrando a
+  cada modo. Hoje: A 0,441 Mb/s e B 11,895 Mb/s; B em 64QAM 3/4 leva 17,84 Mb/s.
+- **Arranjo do quadro:** IIP na posição 0; o j-ésimo pacote de cada camada em (j+1)·N/k
+  (N posições no quadro, k pacotes da camada), colisão vai para a próxima livre; o resto é
+  nulo de camada 0. Cada camada tem fila de até um quadro; o que passa disso é descartado e
+  contado (`dropped`).
+- **PCR:** reescrito pela posição nova: correção = (posição de saída − posição de entrada −
+  base) × 1355,484375 (ticks de 27 MHz por posição), com a base fixada no primeiro PCR.
+- **Relógio:** uma linha de execução recebe e outra envia 7 posições por datagrama a cada
+  7 × 1632 / 32.507.936 s, com prazos absolutos. Para seguir o relógio do mux, o envio
+  acelera ou desacelera até 100 ppm conforme a distância entre entrada e saída (alvo: um
+  quadro). Sem entrada, a saída continua (quadros com IIP e nulos), para o transmissor não
+  perder o sincronismo; se a entrada some e volta, a saída se realinha sozinha.
+- **NIT:** além do H1, o descritor 0xFA leva o modo e a guarda novos e o 0xCD a modulação nova
+  de cada tipo de transmissão.
+- **API:** com o re-mux no ar, um `layout` em que o conteúdo que chega numa camada não cabe
+  na camada nova é recusado com 422 `DOES_NOT_FIT` (com as taxas).
+- **Ponto em aberto:** o arranjo exato e o ponteiro do IIP do equipamento real não são
+  conhecidos. O receptor/transmissor aceita o arranjo uniforme, mas a comparação com uma
+  captura do BTS real da Hitachi fecha a dúvida antes do campo (H5).
+
 ## 6. Como se confere
 - Testes de unidade com BTS gerado no teste: quadros, camadas, IIP, NIT e paridade.
 - TSDuck: `tsp -I file --format RS204 … -P isdbinfo` e `tstables --brazil` na saída.
@@ -134,7 +162,7 @@ segmentos, a capacidade de cada camada muda e o BTS é remontado:
 |---|---|
 | H0 | Este documento e o ADR-009 |
 | H1 | Re-mux leve: NIT do novo canal (canal, área, canal virtual, nomes), saída BTS por IP, tela no painel |
-| H2 | Re-mux completo: modulação, camadas, IIP, PCR, relógio próprio |
+| H2 | Re-mux completo: modulação, camadas, IIP, PCR, relógio próprio (**entregue**) |
 | H3 | SRT, alarmes, Chronos monitorando a saída |
 | H4 | ASI de entrada e saída (placa DekTec ou similar): **necessário** para o Teletronix TE7040H, que só recebe BTS por ASI |
 | H5 | Teste em campo com o transmissor da retransmissora (Teletronix TE7040H, entrada ASI) |

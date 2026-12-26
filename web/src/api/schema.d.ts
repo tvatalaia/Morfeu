@@ -1467,7 +1467,10 @@ export interface paths {
         };
         options?: never;
         head?: never;
-        /** Alterar (exige If-Match); no ar, o processo reinicia */
+        /**
+         * Alterar (exige If-Match); no ar, o processo reinicia
+         * @description Com o re-mux no ar, uma transmissão nova (`layout`) que não leva o conteúdo que chega numa camada de origem é recusada com 422 `DOES_NOT_FIT` (com `in_mbps` e `capacity_mbps`). `layout: null` volta a só trocar a NIT.
+         */
         patch: {
             parameters: {
                 query?: never;
@@ -1485,6 +1488,7 @@ export interface paths {
                         output?: components["schemas"]["UdpTarget"];
                         output_rtp?: boolean;
                         patch?: components["schemas"]["NitPatch"];
+                        layout?: components["schemas"]["RemuxLayout"] | null;
                     };
                 };
             };
@@ -2380,12 +2384,44 @@ export interface components {
             ts_name?: string;
             network_name?: string;
         };
+        RemuxLayer: {
+            segments: number;
+            /** @enum {string} */
+            modulation: "DQPSK" | "QPSK" | "16QAM" | "64QAM";
+            /** @enum {string} */
+            code_rate: "1/2" | "2/3" | "3/4" | "5/6" | "7/8";
+            /** @description Modo 1: 0/4/8/16; modo 2: 0/2/4/8; modo 3: 0/1/2/4 */
+            interleaving: number;
+            /**
+             * @description Camada da entrada cujo conteúdo esta leva (ausente = só nulos)
+             * @enum {string}
+             */
+            source?: "A" | "B" | "C";
+        };
+        /** @description Transmissão nova (H2). As camadas somam 13 segmentos; com recepção parcial, A tem 1. */
+        RemuxLayout: {
+            /** @enum {integer} */
+            mode: 1 | 2 | 3;
+            /** @enum {string} */
+            guard: "1/4" | "1/8" | "1/16" | "1/32";
+            partial: boolean;
+            layers: components["schemas"]["RemuxLayer"][];
+        };
+        LayerUse: {
+            layer: string;
+            in_mbps: number;
+            capacity_mbps?: number;
+            out_mbps?: number;
+            dropped: number;
+        };
         RemuxIn: {
             name: string;
             input: components["schemas"]["UdpTarget"];
             output: components["schemas"]["UdpTarget"];
             output_rtp?: boolean;
             patch?: components["schemas"]["NitPatch"];
+            /** @description Transmissão nova; ausente ou null = só troca a NIT (H1) */
+            layout?: components["schemas"]["RemuxLayout"] | null;
         };
         Remux: {
             id: string;
@@ -2396,6 +2432,9 @@ export interface components {
             patch: components["schemas"]["NitPatch"];
             /** @description Frequência do canal físico pedido */
             frequency_hz?: number | null;
+            layout?: components["schemas"]["RemuxLayout"] | null;
+            /** @description Capacidade de cada camada da transmissão nova */
+            capacity_mbps?: number[] | null;
             /** @enum {string} */
             desired_state: "running" | "stopped";
             version: number;
@@ -2419,6 +2458,12 @@ export interface components {
                     parity?: boolean;
                     nit_in?: components["schemas"]["NitInfo"];
                     nit_out?: components["schemas"]["NitInfo"];
+                    tmcc_in?: components["schemas"]["RemuxLayout"];
+                    /** @description Conteúdo (sem nulos) que chega em cada camada */
+                    input_layers?: components["schemas"]["LayerUse"][];
+                    /** @description Uso de cada camada (na remontagem, com capacidade e saída) */
+                    layers?: components["schemas"]["LayerUse"][];
+                    rebuilt?: boolean;
                 };
             };
         };

@@ -293,10 +293,44 @@ pub fn nit_info(sec: &[u8]) -> Option<NitInfo> {
     Some(info)
 }
 
+/// Parâmetros da transmissão nova que a NIT repete (H2).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TxParams {
+    /// Código do intervalo de guarda (0 1/32, 1 1/16, 2 1/8, 3 1/4).
+    pub guard: u8,
+    /// Código do modo no descritor de entrega terrestre (0 modo 1, 1 modo 2, 2 modo 3).
+    pub mode: u8,
+    /// Modulação de cada camada no `transmission_type_info` (bits 5–4), A, B e C.
+    pub modulation: [Option<u8>; 3],
+}
+
+impl TxParams {
+    /// A partir da transmissão nova.
+    #[must_use]
+    pub fn from_layout(l: &crate::isdb_frame::Layout) -> Self {
+        let mut modulation = [None; 3];
+        for (i, x) in l.layers.iter().enumerate().take(3) {
+            modulation[i] = Some(crate::isdb_frame::ts_info_modulation(x.modulation));
+        }
+        Self {
+            guard: crate::isdb_frame::guard_code(l.guard),
+            mode: l.mode.clamp(1, 3) - 1,
+            modulation,
+        }
+    }
+}
+
 /// Reescreve uma seção da NIT com os campos do novo canal (CRC novo). `None` se não for NIT
 /// válida.
 #[must_use]
 pub fn rewrite_nit(sec: &[u8], patch: &NitPatch) -> Option<Vec<u8>> {
+    rewrite_nit_tx(sec, patch, None)
+}
+
+/// O mesmo, com a transmissão nova (modo, guarda e modulação de cada camada).
+#[must_use]
+#[allow(clippy::many_single_char_names)]
+pub fn rewrite_nit_tx(sec: &[u8], patch: &NitPatch, tx: Option<&TxParams>) -> Option<Vec<u8>> {
     nit_info(sec)?;
     let end = sec.len() - 4;
     let mut out = sec[..8].to_vec();
@@ -327,6 +361,9 @@ pub fn rewrite_nit(sec: &[u8], patch: &NitPatch) -> Option<Vec<u8>> {
                         b[0] = (a >> 4) as u8;
                         b[1] = ((a as u8 & 0x0F) << 4) | (b[1] & 0x0F);
                     }
+                    if let Some(t) = tx {
+                        b[1] = (b[1] & 0xF0) | ((t.guard & 3) << 2) | (t.mode & 3);
+                    }
                     match patch.channel.and_then(channel_frequency_units) {
                         // a retransmissora tem uma frequência só
                         Some(units) => b.extend_from_slice(&units.to_be_bytes()),
@@ -346,7 +383,20 @@ pub fn rewrite_nit(sec: &[u8], patch: &NitPatch) -> Option<Vec<u8>> {
                         ((name.len() as u8) << 2) | (body[1] & 0x03),
                     ];
                     b.extend_from_slice(name);
-                    b.extend_from_slice(&body[2 + n..]);
+                    let mut rest = body[2 + n..].to_vec();
+                    if let Some(t) = tx {
+                        // tipos de transmissão: tipo (bits 7-6: a, b, c = camadas A, B, C) e
+                        // modulação (bits 5-4); depois, os serviços daquele tipo
+                        let mut k = 0;
+                        while k + 2 <= rest.len() {
+                            let layer = usize::from(rest[k] >> 6);
+                            if let Some(Some(m)) = t.modulation.get(layer) {
+                                rest[k] = (rest[k] & 0xCF) | ((m & 3) << 4);
+                            }
+                            k += 2 + 2 * usize::from(rest[k + 1]);
+                        }
+                    }
+                    b.extend_from_slice(&rest);
                     push_descriptor(&mut d, 0xCD, &b);
                 }
                 _ => push_descriptor(&mut d, tag, body),
@@ -405,6 +455,7 @@ pub struct Remux {
     /// NIT da entrada e da saída (última lida).
     original: Option<NitInfo>,
     rewritten: Option<NitInfo>,
+    tx: Option<TxParams>,
 }
 
 const QUEUE_MAX: usize = 16;
@@ -421,7 +472,14 @@ impl Remux {
     /// Novo re-mux.
     #[must_use]
     pub fn new(patch: NitPatch) -> Self {
+        Self::with_tx(patch, None)
+    }
+
+    /// Novo re-mux que também põe na NIT a transmissão nova (H2).
+    #[must_use]
+    pub fn with_tx(patch: NitPatch, tx: Option<TxParams>) -> Self {
         Self {
+            tx,
             patch,
             counters: RemuxCounters::default(),
             asm: Vec::new(),
@@ -528,7 +586,7 @@ impl Remux {
         if let Some(info) = nit_info(&sec) {
             self.original = Some(info);
             if !queued {
-                if let Some(r) = rewrite_nit(&sec, &self.patch) {
+                if let Some(r) = rewrite_nit_tx(&sec, &self.patch, self.tx.as_ref()) {
                     self.rewritten = nit_info(&r);
                     self.cache.insert((sec[6], (sec[5] >> 1) & 0x1F), r.clone());
                     self.enqueue(r);
@@ -628,7 +686,7 @@ pub fn test_signal(frames: usize, with_parity: bool) -> Vec<u8> {
     nit_payload.extend_from_slice(&nit);
     let iip = test_iip();
     let mut iip_cc = 0u8;
-    for _ in 0..frames {
+    for frame in 0..frames {
         let (mut acc_a, mut acc_b, mut nb) = (0usize, 0usize, 0usize);
         for i in 0..PER_FRAME {
             acc_a += A_PER_FRAME;
@@ -665,6 +723,10 @@ pub fn test_signal(frames: usize, with_parity: bool) -> Vec<u8> {
                             true,
                         ),
                     ),
+                    _ if nb % 40 == 1 => (
+                        2,
+                        with_pcr(ts(273, &[0xAA; 184], false), frame * PER_FRAME + i),
+                    ),
                     _ => (
                         2,
                         ts(
@@ -694,6 +756,22 @@ pub fn test_signal(frames: usize, with_parity: bool) -> Vec<u8> {
         }
     }
     out
+}
+
+/// Põe no pacote um PCR igual ao relógio da posição `slot` no BTS (sinal de teste).
+fn with_pcr(mut p: [u8; 188], slot: usize) -> [u8; 188] {
+    let v = (slot as u128 * 2_776_032 / 2048) % ((1u128 << 33) * 300);
+    let (b, e) = ((v / 300) as u64, (v % 300) as u64);
+    p[3] = (p[3] & 0x0F) | 0x30;
+    p[4] = 7;
+    p[5] = 0x10;
+    p[6] = (b >> 25) as u8;
+    p[7] = (b >> 17) as u8;
+    p[8] = (b >> 9) as u8;
+    p[9] = (b >> 1) as u8;
+    p[10] = (((b & 1) as u8) << 7) | 0x7E | ((e >> 8) as u8 & 1);
+    p[11] = e as u8;
+    p
 }
 
 /// A NIT do backup da Hitachi (versão 8, Network ID 2305, canal 35, área 1803).
@@ -1032,5 +1110,21 @@ mod tests {
         assert_eq!(layer(p[0]), LAYER_IIP);
         assert_eq!(crc32_mpeg(&p[0][6..26]), 0, "CRC do IIP");
         assert!(p.iter().all(|x| parity_ok(x)));
+    }
+
+    #[test]
+    fn nit_leva_modo_guarda_e_modulacao_da_transmissao_nova() {
+        let mut l = crate::isdb_frame::hitachi_layout();
+        l.guard = crate::isdb_frame::Guard::G1_8;
+        l.layers[1].modulation = crate::isdb_frame::Modulation::Qam64;
+        let tx = TxParams::from_layout(&l);
+        let r = rewrite_nit_tx(&hitachi_nit(), &NitPatch::default(), Some(&tx)).unwrap();
+        let fa = r.windows(2).position(|w| w == [0xFA, 4]).unwrap();
+        assert_eq!(r[fa + 3] & 0x0F, (2 << 2) | 2, "guarda 1/8, modo 3");
+        // A continua QPSK (0x2F); B vira 64QAM (0x5F -> 0x4F)
+        assert!(r
+            .windows(8)
+            .any(|w| w == [0x2F, 1, 0x20, 0x38, 0x4F, 1, 0x20, 0x20]));
+        assert_eq!(nit_info(&r).unwrap().channel, Some(35));
     }
 }

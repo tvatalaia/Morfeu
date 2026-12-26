@@ -3,13 +3,17 @@
 //! H1: recebe o BTS do mux da emissora por UDP e entrega o mesmo BTS com a NIT do novo canal
 //! (canal físico, código de área, canal virtual, nome do TS e da rede), sem mexer em camadas,
 //! contador nem posição dos pacotes. O processo é o `morfeu-worker remux`, filho da API.
+//!
+//! H2 (`layout`): além da NIT, monta a transmissão nova (modo, guarda, camadas com modulação,
+//! FEC, entrelaçamento e de qual camada da entrada vem o conteúdo), com IIP, PCR e relógio
+//! próprios.
 
 use axum::extract::{Path, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::IntoResponse;
 use axum::Json;
 use morfeu_proto::io::UdpSettings;
-use morfeu_proto::remux::{NitPatch, RemuxConfig, REMUX_CONFIG_VERSION};
+use morfeu_proto::remux::{Layout, NitPatch, RemuxConfig, REMUX_CONFIG_VERSION};
 use serde::Deserialize;
 use serde_json::{json, Value};
 
@@ -29,6 +33,7 @@ struct Row {
     output: String,
     output_rtp: i64,
     patch: String,
+    layout: Option<String>,
     desired_state: String,
     version: i64,
     created_at: String,
@@ -45,6 +50,11 @@ impl Row {
     fn patch(&self) -> NitPatch {
         serde_json::from_str(&self.patch).unwrap_or_default()
     }
+    fn layout(&self) -> Option<Layout> {
+        self.layout
+            .as_deref()
+            .and_then(|l| serde_json::from_str(l).ok())
+    }
 }
 
 fn empty_udp() -> UdpSettings {
@@ -58,7 +68,7 @@ fn empty_udp() -> UdpSettings {
 
 async fn load(st: &AppState, id: &str) -> Result<Option<Row>, sqlx::Error> {
     sqlx::query_as(
-        "SELECT id, name, input, output, output_rtp, patch, desired_state, version, created_at, updated_at
+        "SELECT id, name, input, output, output_rtp, patch, layout, desired_state, version, created_at, updated_at
          FROM remux WHERE id = ? AND deleted_at IS NULL",
     )
     .bind(id)
@@ -68,9 +78,19 @@ async fn load(st: &AppState, id: &str) -> Result<Option<Row>, sqlx::Error> {
 
 fn view(st: &AppState, r: &Row) -> Value {
     let patch = r.patch();
+    let layout = r.layout();
+    let capacity: Option<Vec<f64>> = layout.as_ref().map(|l| {
+        l.layers
+            .iter()
+            .map(|x| {
+                (morfeu_core::isdb_frame::layer_mbps(l.mode, l.guard, x) * 100.0).round() / 100.0
+            })
+            .collect()
+    });
     json!({
         "id": r.id, "name": r.name, "input": r.input(), "output": r.output(),
         "output_rtp": r.output_rtp != 0, "patch": patch,
+        "layout": layout, "capacity_mbps": capacity,
         "frequency_hz": patch.channel.and_then(morfeu_core::bts::channel_frequency_hz),
         "desired_state": r.desired_state, "version": r.version,
         "created_at": r.created_at, "updated_at": r.updated_at,
@@ -86,6 +106,7 @@ fn process_config(r: &Row) -> RemuxConfig {
         output: r.output(),
         output_rtp: r.output_rtp != 0,
         patch: r.patch(),
+        layout: r.layout(),
     }
 }
 
@@ -105,6 +126,7 @@ fn check_all(
     input: &UdpSettings,
     output: &UdpSettings,
     patch: &NitPatch,
+    layout: Option<&Layout>,
 ) -> Result<(), ApiError> {
     if name.trim().is_empty() || name.chars().count() > 64 {
         return Err(ApiError::field(
@@ -123,7 +145,47 @@ fn check_all(
         ));
     }
     morfeu_core::bts::check_patch(patch)
-        .map_err(|(f, m)| ApiError::field(&format!("patch.{f}"), "INVALID_VALUE", m))
+        .map_err(|(f, m)| ApiError::field(&format!("patch.{f}"), "INVALID_VALUE", m))?;
+    if let Some(l) = layout {
+        morfeu_core::isdb_frame::check_layout(l)
+            .map_err(|(f, m)| ApiError::field(&f, "INVALID_VALUE", m))?;
+    }
+    Ok(())
+}
+
+/// Com o re-mux no ar, recusa a transmissão nova se o que chega numa camada de origem não cabe
+/// na camada de destino (o excesso seria descartado no ar).
+fn check_fits(st: &AppState, id: &str, layout: &Layout) -> Result<(), ApiError> {
+    let Some(stats) = st.remuxes.status(id).stats else {
+        return Ok(());
+    };
+    for (i, x) in layout.layers.iter().enumerate() {
+        let Some(src) = x.source.as_deref() else {
+            continue;
+        };
+        let Some(rate) = stats
+            .input_layers
+            .iter()
+            .find(|u| u.layer == src)
+            .map(|u| u.in_mbps)
+        else {
+            continue;
+        };
+        let cap = morfeu_core::isdb_frame::layer_mbps(layout.mode, layout.guard, x);
+        if rate > cap {
+            return Err(ApiError::field(
+                &format!("layout.layers[{i}]"),
+                "DOES_NOT_FIT",
+                format!(
+                    "A camada {src} chega com {rate:.2} Mbit/s e a camada {} nova leva {cap:.2} Mbit/s: o excesso seria descartado",
+                    morfeu_core::isdb_frame::layer_name(i)
+                ),
+            )
+            .with("in_mbps", rate)
+            .with("capacity_mbps", (cap * 100.0).round() / 100.0));
+        }
+    }
+    Ok(())
 }
 
 /// Corpo de criação.
@@ -137,6 +199,18 @@ pub struct CreateRemux {
     output_rtp: bool,
     #[serde(default)]
     patch: NitPatch,
+    #[serde(default)]
+    layout: Option<Layout>,
+}
+
+/// Distingue "não mandou" (`None`) de "mandou null" (`Some(None)`, volta ao H1).
+#[allow(clippy::option_option)] // os três casos do JSON: ausente, null e valor
+fn present<'de, D, T>(d: D) -> Result<Option<Option<T>>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: Deserialize<'de>,
+{
+    Option::<T>::deserialize(d).map(Some)
 }
 
 /// Corpo de alteração (exige `If-Match`).
@@ -153,6 +227,9 @@ pub struct PatchRemux {
     output_rtp: Option<bool>,
     #[serde(default)]
     patch: Option<NitPatch>,
+    #[serde(default, deserialize_with = "present")]
+    #[allow(clippy::option_option)] // ausente = mantém; null = volta a só trocar a NIT
+    layout: Option<Option<Layout>>,
 }
 
 fn unique(e: sqlx::Error) -> ApiError {
@@ -168,7 +245,7 @@ fn unique(e: sqlx::Error) -> ApiError {
 pub async fn list(State(st): State<AppState>, p: Principal) -> ApiResult<Json<Value>> {
     p.require(Permission::ChannelRead)?;
     let rows: Vec<Row> = sqlx::query_as(
-        "SELECT id, name, input, output, output_rtp, patch, desired_state, version, created_at, updated_at
+        "SELECT id, name, input, output, output_rtp, patch, layout, desired_state, version, created_at, updated_at
          FROM remux WHERE deleted_at IS NULL ORDER BY name",
     )
     .fetch_all(&st.db)
@@ -196,15 +273,15 @@ pub async fn create(
     JsonBody(b): JsonBody<CreateRemux>,
 ) -> ApiResult<impl IntoResponse> {
     p.require(Permission::PresetWrite)?;
-    check_all(&b.name, &b.input, &b.output, &b.patch)?;
+    check_all(&b.name, &b.input, &b.output, &b.patch, b.layout.as_ref())?;
     let id = new_id();
     let now = st.now_iso();
     {
         let _g = st.write_lock.lock().await;
         let mut tx = st.db.begin().await?;
         sqlx::query(
-            "INSERT INTO remux (id, name, input, output, output_rtp, patch, created_by, created_at, updated_at)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            "INSERT INTO remux (id, name, input, output, output_rtp, patch, layout, created_by, created_at, updated_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         )
         .bind(&id)
         .bind(b.name.trim())
@@ -212,6 +289,7 @@ pub async fn create(
         .bind(serde_json::to_string(&b.output).unwrap_or_default())
         .bind(i64::from(b.output_rtp))
         .bind(serde_json::to_string(&b.patch).unwrap_or_default())
+        .bind(b.layout.as_ref().and_then(|l| serde_json::to_string(l).ok()))
         .bind((p.via == crate::principal::Via::Session).then(|| p.id.clone()))
         .bind(&now)
         .bind(&now)
@@ -229,7 +307,7 @@ pub async fn create(
                 before: None,
                 after: Some(
                     json!({"name": b.name.trim(), "input": b.input, "output": b.output,
-                                   "output_rtp": b.output_rtp, "patch": b.patch}),
+                                   "output_rtp": b.output_rtp, "patch": b.patch, "layout": b.layout}),
                 ),
             },
         )
@@ -259,13 +337,17 @@ pub async fn patch(
     let output = b.output.clone().unwrap_or_else(|| cur.output());
     let patch = b.patch.clone().unwrap_or_else(|| cur.patch());
     let rtp = b.output_rtp.unwrap_or(cur.output_rtp != 0);
-    check_all(&name, &input, &output, &patch)?;
+    let layout = b.layout.clone().unwrap_or_else(|| cur.layout());
+    check_all(&name, &input, &output, &patch, layout.as_ref())?;
+    if let (Some(l), true) = (&layout, cur.desired_state == "running") {
+        check_fits(&st, &id, l)?;
+    }
     let now = st.now_iso();
     {
         let _g = st.write_lock.lock().await;
         let mut tx = st.db.begin().await?;
         sqlx::query(
-            "UPDATE remux SET name = ?, input = ?, output = ?, output_rtp = ?, patch = ?,
+            "UPDATE remux SET name = ?, input = ?, output = ?, output_rtp = ?, patch = ?, layout = ?,
                  version = version + 1, updated_at = ? WHERE id = ?",
         )
         .bind(name.trim())
@@ -273,6 +355,7 @@ pub async fn patch(
         .bind(serde_json::to_string(&output).unwrap_or_default())
         .bind(i64::from(rtp))
         .bind(serde_json::to_string(&patch).unwrap_or_default())
+        .bind(layout.as_ref().and_then(|l| serde_json::to_string(l).ok()))
         .bind(&now)
         .bind(&id)
         .execute(&mut *tx)
@@ -289,7 +372,7 @@ pub async fn patch(
                 before: Some(view(&st, &cur)),
                 after: Some(
                     json!({"name": name.trim(), "input": input, "output": output,
-                                   "output_rtp": rtp, "patch": patch}),
+                                   "output_rtp": rtp, "patch": patch, "layout": layout}),
                 ),
             },
         )

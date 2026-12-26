@@ -55,6 +55,122 @@ pub struct NitInfo {
     pub network_name: Option<String>,
 }
 
+/// Modulação de uma camada.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Modulation {
+    /// DQPSK.
+    #[serde(rename = "DQPSK")]
+    Dqpsk,
+    /// QPSK.
+    #[serde(rename = "QPSK")]
+    Qpsk,
+    /// 16QAM.
+    #[serde(rename = "16QAM")]
+    Qam16,
+    /// 64QAM.
+    #[serde(rename = "64QAM")]
+    Qam64,
+}
+
+/// Taxa do código convolucional.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum CodeRate {
+    /// 1/2.
+    #[serde(rename = "1/2")]
+    R1_2,
+    /// 2/3.
+    #[serde(rename = "2/3")]
+    R2_3,
+    /// 3/4.
+    #[serde(rename = "3/4")]
+    R3_4,
+    /// 5/6.
+    #[serde(rename = "5/6")]
+    R5_6,
+    /// 7/8.
+    #[serde(rename = "7/8")]
+    R7_8,
+}
+
+/// Intervalo de guarda.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Guard {
+    /// 1/4.
+    #[serde(rename = "1/4")]
+    G1_4,
+    /// 1/8.
+    #[serde(rename = "1/8")]
+    G1_8,
+    /// 1/16.
+    #[serde(rename = "1/16")]
+    G1_16,
+    /// 1/32.
+    #[serde(rename = "1/32")]
+    G1_32,
+}
+
+/// Uma camada da transmissão nova.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct LayerConfig {
+    /// Segmentos (1 a 13).
+    pub segments: u8,
+    /// Modulação.
+    pub modulation: Modulation,
+    /// Código.
+    pub code_rate: CodeRate,
+    /// Entrelaçamento temporal (modo 1: 0, 4, 8, 16; modo 2: 0, 2, 4, 8; modo 3: 0, 1, 2, 4).
+    pub interleaving: u8,
+    /// Camada da entrada cujo conteúdo esta camada leva ("A", "B" ou "C"; vazio = só nulos).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source: Option<String>,
+}
+
+/// Configuração da transmissão nova (H2): o BTS é remontado.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Layout {
+    /// Modo (1, 2 ou 3).
+    pub mode: u8,
+    /// Intervalo de guarda.
+    pub guard: Guard,
+    /// Recepção parcial (1SEG na camada A, com 1 segmento).
+    pub partial: bool,
+    /// Camadas A, B e C, nessa ordem (1 a 3).
+    pub layers: Vec<LayerConfig>,
+}
+
+/// TMCC lido do IIP da entrada.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TmccInfo {
+    /// Modo.
+    pub mode: u8,
+    /// Intervalo de guarda.
+    pub guard: Guard,
+    /// Recepção parcial.
+    pub partial: bool,
+    /// Camadas em uso.
+    pub layers: Vec<LayerConfig>,
+}
+
+/// Uso de uma camada (Mbit/s de conteúdo, sem nulos).
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct LayerUse {
+    /// "A", "B" ou "C".
+    pub layer: String,
+    /// Conteúdo que chega na entrada.
+    pub in_mbps: f64,
+    /// Capacidade na saída (H2), se houver.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub capacity_mbps: Option<f64>,
+    /// Conteúdo que sai (H2).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub out_mbps: Option<f64>,
+    /// Pacotes descartados porque não couberam (H2).
+    #[serde(default)]
+    pub dropped: u64,
+}
+
 /// Configuração do processo.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -73,10 +189,15 @@ pub struct RemuxConfig {
     /// O que muda na NIT.
     #[serde(default)]
     pub patch: NitPatch,
+    /// Transmissão nova (H2): sem ela, o BTS só troca a NIT (H1).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub layout: Option<Layout>,
 }
 
-/// Relatório de 1 em 1 s (uma linha JSON na saída padrão).
+/// Relatório de 1 em 1 s (uma linha JSON na saída padrão). Os indicadores são independentes
+/// (o JSON é o contrato com a API e a tela), por isso ficam como campos à parte.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[allow(clippy::struct_excessive_bools)]
 pub struct RemuxStats {
     /// Taxa de entrada (Mbit/s, pacotes de 204 bytes).
     pub in_mbps: f64,
@@ -105,4 +226,16 @@ pub struct RemuxStats {
     /// NIT da saída.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub nit_out: Option<NitInfo>,
+    /// TMCC que chega (IIP da entrada).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tmcc_in: Option<TmccInfo>,
+    /// Conteúdo (sem nulos) que chega em cada camada da entrada, em Mbit/s.
+    #[serde(default)]
+    pub input_layers: Vec<LayerUse>,
+    /// Uso de cada camada.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub layers: Vec<LayerUse>,
+    /// A saída é remontada com relógio próprio (H2).
+    #[serde(default)]
+    pub rebuilt: bool,
 }

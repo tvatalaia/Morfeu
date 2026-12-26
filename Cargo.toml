@@ -64,3 +64,11 @@ module_name_repetitions = "allow"
 lto = "thin"
 codegen-units = 1
 debug = "line-tables-only"
+
+# O re-mux trabalha em tempo real (32,5 Mbit/s, paridade RS a cada pacote): mesmo nos testes,
+# o núcleo e o processo saem otimizados, senão a entrada transborda e o teste mede a máquina.
+[profile.dev.package.morfeu-core]
+opt-level = 2
+
+[profile.dev.package.morfeu-worker]
+opt-level = 2

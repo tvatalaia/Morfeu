@@ -1,6 +1,11 @@
 //! Re-mux de BTS pela API (ADR-009, H1): cria, põe no ar, recebe o BTS de teste, confere a
 //! NIT do novo canal na saída e o relatório (de/para), edita no ar e valida.
-#![allow(clippy::unwrap_used, clippy::expect_used, clippy::too_many_lines)]
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::too_many_lines,
+    clippy::cast_precision_loss
+)]
 
 mod common;
 
@@ -199,4 +204,186 @@ async fn remux_pela_api_troca_o_canal_e_edita_no_ar() {
     ] {
         assert!(acts.contains(&a.to_string()), "falta {a} na auditoria");
     }
+}
+
+/// Manda o BTS de teste no ritmo do ar (32,5 Mbit/s), numa linha de execução à parte.
+fn feed_live(port_in: u16, frames: usize) -> std::thread::JoinHandle<()> {
+    std::thread::spawn(move || {
+        let signal = test_signal(frames, true);
+        let tx = UdpSocket::bind("127.0.0.1:0").unwrap();
+        let per = Duration::from_secs_f64((7 * BTS * 8) as f64 / morfeu_core::isdb_frame::RATE_BPS);
+        let t0 = Instant::now();
+        for (k, c) in signal.chunks(7 * BTS).enumerate() {
+            tx.send_to(c, ("127.0.0.1", port_in)).unwrap();
+            if k % 16 == 15 {
+                let due = t0 + per * u32::try_from(k + 1).unwrap();
+                if let Some(w) = due.checked_duration_since(Instant::now()) {
+                    std::thread::sleep(w);
+                }
+            }
+        }
+    })
+}
+
+fn layout(b_modulation: &str, b_rate: &str) -> Value {
+    json!({
+        "mode": 3, "guard": "1/16", "partial": true,
+        "layers": [
+            {"segments": 1, "modulation": "QPSK", "code_rate": "2/3", "interleaving": 2, "source": "A"},
+            {"segments": 12, "modulation": b_modulation, "code_rate": b_rate, "interleaving": 2, "source": "B"}
+        ]
+    })
+}
+
+async fn wait_stats(app: &TestApp, auth: &Auth, id: &str, ok: impl Fn(&Value) -> bool) -> Value {
+    let t0 = Instant::now();
+    loop {
+        let v = app.get(&format!("/api/v1/remuxes/{id}"), auth).await.json;
+        if ok(&v["status"]["stats"]) || t0.elapsed() > Duration::from_secs(5) {
+            return v;
+        }
+        tokio::time::sleep(Duration::from_millis(200)).await;
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn transmissao_nova_pela_api_valida_confere_capacidade_e_remonta() {
+    let app = TestApp::new().await;
+    let admin = app.admin().await;
+    let (pin, rx) = (free_port(), UdpSocket::bind("127.0.0.1:0").unwrap());
+    rx.set_read_timeout(Some(Duration::from_millis(300)))
+        .unwrap();
+    let pout = rx.local_addr().unwrap().port();
+    let mut body = json!({
+        "name": "Retransmissora Lagarto",
+        "input": {"address": "127.0.0.1", "port": pin},
+        "output": {"address": "127.0.0.1", "port": pout},
+        "patch": {"channel": 22}
+    });
+
+    // validação da transmissão nova
+    let mut bad = body.clone();
+    bad["layout"] = layout("64QAM", "3/4");
+    bad["layout"]["layers"][1]["segments"] = json!(11);
+    let r = app.post("/api/v1/remuxes", bad, &admin).await;
+    r.expect(422);
+    assert!(r.text.contains("precisam somar 13"), "{}", r.text);
+    let mut bad = body.clone();
+    bad["layout"] = layout("64QAM", "3/4");
+    bad["layout"]["layers"][1]["interleaving"] = json!(8);
+    let r = app.post("/api/v1/remuxes", bad, &admin).await;
+    r.expect(422);
+    assert!(
+        r.text.contains("layout.layers[1].interleaving"),
+        "{}",
+        r.text
+    );
+
+    // começa só trocando a NIT (H1) e entra no ar
+    let r = app.post("/api/v1/remuxes", body.clone(), &admin).await;
+    r.expect(201);
+    let id = r.json["id"].as_str().unwrap().to_string();
+    assert!(r.json["layout"].is_null());
+    app.post(
+        &format!("/api/v1/remuxes/{id}/actions/start"),
+        json!({}),
+        &admin,
+    )
+    .await
+    .expect(200);
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    let feeder = feed_live(pin, 10);
+    let st = wait_stats(&app, &admin, &id, |s| {
+        s["input_layers"][1]["in_mbps"]
+            .as_f64()
+            .is_some_and(|r| r > 8.0)
+            && s["tmcc_in"].is_object()
+    })
+    .await;
+    let s = &st["status"]["stats"];
+    assert_eq!(s["tmcc_in"]["layers"][1]["modulation"], "16QAM", "{st}");
+    let b_in = s["input_layers"][1]["in_mbps"]
+        .as_f64()
+        .unwrap_or_else(|| panic!("{st}"));
+    assert!(b_in > 8.0, "B chega com {b_in}");
+
+    // B em QPSK 1/2 não leva o que chega: recusa com os números
+    let v = st["version"].as_i64().unwrap();
+    let r = with_etag(
+        &app,
+        &admin,
+        Method::PATCH,
+        &format!("/api/v1/remuxes/{id}"),
+        json!({"layout": layout("QPSK", "1/2")}),
+        v,
+    )
+    .await;
+    r.expect(422);
+    assert!(r.text.contains("DOES_NOT_FIT"), "{}", r.text);
+    assert!(r.text.contains("layout.layers[1]"), "{}", r.text);
+
+    // B em 64QAM 3/4 cabe: no ar, o processo reinicia remontando
+    let r = with_etag(
+        &app,
+        &admin,
+        Method::PATCH,
+        &format!("/api/v1/remuxes/{id}"),
+        json!({"layout": layout("64QAM", "3/4")}),
+        v,
+    )
+    .await;
+    r.expect(200);
+    assert_eq!(r.json["capacity_mbps"][1], 17.84, "{}", r.text);
+    feeder.join().unwrap();
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    // a saída remontada não para (sem entrada, sai IIP e nulos): só descarta o que já chegou
+    rx.set_nonblocking(true).unwrap();
+    let mut buf = vec![0u8; 65_536];
+    while rx.recv(&mut buf).is_ok() {}
+    rx.set_nonblocking(false).unwrap();
+    let feeder = feed_live(pin, 8);
+    let mut got = Vec::new();
+    let end = Instant::now() + Duration::from_secs(2);
+    while Instant::now() < end {
+        if let Ok(n) = rx.recv(&mut buf) {
+            got.extend_from_slice(&buf[..n]);
+        }
+    }
+    feeder.join().unwrap();
+    let iip = got
+        .chunks_exact(BTS)
+        .find(|p| morfeu_core::bts::layer(p) == 8)
+        .expect("IIP na saída");
+    let t = morfeu_core::isdb_frame::tmcc_from_iip(&iip[..188]).unwrap();
+    assert_eq!(
+        t.layers[1].modulation,
+        morfeu_proto::remux::Modulation::Qam64
+    );
+    let st = wait_stats(&app, &admin, &id, |s| s["rebuilt"] == true).await;
+    let s = &st["status"]["stats"];
+    assert_eq!(s["rebuilt"], true, "{st}");
+    assert_eq!(s["layers"][1]["capacity_mbps"], 17.84);
+
+    // null volta a só trocar a NIT
+    let v = st["version"].as_i64().unwrap();
+    let r = with_etag(
+        &app,
+        &admin,
+        Method::PATCH,
+        &format!("/api/v1/remuxes/{id}"),
+        json!({"layout": null}),
+        v,
+    )
+    .await;
+    r.expect(200);
+    assert!(r.json["layout"].is_null());
+    body["patch"] = json!({});
+    let _ = body;
+    app.post(
+        &format!("/api/v1/remuxes/{id}/actions/stop"),
+        json!({}),
+        &admin,
+    )
+    .await
+    .expect(200);
 }

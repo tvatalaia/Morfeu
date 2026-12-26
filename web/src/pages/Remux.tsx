@@ -1,7 +1,7 @@
 /**
- * Re-mux de BTS para retransmissora (ADR-009, H1): recebe o BTS do mux da emissora e entrega
- * o mesmo sinal com a NIT do novo canal (canal físico, código de área, canal virtual, nomes).
- * Camadas, modulação e serviços não mudam nesta etapa.
+ * Re-mux de BTS para retransmissora (ADR-009): recebe o BTS do mux da emissora e entrega o
+ * sinal com a NIT do novo canal (canal físico, código de área, canal virtual, nomes) e, se
+ * pedido, numa transmissão nova (modo, guarda e camadas), remontado com relógio próprio.
  */
 import { useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -9,7 +9,8 @@ import { ApiError, del, get, patch, post } from "../api/client";
 import type { components } from "../api/schema";
 import { useAuth } from "../auth/context";
 import { Confirm, ErrorNotice, Field } from "../components/ui";
-import { bodyFrom, channelMHz, draftFrom, num, s, type Draft } from "./remuxForm";
+import { bodyFrom, channelMHz, describeLayer, draftFrom, num, s, type Draft } from "./remuxForm";
+import LayoutEditor, { LayerUseTable } from "./RemuxLayout";
 import "./editor.css";
 
 type Remux = components["schemas"]["Remux"];
@@ -55,7 +56,8 @@ function RemuxForm({ editing, onDone }: { editing?: Remux; onDone: () => void })
     setErr(null);
     setOther(null);
     try {
-      if (editing) await patch(`remuxes/${editing.id}`, bodyFrom(d), editing.version);
+      if (editing)
+        await patch(`remuxes/${editing.id}`, bodyFrom(d, editing.layout != null), editing.version);
       else await post("remuxes", bodyFrom(d));
       await qc.invalidateQueries({ queryKey: ["remuxes"] });
       onDone();
@@ -123,9 +125,36 @@ function RemuxForm({ editing, onDone }: { editing?: Remux; onDone: () => void })
           {text("tsName", "Nome do TS", "patch.ts_name", { hint: "Até 63 caracteres." })}
           {text("netName", "Nome da rede", "patch.network_name", { hint: "Até 64 caracteres." })}
         </div>
-        <p className="muted">
-          Só a NIT muda. Camadas, modulação, serviços e o restante do sinal saem como chegam.
-        </p>
+      </fieldset>
+      <fieldset className="block">
+        <legend>Transmissão</legend>
+        <label className="check">
+          <input
+            type="checkbox"
+            checked={d.rebuild}
+            onChange={(e) => set({ rebuild: e.target.checked })}
+          />
+          Mudar modulação e camadas
+        </label>
+        {d.rebuild ? (
+          <>
+            <p className="muted">
+              O sinal é remontado na transmissão nova, com IIP, PCR e relógio próprios. A NIT já sai
+              com o modo, a guarda e a modulação novos.
+            </p>
+            <LayoutEditor
+              value={d.layout}
+              onChange={(layout) => set({ layout })}
+              incoming={editing?.status.stats?.tmcc_in}
+              inputLayers={editing?.status.stats?.input_layers}
+              error={(f) => err?.fieldMessage(f)}
+            />
+          </>
+        ) : (
+          <p className="muted">
+            Só a NIT muda. Camadas, modulação, serviços e o restante do sinal saem como chegam.
+          </p>
+        )}
       </fieldset>
       <ErrorNotice error={other} />
       {editing?.desired_state === "running" && (
@@ -281,6 +310,21 @@ export default function RemuxPage() {
                   {r.frequency_hz ? ` (${mhz(r.frequency_hz)})` : ""}
                   {r.patch.area_code != null ? ` · área ${r.patch.area_code}` : ""}. O de/para
                   aparece quando a NIT do mux chegar.
+                </p>
+              )}
+              {r.layout && st?.rebuilt && st.layers && (
+                <LayerUseTable layout={r.layout} layers={st.layers} />
+              )}
+              {r.layout && !st?.rebuilt && (
+                <p className="muted">
+                  Transmissão nova: modo {r.layout.mode}, guarda {r.layout.guard} ·{" "}
+                  {r.layout.layers.map(describeLayer).join(" / ")}
+                </p>
+              )}
+              {st?.tmcc_in && (
+                <p className="muted small">
+                  Chega: modo {st.tmcc_in.mode}, guarda {st.tmcc_in.guard} ·{" "}
+                  {st.tmcc_in.layers.map(describeLayer).join(" / ")}
                 </p>
               )}
               {st && (
