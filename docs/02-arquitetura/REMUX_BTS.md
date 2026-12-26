@@ -149,6 +149,29 @@ segmentos, a capacidade de cada camada muda e o BTS é remontado:
   conhecidos. O receptor/transmissor aceita o arranjo uniforme, mas a comparação com uma
   captura do BTS real da Hitachi fecha a dúvida antes do campo (H5).
 
+## 5a. H4 — saída ASI na retransmissora (plano aprovado em 2026-12-26)
+
+O Teletronix TE7040H só recebe BTS por ASI. Desenho escolhido:
+- **Equipamento no site:** mini PC com **DekTec DTU-245B** (USB-2, 1 entrada + 1 saída ASI
+  em BNC 75 Ω, alimentada pela USB, 16 MB de buffer por porta, driver Linux). Versão
+  **DTU-245B-SLP** (a mais simples; quem gera o sinal é o Morfeu). Alternativa com slot PCIe
+  gen2 x8: DTA-2178 (8 portas ASI).
+- **Ligação com a placa:** o Morfeu entrega o BTS a um processo filho do **TSDuck**
+  (`tsp … -O dektec`), que fala com a placa pelo DTAPI. Sem código próprio para a placa e sem
+  `unsafe` no Morfeu.
+- **Enlace:** SRT da emissora até o site (H3), unicast; VPN só para gerência. Datagramas
+  com menos pacotes quando a VPN reduz o MTU. Opção de mandar só o TS dos serviços e remontar
+  o BTS no site (H2 local), reduzindo a banda para menos da metade.
+- **Antes de comprar para todas as retransmissoras:** teste de bancada com uma DTU-245B
+  ligada direto no Teletronix, conferindo:
+  1. pacotes de 204 bytes aceitos na entrada ASI do transmissor;
+  2. o transmissor trava no IIP e modula com o TMCC enviado (inclusive com a camada B em
+     outra modulação);
+  3. taxa estável em 32,5079 Mb/s por horas, sem estouro nem falta no buffer da placa;
+  4. recuperação quando o enlace cai e volta (a saída continua com IIP e nulos).
+- **Cuidados no site:** ventilação, nobreak, BIOS que liga sozinha quando a energia volta,
+  watchdog.
+
 ## 6. Como se confere
 - Testes de unidade com BTS gerado no teste: quadros, camadas, IIP, NIT e paridade.
 - TSDuck: `tsp -I file --format RS204 … -P isdbinfo` e `tstables --brazil` na saída.
@@ -164,5 +187,5 @@ segmentos, a capacidade de cada camada muda e o BTS é remontado:
 | H1 | Re-mux leve: NIT do novo canal (canal, área, canal virtual, nomes), saída BTS por IP, tela no painel |
 | H2 | Re-mux completo: modulação, camadas, IIP, PCR, relógio próprio (**entregue**) |
 | H3 | SRT, alarmes, Chronos monitorando a saída |
-| H4 | ASI de entrada e saída (placa DekTec ou similar): **necessário** para o Teletronix TE7040H, que só recebe BTS por ASI |
+| H4 | ASI de saída (e entrada) com DekTec DTU-245B pelo TSDuck, em mini PC no site (seção 5a): **necessário** para o Teletronix TE7040H, que só recebe BTS por ASI |
 | H5 | Teste em campo com o transmissor da retransmissora (Teletronix TE7040H, entrada ASI) |
