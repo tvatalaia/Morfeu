@@ -4,6 +4,8 @@
 //! - `morfeu-worker check` — lista os elementos GStreamer exigidos.
 //! - `morfeu-worker run <config.json>` — põe o canal no ar (usado pelo systemd).
 //! - `morfeu-worker mpts <config.json>` — junta canais num MPTS (US-2.5).
+//! - `morfeu-worker remux <config.json>` — re-mux de BTS para retransmissora (ADR-009).
+//! - `morfeu-worker edge <config.json>` — Morfeu Edge na retransmissora: SRT → UDP (H3).
 //!
 //! Códigos de saída: 0 parado a pedido, 2 configuração inválida, 3 não entrou no ar
 //! em 10 s, 4 erro do pipeline, 5 falha ao iniciar.
@@ -35,13 +37,17 @@ fn main() -> ExitCode {
             Some(path) => remux(path),
             None => usage(),
         },
+        Some("edge") => match args.get(2) {
+            Some(path) => edge(path),
+            None => usage(),
+        },
         _ => usage(),
     }
 }
 
 fn usage() -> ExitCode {
     eprintln!(
-        "uso: morfeu-worker [--version | check | run <config.json> | mpts <config.json> | remux <config.json>]"
+        "uso: morfeu-worker [--version | check | run <config.json> | mpts <config.json> | remux <config.json> | edge <config.json>]"
     );
     ExitCode::from(2)
 }
@@ -176,5 +182,36 @@ fn check() -> ExitCode {
         ExitCode::SUCCESS
     } else {
         ExitCode::FAILURE
+    }
+}
+
+fn edge(path: &str) -> ExitCode {
+    let cfg: morfeu_proto::remux::EdgeConfig = match std::fs::read(path)
+        .map_err(|e| e.to_string())
+        .and_then(|b| serde_json::from_slice(&b).map_err(|e| e.to_string()))
+    {
+        Ok(c) => c,
+        Err(e) => {
+            eprintln!("morfeu-worker: configuração do Edge inválida em {path}: {e}");
+            return ExitCode::from(2);
+        }
+    };
+    if cfg.version != morfeu_proto::remux::EDGE_CONFIG_VERSION {
+        eprintln!(
+            "morfeu-worker: versão de configuração do Edge {} não suportada",
+            cfg.version
+        );
+        return ExitCode::from(2);
+    }
+    let stop = Arc::new(AtomicBool::new(false));
+    for sig in [signal_hook::consts::SIGTERM, signal_hook::consts::SIGINT] {
+        let _ = signal_hook::flag::register(sig, Arc::clone(&stop));
+    }
+    match morfeu_worker::edge::run(&cfg, &stop) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(e) => {
+            eprintln!("morfeu-worker: Edge {}: {e}", cfg.name);
+            ExitCode::from(5)
+        }
     }
 }

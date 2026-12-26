@@ -82,7 +82,7 @@ fn open_input(i: &UdpSettings) -> Result<UdpSocket, RemuxError> {
     Ok(sock)
 }
 
-fn open_output(o: &UdpSettings) -> Result<(UdpSocket, SocketAddr), RemuxError> {
+pub(crate) fn open_output(o: &UdpSettings) -> Result<(UdpSocket, SocketAddr), RemuxError> {
     let dest = (o.address.as_str(), o.port)
         .to_socket_addrs()
         .map_err(|e| RemuxError(format!("saída inválida: {e}")))?
@@ -171,36 +171,151 @@ impl Aligner {
     }
 }
 
-/// Envia um trecho em datagramas de 7 pacotes (com RTP, se pedido).
-struct Sender {
-    sock: UdpSocket,
-    dest: SocketAddr,
-    rtp: bool,
-    seq: u16,
-    ssrc: u32,
-    t0: Instant,
-    bytes: u64,
+/// Por onde o BTS sai.
+enum Path {
+    /// UDP (com RTP, se pedido).
+    Udp {
+        sock: UdpSocket,
+        dest: SocketAddr,
+        rtp: bool,
+        seq: u16,
+        ssrc: u32,
+        t0: Instant,
+    },
+    /// SRT até a retransmissora (H3).
+    Srt(crate::bts_srt::SrtOut),
 }
 
+/// Envia o BTS em blocos de `per` pacotes: datagramas UDP (7 por padrão) ou mensagens SRT (6).
+pub(crate) struct Sender {
+    path: Path,
+    per: usize,
+    /// Junta pacotes até fechar blocos de `per` (SRT, e o Edge para o transmissor).
+    batch: bool,
+    /// O que ainda não fechou um bloco inteiro.
+    pending: Vec<u8>,
+    pending_since: Option<Instant>,
+    /// Bytes enviados desde o último relatório.
+    pub(crate) bytes: u64,
+}
+
+impl std::fmt::Debug for Sender {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Sender")
+            .field("per", &self.per)
+            .finish_non_exhaustive()
+    }
+}
+
+/// Mensagem SRT incompleta não espera mais que isto.
+const SRT_FLUSH: Duration = Duration::from_millis(10);
+
 impl Sender {
-    fn send(&mut self, packets: &[u8]) {
-        for chunk in packets.chunks(PER_DATAGRAM * BTS) {
-            let sent = if self.rtp {
-                let ts = (self.t0.elapsed().as_micros() * 9 / 100) as u32;
+    /// Saída UDP com `per` pacotes por datagrama.
+    pub(crate) fn udp(sock: UdpSocket, dest: SocketAddr, rtp: bool, per: usize) -> Self {
+        Self {
+            path: Path::Udp {
+                sock,
+                dest,
+                rtp,
+                seq: 0,
+                ssrc: rand_ssrc(),
+                t0: Instant::now(),
+            },
+            per: per.clamp(1, 7),
+            batch: false,
+            pending: Vec::new(),
+            pending_since: None,
+            bytes: 0,
+        }
+    }
+
+    /// Saída SRT (mensagens de 6 pacotes).
+    pub(crate) fn srt(out: crate::bts_srt::SrtOut) -> Self {
+        Self {
+            path: Path::Srt(out),
+            per: crate::bts_srt::PER_MESSAGE,
+            batch: true,
+            pending: Vec::new(),
+            pending_since: None,
+            bytes: 0,
+        }
+    }
+
+    /// Junta pacotes até fechar datagramas inteiros (o Edge, que recebe mensagens de 6).
+    #[must_use]
+    pub(crate) fn batched(mut self) -> Self {
+        self.batch = true;
+        self
+    }
+
+    /// Relatório do SRT, se a saída for SRT.
+    pub(crate) fn srt_stats(&self) -> Option<morfeu_proto::remux::SrtLinkStats> {
+        match &self.path {
+            Path::Srt(o) => Some(o.stats()),
+            Path::Udp { .. } => None,
+        }
+    }
+
+    fn emit(&mut self, chunk: &[u8]) {
+        let ok = match &mut self.path {
+            Path::Udp {
+                sock,
+                dest,
+                rtp,
+                seq,
+                ssrc,
+                t0,
+            } => if *rtp {
+                let ts = (t0.elapsed().as_micros() * 9 / 100) as u32;
                 let mut d = Vec::with_capacity(12 + chunk.len());
                 d.extend_from_slice(&[0x80, RTP_MP2T]);
-                d.extend_from_slice(&self.seq.to_be_bytes());
+                d.extend_from_slice(&seq.to_be_bytes());
                 d.extend_from_slice(&ts.to_be_bytes());
-                d.extend_from_slice(&self.ssrc.to_be_bytes());
+                d.extend_from_slice(&ssrc.to_be_bytes());
                 d.extend_from_slice(chunk);
-                self.seq = self.seq.wrapping_add(1);
-                self.sock.send_to(&d, self.dest)
+                *seq = seq.wrapping_add(1);
+                sock.send_to(&d, *dest)
             } else {
-                self.sock.send_to(chunk, self.dest)
-            };
-            if sent.is_ok() {
-                self.bytes += chunk.len() as u64;
+                sock.send_to(chunk, *dest)
             }
+            .is_ok(),
+            Path::Srt(o) => o.send(chunk),
+        };
+        if ok {
+            self.bytes += chunk.len() as u64;
+        }
+    }
+
+    /// Envia pacotes de 204 bytes.
+    pub(crate) fn send(&mut self, packets: &[u8]) {
+        let n = self.per * BTS;
+        if !self.batch {
+            // re-mux por UDP: o que chega sai logo (o último datagrama pode ter menos pacotes)
+            for c in packets.chunks(n) {
+                self.emit(c);
+            }
+            return;
+        }
+        if self.pending.is_empty() {
+            self.pending_since = Some(Instant::now());
+        }
+        self.pending.extend_from_slice(packets);
+        while self.pending.len() >= n {
+            let c: Vec<u8> = self.pending.drain(..n).collect();
+            self.emit(&c);
+            self.pending_since = Some(Instant::now());
+        }
+        self.tick();
+    }
+
+    /// Manda o bloco incompleto que já esperou demais (entrada parada ou no fim).
+    pub(crate) fn tick(&mut self) {
+        if !self.pending.is_empty() && self.pending_since.is_some_and(|t| t.elapsed() >= SRT_FLUSH)
+        {
+            let c = std::mem::take(&mut self.pending);
+            self.emit(&c);
+            self.pending_since = None;
         }
     }
 }
@@ -305,15 +420,12 @@ pub fn run(cfg: &RemuxConfig, stop: &Arc<AtomicBool>) -> Result<(), RemuxError> 
         }
     }
     let input = open_input(&cfg.input)?;
-    let (sock, dest) = open_output(&cfg.output)?;
-    let sender = Sender {
-        sock,
-        dest,
-        rtp: cfg.output_rtp,
-        seq: 0,
-        ssrc: rand_ssrc(),
-        t0: Instant::now(),
-        bytes: 0,
+    let sender = if let Some(s) = &cfg.output_srt {
+        let pass = cfg.srt_passphrase.value().map(|p| p.expose().to_string());
+        Sender::srt(crate::bts_srt::SrtOut::spawn(s, pass, Arc::clone(stop)))
+    } else {
+        let (sock, dest) = open_output(&cfg.output)?;
+        Sender::udp(sock, dest, cfg.output_rtp, PER_DATAGRAM)
     };
     match &cfg.layout {
         None => run_light(cfg, stop, &input, sender),
@@ -339,17 +451,20 @@ fn run_light(
             let packets = handle(&buf[..n], &mut align, &mut remux, &mut side);
             sender.send(&packets);
         }
+        sender.tick();
         if last.elapsed() >= Duration::from_secs(1) {
             let secs = last.elapsed().as_secs_f64();
             let layers = input_layers(&side, &mut prev, secs);
-            emit(&stats(
+            let mut st = stats(
                 &remux,
                 &side,
                 secs,
                 sender.bytes,
                 (layers.clone(), layers),
                 false,
-            ));
+            );
+            st.srt = sender.srt_stats();
+            emit(&st);
             (side.bytes, side.got, sender.bytes) = (0, false, 0);
             last = Instant::now();
         }
@@ -385,6 +500,7 @@ fn stats(
         input_layers,
         layers,
         rebuilt,
+        srt: None,
     }
 }
 
@@ -534,7 +650,9 @@ fn report(
         prev.dropped[i] = counts[i].dropped;
     }
     let inl = input_layers(s, &mut prev.input, secs);
-    emit(&stats(rm, s, secs, sender.bytes, (inl, layers), true));
+    let mut st = stats(rm, s, secs, sender.bytes, (inl, layers), true);
+    st.srt = sender.srt_stats();
+    emit(&st);
     (s.bytes, s.got, sender.bytes) = (0, false, 0);
 }
 
@@ -542,7 +660,7 @@ fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     m.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
-fn round2(x: f64) -> f64 {
+pub(crate) fn round2(x: f64) -> f64 {
     (x * 100.0).round() / 100.0
 }
 

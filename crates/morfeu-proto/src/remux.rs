@@ -2,7 +2,8 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::io::UdpSettings;
+use crate::io::{SrtSettings, UdpSettings};
+use crate::secret::SecretField;
 
 /// Versão do formato.
 pub const REMUX_CONFIG_VERSION: u32 = 1;
@@ -172,7 +173,7 @@ pub struct LayerUse {
 }
 
 /// Configuração do processo.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct RemuxConfig {
     /// Versão do formato.
@@ -192,6 +193,101 @@ pub struct RemuxConfig {
     /// Transmissão nova (H2): sem ela, o BTS só troca a NIT (H1).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub layout: Option<Layout>,
+    /// Saída por SRT até a retransmissora (H3); sem ela, a saída é UDP em `output`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub output_srt: Option<SrtSettings>,
+    /// Senha AES do SRT, em claro só no arquivo do processo (`/run`, 0600).
+    #[serde(default, with = "crate::secret::reveal")]
+    pub srt_passphrase: SecretField,
+}
+
+/// Uma ponta SRT do re-mux ou do Edge (H3). Contadores acumulados desde que o processo
+/// subiu; `loss_pct` é do último segundo.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct SrtLinkStats {
+    /// Há conexão SRT.
+    pub connected: bool,
+    /// Tempo de ida e volta (ms).
+    pub rtt_ms: f64,
+    /// Taxa do SRT (Mbit/s).
+    pub rate_mbps: f64,
+    /// Pacotes SRT (enviados ou recebidos).
+    pub packets: u64,
+    /// Perdidos no enlace (pedidos de novo).
+    pub lost: u64,
+    /// Reenviados (emissora) ou recebidos de novo (retransmissora): o que foi recuperado.
+    pub retransmitted: u64,
+    /// Chegaram tarde demais e foram descartados: o que **não** foi recuperado.
+    pub dropped: u64,
+    /// Perda no último segundo (%).
+    pub loss_pct: f64,
+    /// Quedas de conexão desde que o processo subiu.
+    #[serde(default)]
+    pub reconnects: u64,
+}
+
+/// Versão do formato do Morfeu Edge.
+pub const EDGE_CONFIG_VERSION: u32 = 1;
+
+/// Configuração do Morfeu Edge (`morfeu-worker edge <config.json>`): recebe o BTS por SRT e
+/// entrega por UDP ao transmissor da retransmissora (H3).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct EdgeConfig {
+    /// Versão do formato.
+    pub version: u32,
+    /// Nome (relatórios).
+    #[serde(default)]
+    pub name: String,
+    /// Entrada SRT (normalmente listener; a emissora chama).
+    pub input: SrtSettings,
+    /// Senha AES do SRT, em claro.
+    #[serde(default, with = "crate::secret::reveal")]
+    pub passphrase: SecretField,
+    /// Entrada BTS Ethernet do transmissor.
+    pub output: UdpSettings,
+    /// Saída com cabeçalho RTP (tipo 33).
+    #[serde(default)]
+    pub output_rtp: bool,
+    /// Pacotes de 204 bytes por datagrama (1 a 7).
+    #[serde(default = "default_per_datagram")]
+    pub per_datagram: u8,
+    /// Onde responder `GET /status` (ex.: `0.0.0.0:8090`); vazio = sem status por HTTP.
+    #[serde(default)]
+    pub status_listen: Option<String>,
+}
+
+const fn default_per_datagram() -> u8 {
+    7
+}
+
+/// Relatório do Morfeu Edge (uma linha JSON por segundo e `GET /status`).
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct EdgeStats {
+    /// Nome.
+    #[serde(default)]
+    pub name: String,
+    /// Versão do programa.
+    #[serde(default)]
+    pub version: String,
+    /// Segundos no ar.
+    pub uptime_s: u64,
+    /// Chegou BTS no último segundo.
+    pub receiving: bool,
+    /// Chega TS de 188 bytes, não BTS.
+    pub not_bts: bool,
+    /// Taxa que chega pelo SRT (Mbit/s).
+    pub in_mbps: f64,
+    /// Taxa entregue ao transmissor (Mbit/s).
+    pub out_mbps: f64,
+    /// Pacotes de 204 bytes entregues.
+    pub packets: u64,
+    /// Saltos do contador TSP (pacotes que faltaram de verdade na saída), acumulado.
+    pub tsp_gaps: u64,
+    /// Saltos no último segundo.
+    pub tsp_gaps_last: u64,
+    /// O SRT da entrada.
+    pub srt: SrtLinkStats,
 }
 
 /// Relatório de 1 em 1 s (uma linha JSON na saída padrão). Os indicadores são independentes
@@ -238,4 +334,7 @@ pub struct RemuxStats {
     /// A saída é remontada com relógio próprio (H2).
     #[serde(default)]
     pub rebuilt: bool,
+    /// A saída SRT (H3), visto da emissora.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub srt: Option<SrtLinkStats>,
 }

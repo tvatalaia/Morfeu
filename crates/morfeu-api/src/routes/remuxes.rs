@@ -107,6 +107,8 @@ fn process_config(r: &Row) -> RemuxConfig {
         output_rtp: r.output_rtp != 0,
         patch: r.patch(),
         layout: r.layout(),
+        output_srt: None,
+        srt_passphrase: morfeu_proto::secret::SecretField::default(),
     }
 }
 

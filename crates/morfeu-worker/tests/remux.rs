@@ -16,6 +16,7 @@ use std::time::{Duration, Instant};
 use morfeu_core::bts::{nit_info, parity_ok, pid, test_signal, BTS, NIT_PID};
 use morfeu_proto::io::UdpSettings;
 use morfeu_proto::remux::{NitPatch, RemuxConfig, REMUX_CONFIG_VERSION};
+use morfeu_proto::secret::SecretField;
 
 fn free_port() -> u16 {
     UdpSocket::bind("127.0.0.1:0")
@@ -47,6 +48,8 @@ fn roundtrip(input_rtp: bool, output_rtp: bool, patch: NitPatch) -> (Vec<u8>, Ve
         output_rtp,
         patch,
         layout: None,
+        output_srt: None,
+        srt_passphrase: SecretField::default(),
     };
     let stop = Arc::new(AtomicBool::new(false));
     let s2 = Arc::clone(&stop);
@@ -172,6 +175,8 @@ fn transmissao_nova_remonta_o_bts_no_relogio_proprio() {
             ..NitPatch::default()
         },
         layout: Some(layout),
+        output_srt: None,
+        srt_passphrase: SecretField::default(),
     };
     let stop = Arc::new(AtomicBool::new(false));
     let s2 = Arc::clone(&stop);
