@@ -161,7 +161,9 @@ mod tests {
         let s = test_signal(2, false);
         let pk: Vec<&[u8]> = s.chunks_exact(BTS).collect();
         let mut g = GapCounter::default();
-        pk.iter().for_each(|p| g.check(p));
+        for p in &pk {
+            g.check(p);
+        }
         assert_eq!(g.gaps, 0, "sinal inteiro, inclusive a virada do quadro");
         let mut g = GapCounter::default();
         for (i, p) in pk.iter().enumerate() {

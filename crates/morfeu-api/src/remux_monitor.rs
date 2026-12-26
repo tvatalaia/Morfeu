@@ -89,6 +89,7 @@ async fn fetch(client: &reqwest::Client, url: &str) -> Result<EdgeStats, String>
 
 /// Condições de um re-mux no ar, pelo relatório do processo e pelo Edge.
 #[derive(Debug, Default, PartialEq, Eq)]
+#[allow(clippy::struct_excessive_bools)] // um alarme por condição, independentes
 pub struct Conditions {
     /// Sem o BTS do mux.
     pub no_input: bool,
@@ -149,8 +150,11 @@ pub async fn check(st: &AppState, client: &reqwest::Client) {
             }
             None => None,
         };
-        let status = st.remuxes.status(&id);
-        let stats = status.stats.as_ref().filter(|_| status.state == "running");
+        let proc_status = st.remuxes.status(&id);
+        let stats = proc_status
+            .stats
+            .as_ref()
+            .filter(|_| proc_status.state == "running");
         let prev = st.edges.lock().get(&id).and_then(|t| t.dropped);
         let c = conditions(stats, prev, edge.as_ref());
         {

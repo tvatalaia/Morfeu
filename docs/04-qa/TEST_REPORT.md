@@ -436,5 +436,12 @@ captura do BTS real da Hitachi.
 **Achado:** um teste que falhasse deixava o processo do Edge vivo e prendia a saída do
 `cargo test`; o processo filho agora morre junto com o teste.
 
+**Defeito anterior achado nesta rodada:** os testes `scte` às vezes travam ao parar o canal
+(EOS preso numa trava do `libgstbase`); reproduz na versão de antes do H3. Registrado no
+`STATUS.md` com a correção proposta.
+
+**Suíte após o H3:** 393 testes Rust passando e os 3 de `scte` travados pelo defeito acima
+(passam quando não travam); 59 testes web; clippy e oxlint sem avisos.
+
 **Fica para o campo (H5):** ritmo da entrega no NanoPi R5S por horas, com o Teletronix na
 entrada BTS Ethernet, e o enlace real (VPN/internet) com a latência escolhida.

@@ -226,6 +226,7 @@ impl SrtOut {
     }
 
     /// Envia uma mensagem; `false` = sem conexão agora (descartada).
+    #[must_use]
     pub fn send(&self, msg: &[u8]) -> bool {
         lock(&self.current).as_ref().is_some_and(|src| {
             src.push_buffer(gst::Buffer::from_slice(msg.to_vec()))
@@ -361,14 +362,16 @@ mod tests {
 
     #[test]
     fn contadores_somam_as_sessoes_e_a_perda_e_do_intervalo() {
-        let mut c = Counters::default();
-        c.connected = true;
-        c.session = Raw {
-            peers: 1,
-            packets: 1000,
-            lost: 10,
-            retransmitted: 10,
-            ..Raw::default()
+        let mut c = Counters {
+            connected: true,
+            session: Raw {
+                peers: 1,
+                packets: 1000,
+                lost: 10,
+                retransmitted: 10,
+                ..Raw::default()
+            },
+            ..Counters::default()
         };
         let r = c.report();
         assert_eq!((r.packets, r.lost, r.retransmitted), (1000, 10, 10));

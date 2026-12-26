@@ -52,6 +52,7 @@
 - [ ] TI: e-mail da engenharia para o campo mantenedor do pacote (hoje `engenharia@tvatalaia.local`) e o certificado da CA interna para `morfeuctl tls-instalar`
 - [ ] Lote F (ADR-007): F1 a F5 feitos (perfil ISDB-Tb: PMT, PCR em PID próprio, áudio LATM, teste de conformidade, legenda ABNT nos PIDs 278/530); **aguardando aprovação do gate**. Confirmar o CRC e o DMF da legenda com uma captura do ar da Hitachi
 - [x] Re-mux BTS (ADR-009): H0, H1 e H2 entregues e aprovados
+- [ ] **Defeito achado (anterior ao H3):** o teste `scte` às vezes trava ao parar o canal: `WorkerHandle::finish` manda EOS ao pipeline e o `gst_element_send_event` fica preso numa trava do `libgstbase` (fonte ao vivo). Reproduz também na versão de antes do H3 (6f25c38), 1 vez em 2. Risco: parar um canal pode travar. Correção proposta: mandar o EOS sem bloquear o encerramento (com prazo) e seguir para o estado nulo
 - [ ] Re-mux BTS H3 entregue (saída SRT, Morfeu Edge, estado da retransmissora, alarmes, pacote `morfeu-edge`); **aguardando aprovação do gate**. Próximo: teste de bancada com NanoPi R5S + Teletronix (H5)
 - [ ] Re-mux BTS H2: comparar o arranjo das camadas e o ponteiro do IIP com uma captura do BTS real da Hitachi (alguns segundos, `tsp -I ip … -O file`)
 - [x] Re-mux BTS: recepção na retransmissora decidida (2026-12-26): mini PC com DekTec DTU-245B (USB, ASI) e TSDuck, enlace SRT, VPN só para gerência (`REMUX_BTS.md` §5a)
