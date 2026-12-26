@@ -61,7 +61,7 @@ export function layoutFromTmcc(t: Layout): Layout {
 }
 
 /** Ao trocar o modo, o entrelaçamento vai para o valor de mesma posição no modo novo. */
-export function withMode(l: Layout, mode: number): Layout {
+export function withMode(l: Layout, mode: Layout["mode"]): Layout {
   const from = interleavings(l.mode);
   const to = interleavings(mode);
   return {
@@ -72,6 +72,18 @@ export function withMode(l: Layout, mode: number): Layout {
       interleaving: to[Math.max(0, from.indexOf(x.interleaving))],
     })),
   };
+}
+
+type Udp = { address: string; port: number; interface?: string };
+
+/** Corpo de criação e edição do re-mux. */
+export interface RemuxBody {
+  name: string;
+  input: Udp;
+  output: Udp;
+  output_rtp: boolean;
+  patch: NitPatch;
+  layout?: Layout | null;
 }
 
 /** Frequência central do canal físico (MHz), como o servidor calcula; `null` fora da faixa. */
@@ -128,7 +140,7 @@ export const num = (v: string) => (v.trim() === "" ? undefined : Number(v));
  * Corpo para a API: campos vazios do novo canal ficam como vêm do mux. Sem "mudar modulação e
  * camadas", não manda `layout` (ou manda `null` se o re-mux tinha, para voltar a só trocar a NIT).
  */
-export function bodyFrom(d: Draft, hadLayout = false) {
+export function bodyFrom(d: Draft, hadLayout = false): RemuxBody {
   const p: NitPatch = {};
   if (num(d.channel) !== undefined) p.channel = num(d.channel);
   if (num(d.area) !== undefined) p.area_code = num(d.area);

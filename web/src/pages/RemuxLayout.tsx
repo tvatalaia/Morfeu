@@ -65,7 +65,7 @@ export default function LayoutEditor({ value, onChange, incoming, inputLayers, e
     <div className="layout-editor">
       <div className="form-grid">
         {sel("Modo", "layout.mode", String(value.mode), plain([1, 2, 3]), (v) =>
-          onChange(withMode(value, Number(v))),
+          onChange(withMode(value, Number(v) as Layout["mode"])),
         )}
         {sel("Intervalo de guarda", "layout.guard", value.guard, plain(GUARDS), (v) =>
           onChange({ ...value, guard: v as Layout["guard"] }),
@@ -126,7 +126,7 @@ export default function LayoutEditor({ value, onChange, incoming, inputLayers, e
                   ...LAYER_NAMES.map((n) => ({ value: n, label: `Camada ${n} da entrada` })),
                   { value: "", label: "Nenhum (só nulos)" },
                 ],
-                (v) => setLayer(i, { source: v || undefined }),
+                (v) => setLayer(i, { source: (v || undefined) as Layer["source"] }),
               )}
             </div>
             <p className={over ? "error" : "muted"}>
