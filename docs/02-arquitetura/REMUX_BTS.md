@@ -160,6 +160,32 @@ segmentos, a capacidade de cada camada muda e o BTS é remontado:
   conhecidos. O receptor/transmissor aceita o arranjo uniforme, mas a comparação com uma
   captura do BTS real da Hitachi fecha a dúvida antes do campo (H5).
 
+## 5b. H3 — SRT até a retransmissora e Morfeu Edge (autorizado em 2026-12-26)
+
+O transmissor recebe o BTS por UDP/RTP comum, sem reenvio: no enlace (internet, VPN) uma
+perda de 0,01% já dá uma falha no ar a cada 3 ou 4 s (≈ 2.850 datagramas/s a 32,5 Mb/s). A
+proteção fica no enlace:
+
+```
+emissora: re-mux ──SRT (reenvio, AES)──▶ retransmissora: Morfeu Edge ──UDP (cabo local)──▶ TE7040H (BTS Ethernet)
+```
+
+- **Re-mux:** saída por UDP (como antes) ou **SRT** (caller ou listener, latência, senha
+  AES). Mensagens SRT de 6 pacotes de 204 bytes (1.224 bytes, abaixo do limite de 1.316 do
+  modo ao vivo), sem fragmentar na VPN.
+- **Morfeu Edge** (`morfeu-worker edge <config>`): recebe o SRT e entrega o BTS por UDP (ou
+  RTP), 7 pacotes por datagrama (configurável), ao transmissor. O SRT entrega cada pacote no
+  instante em que saiu da emissora mais a latência, então o ritmo do relógio próprio do
+  re-mux chega intacto ao transmissor. Relatório por segundo e **`GET /status`** (JSON) numa
+  porta de gerência: SRT (perdidos, recuperados, descartados, RTT), taxas e saltos do
+  contador TSP (pacotes que faltaram de verdade).
+- **Painel:** o cartão do re-mux mostra o lado da emissora (SRT conectado, RTT, perdidos,
+  reenviados, descartados) e, com o endereço de status do Edge, o lado da retransmissora.
+- **Alarmes:** `REMUX_SEM_ENTRADA`, `REMUX_SRT_DESCONECTADO`, `REMUX_PERDA_NAO_RECUPERADA`,
+  `REMUX_RETRANSMISSORA_SEM_RESPOSTA`.
+- **Aparelho de referência:** NanoPi R5S (RK3568, 4 GB, 3 portas) com Debian; também roda em
+  contêiner na MikroTik (ARM64) ou em mini PC.
+
 ## 5a. H4 — saída ASI na retransmissora (plano aprovado em 2026-12-26)
 
 O Teletronix TE7040H só recebe BTS por ASI. Desenho escolhido:

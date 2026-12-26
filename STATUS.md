@@ -12,6 +12,7 @@
 
 | Data | Decisão |
 |---|---|
+| 2026-12-26 | **Gate do re-mux H2 aprovado ("Sim") e H3 autorizado:** saída SRT no re-mux e **Morfeu Edge** na retransmissora (recebe SRT, entrega UDP ao transmissor pela entrada BTS Ethernet; NanoPi R5S com Debian como aparelho de referência, também MikroTik com contêiner ou mini PC), estado da retransmissora no painel e alarmes |
 | 2026-12-26 | **Re-mux BTS H2 autorizado ("Pode") e entregue:** troca de modulação e camadas com BTS remontado (quadro com a capacidade de cada camada pela ABNT NBR 15601, IIP novo, PCR reescrito, relógio próprio a 32,5079 Mb/s seguindo o do mux, saída contínua sem entrada), NIT com modo/guarda/modulação novos, recusa `DOES_NOT_FIT` no ar, editor de camadas na tela (computador e celular). Conferido com TSDuck (`isdbinfo`, `tables`, `pcrverify` 50 µs) e o analisador do Chronos. 391 Rust + 57 web |
 | 2026-12-26 | **Re-mux BTS (ADR-009) autorizado ("Pode fazer") e H0/H1 entregues:** documento técnico `REMUX_BTS.md`; re-mux leve que troca a NIT do novo canal (canal físico/frequência, área, canal virtual, nomes) no próprio BTS, sem mexer em camadas, contador nem posição; processo `morfeu-worker remux`, rotas `/remuxes`, tela **Re-mux BTS**. Conferido com TSDuck (`isdbinfo`, `tables --brazil`) e o analisador de BTS do Chronos. O transmissor das retransmissoras (Teletronix TE7040H) só recebe ASI: H4 passa a ser necessário |
 | 2026-12-22 | **Lote G autorizado ("Todos") e entregue (ADR-008):** MPTS com tabela de PIDs (filtro e remapeamento até 40 por canal, com component tag), tabelas editáveis (TSID, ONID, versões PAT/PMT/SDT, nome e tipo de serviço com SDT), prévia ao vivo, edição no ar e importação do backup do mux Hitachi (no MPTS e no editor do canal). Referência: catálogo do ISMUX-004 (Kokusai Denki Electric Linear) |
@@ -49,7 +50,8 @@
 - [ ] TI: registrar um PEN (Private Enterprise Number) na IANA para a MIB, ou manter a raiz de teste `1.3.6.1.4.1.8072.9999.9999.2026` (troca em `snmp.enterprise_oid`)
 - [ ] TI: e-mail da engenharia para o campo mantenedor do pacote (hoje `engenharia@tvatalaia.local`) e o certificado da CA interna para `morfeuctl tls-instalar`
 - [ ] Lote F (ADR-007): F1 a F5 feitos (perfil ISDB-Tb: PMT, PCR em PID próprio, áudio LATM, teste de conformidade, legenda ABNT nos PIDs 278/530); **aguardando aprovação do gate**. Confirmar o CRC e o DMF da legenda com uma captura do ar da Hitachi
-- [ ] Re-mux BTS (ADR-009): H0, H1 e H2 entregues; **aguardando aprovação do gate**. Próximas: H3 (SRT, alarmes, Chronos na saída), H4 (ASI), H5 (campo)
+- [x] Re-mux BTS (ADR-009): H0, H1 e H2 entregues e aprovados
+- [ ] Re-mux BTS H3 (em andamento): saída SRT, Morfeu Edge, estado da retransmissora, alarmes
 - [ ] Re-mux BTS H2: comparar o arranjo das camadas e o ponteiro do IIP com uma captura do BTS real da Hitachi (alguns segundos, `tsp -I ip … -O file`)
 - [x] Re-mux BTS: recepção na retransmissora decidida (2026-12-26): mini PC com DekTec DTU-245B (USB, ASI) e TSDuck, enlace SRT, VPN só para gerência (`REMUX_BTS.md` §5a)
 - [ ] Re-mux BTS: a página do TE7040H digital (UBX) lista **entrada BTS Ethernet (GbE)**. Confirmar com a Teletronix se as unidades instaladas têm essa entrada e o protocolo (UDP/RTP, multicast, 204 bytes, buffer) e o formato do descompressor de BTS. Se tiver, o H4 (ASI) não é necessário e não se compra placa
