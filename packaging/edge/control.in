@@ -1,0 +1,12 @@
+Package: morfeu-edge
+Version: @VERSION@
+Architecture: @ARCH@
+Maintainer: Engenharia Televisão Atalaia <engenharia@tvatalaia.local>
+Section: video
+Priority: optional
+Depends: @SHLIBS@, gstreamer1.0-plugins-base, gstreamer1.0-plugins-bad, adduser
+Description: Morfeu Edge: recebe o BTS por SRT e entrega ao transmissor
+ Roda na retransmissora (NanoPi R5S, mini PC ou contêiner): recebe por SRT o
+ BTS que o re-mux da emissora envia, recupera as perdas do enlace e entrega o
+ BTS por UDP ou RTP à entrada BTS Ethernet do transmissor. Responde GET /status
+ para o painel do Morfeu na emissora.

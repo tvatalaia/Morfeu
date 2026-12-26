@@ -417,3 +417,24 @@ testes: núcleo e processo passam a compilar otimizados também em desenvolvimen
 captura do BTS real da Hitachi.
 
 **Suíte após o H2:** 391 testes Rust e 57 web, todos passando; clippy e oxlint sem avisos.
+
+## 12. Re-mux BTS — H3: SRT até a retransmissora e Morfeu Edge (ADR-009)
+
+> **Data:** 2026-12-26 · emulação (localhost). O "transmissor" é um socket UDP.
+
+| Item | Resultado | Evidência |
+|---|---|---|
+| Enlace perdendo **2% dos pacotes SRT** (1 em 50, só dados): BTS inteiro, na ordem, no transmissor; 0 saltos do contador TSP; recuperados > 0 e não recuperados = 0 | ✅ | `crates/morfeu-worker/tests/edge.rs` |
+| Datagramas de 7 pacotes de 204 bytes para o transmissor | ✅ | idem |
+| Contador TSP acusa só o que faltou (inclusive na virada do quadro) | ✅ | `contador_tsp_acusa_so_o_que_faltou` |
+| Contadores SRT somam as sessões; perda do intervalo | ✅ | `contadores_somam_as_sessoes_e_a_perda_e_do_intervalo` |
+| API com Edge de verdade (processo `morfeu-worker edge`): validação (senha curta, senha exigida, endereço do status), senha mascarada e fora da auditoria, SRT conectado, estado da retransmissora no painel; Edge some → `REMUX_RETRANSMISSORA_SEM_RESPOSTA` e `REMUX_SRT_DESCONECTADO`; volta para UDP apaga a senha | ✅ | `saida_srt_ate_o_edge_com_estado_da_retransmissora_e_alarmes` |
+| Condições dos alarmes (sem entrada, SRT caído, perda não recuperada, Edge sem resposta) | ✅ | `condicoes_do_re_mux_no_ar` |
+| Tela: saída SRT, senha salva mantida, status do Edge, tabela do enlace | ✅ | `Remux.test.tsx`, `remuxForm.test.ts`; imagens `48` a `51` (computador e celular) |
+| Pacote `morfeu-edge` montado (amd64 aqui; arm64 no NanoPi pelo mesmo script) | ✅ | `scripts/build-edge-deb.sh` |
+
+**Achado:** um teste que falhasse deixava o processo do Edge vivo e prendia a saída do
+`cargo test`; o processo filho agora morre junto com o teste.
+
+**Fica para o campo (H5):** ritmo da entrega no NanoPi R5S por horas, com o Teletronix na
+entrada BTS Ethernet, e o enlace real (VPN/internet) com a latência escolhida.

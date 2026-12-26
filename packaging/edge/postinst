@@ -1,0 +1,24 @@
+#!/bin/sh
+# Instalação e atualização do Morfeu Edge.
+set -e
+if [ "$1" = "configure" ]; then
+    if ! getent passwd morfeu-edge > /dev/null; then
+        adduser --system --quiet --group --no-create-home --home /nonexistent \
+            --shell /usr/sbin/nologin --gecos "Morfeu Edge" morfeu-edge
+    fi
+    # a configuração leva a senha do SRT: só root e o serviço leem
+    chown root:morfeu-edge /etc/morfeu-edge /etc/morfeu-edge/edge.json
+    chmod 0750 /etc/morfeu-edge
+    chmod 0640 /etc/morfeu-edge/edge.json
+    if [ -d /run/systemd/system ]; then
+        systemctl daemon-reload
+        systemctl enable morfeu-edge.service > /dev/null 2>&1 || true
+        if grep -q "TROQUE-ESTA-SENHA" /etc/morfeu-edge/edge.json; then
+            echo "Morfeu Edge: edite /etc/morfeu-edge/edge.json (senha, IP do transmissor)"
+            echo "             e depois rode: sudo systemctl restart morfeu-edge"
+        else
+            systemctl restart morfeu-edge.service || true
+        fi
+    fi
+fi
+exit 0

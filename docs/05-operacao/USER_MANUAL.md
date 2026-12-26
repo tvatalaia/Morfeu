@@ -130,6 +130,16 @@ canal, com **Aplicar agora**.
     chega não cabe, avisa em vermelho (no ar, o salvamento é recusado). **Copiar a transmissão
     que está chegando** parte da configuração atual do mux. No ar, o cartão mostra por camada
     o que chega, quanto leva, o que sai e o que foi descartado.
+  - **Saída → SRT até o Morfeu Edge** manda o sinal pela internet ou VPN até a
+    retransmissora, recuperando as perdas do enlace. Informe a **Conexão** (normalmente a
+    emissora chama), o **IP da retransmissora**, a **Porta SRT**, a **Latência** (1000 a
+    2000 ms em internet) e a **Senha (AES)**, iguais às do Edge. Em **Status do Edge**, o
+    endereço `http://<IP do Edge>:8090/status`: o cartão passa a mostrar a tabela
+    **Enlace** (SRT da emissora: conexão, RTT, perdidos, recuperados, não recuperados; e a
+    retransmissora: o que entrega ao transmissor e quantos pacotes faltaram). Alarmes:
+    `REMUX_SEM_ENTRADA`, `REMUX_SRT_DESCONECTADO`, `REMUX_PERDA_NAO_RECUPERADA` e
+    `REMUX_RETRANSMISSORA_SEM_RESPOSTA`. A instalação do Edge na retransmissora está em
+    `/usr/share/doc/morfeu-edge/README.md` (pacote `morfeu-edge`).
   - O transmissor Teletronix das retransmissoras recebe só ASI: use um conversor
   IP→ASI no site até a etapa ASI do Morfeu.
 - No editor do canal, aba **TS, SCTE e legenda**, **Importar da tabela do mux** preenche o

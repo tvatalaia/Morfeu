@@ -186,6 +186,22 @@ emissora: re-mux ──SRT (reenvio, AES)──▶ retransmissora: Morfeu Edge �
 - **Aparelho de referência:** NanoPi R5S (RK3568, 4 GB, 3 portas) com Debian; também roda em
   contêiner na MikroTik (ARM64) ou em mini PC.
 
+### Como ficou (entregue em 2026-12-26)
+- **SRT enxuto** (`morfeu-worker/src/bts_srt.rs`): `appsrc → srtsink` e `srtsrc → appsink`
+  carregando bytes, um pipeline por sessão, reconexão com espera crescente (1 a 30 s; a
+  escuta volta em 200 ms), escuta refeita se o outro lado some sem fechar (3 s sem dados).
+  Contadores do `libsrt` somados entre sessões; `loss_pct` do último segundo.
+- **Re-mux:** `output_srt` no lugar do UDP; mensagens de 6 pacotes, a última incompleta sai
+  em até 10 ms. Funciona com H1 (ritmo da entrada) e H2 (relógio próprio).
+- **Edge:** junta 7 pacotes por datagrama (`per_datagram`), confere o contador TSP (sobe de 1
+  em 1, volta a 0 no início do quadro) e responde `GET /status` com o mesmo JSON do relatório.
+- **API:** senha do SRT no cofre (AES-GCM, como as dos canais), nunca devolvida nem
+  auditada; arquivo do processo em 0600; `edge_status_url` consultado a cada 2 s pela vigia
+  (`remux_monitor`), que abre e fecha os alarmes `REMUX_*`.
+- **Pacote `morfeu-edge`** (`scripts/build-edge-deb.sh`, `packaging/edge/`): binário,
+  serviço systemd endurecido (reinício sempre, prioridade −10), `edge.json` 0640 e guia de
+  instalação no NanoPi e na MikroTik (Dockerfile).
+
 ## 5a. H4 — saída ASI na retransmissora (plano aprovado em 2026-12-26)
 
 O Teletronix TE7040H só recebe BTS por ASI. Desenho escolhido:

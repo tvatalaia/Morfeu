@@ -1,0 +1,9 @@
+#!/bin/sh
+set -e
+if [ -d /run/systemd/system ]; then
+    systemctl daemon-reload || true
+fi
+if [ "$1" = "purge" ]; then
+    getent passwd morfeu-edge > /dev/null && deluser --quiet --system morfeu-edge || true
+fi
+exit 0

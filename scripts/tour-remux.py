@@ -4,8 +4,9 @@
 Cria um re-mux (canal 35 do mux → canal 22 da retransmissora), manda o BTS de teste em
 tempo real para a entrada dele, coloca no ar e fotografa a lista (com o de/para da NIT lido
 do sinal) e o formulário, também no celular. Depois muda a transmissão (H2: camada B em
-64QAM 3/4) e fotografa o uso de cada camada e o editor. Imagens em `docs/04-qa/img/telas/`
-(40 a 47).
+64QAM 3/4) e fotografa o uso de cada camada e o editor. Por fim (H3) põe um Morfeu Edge
+(processo `morfeu-worker edge`) na "retransmissora", troca a saída para SRT e fotografa o
+enlace e o formulário. Imagens em `docs/04-qa/img/telas/` (40 a 51).
 
 Uso: scripts/tour-remux.py [pasta]   (binários de depuração, `npm ci` em web/, Playwright)
 """
@@ -176,6 +177,47 @@ try:
         phone.get_by_role("button", name="Editar").click()
         phone.wait_for_timeout(500)
         shot(phone, "47-remux-transmissao-celular", full=True)
+
+        # H3: Morfeu Edge na "retransmissora" e saída SRT
+        import json as _json
+        s_edge = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        s_edge.bind(("127.0.0.1", 0))
+        p_edge = s_edge.getsockname()[1]
+        s_edge.close()
+        p_status = 18190
+        edge_cfg = work / "edge.json"
+        edge_cfg.write_text(_json.dumps({
+            "version": 1, "name": "Itabaiana",
+            "input": {"mode": "listener", "address": "127.0.0.1", "port": p_edge, "latency_ms": 1000},
+            "passphrase": "senha-da-retransmissora",
+            "output": {"address": "127.0.0.1", "port": port_out},
+            "status_listen": f"127.0.0.1:{p_status}"}))
+        edge = subprocess.Popen([str(ROOT / "target/debug/morfeu-worker"), "edge", str(edge_cfg)],
+                                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        try:
+            cur = s.get(f"{B}/remuxes/{rid}").json()
+            r = s.patch(f"{B}/remuxes/{rid}", json={
+                "output_srt": {"mode": "caller", "address": "127.0.0.1", "port": p_edge, "latency_ms": 1000,
+                               "passphrase": {"value": "senha-da-retransmissora"}},
+                "edge_status_url": f"http://127.0.0.1:{p_status}/status"},
+                headers={"If-Match": f'"{cur["version"]}"'})
+            assert r.status_code == 200, r.text
+            page.goto(base + "/remux")
+            expect(page.get_by_text("Entregando", exact=False)).to_be_visible(timeout=30000)
+            page.wait_for_timeout(4000)
+            shot(page, "48-remux-srt-enlace", full=True)
+            page.get_by_role("button", name="Editar").click()
+            page.wait_for_timeout(300)
+            shot(page, "49-remux-srt-form", full=True)
+            phone.goto(base + "/remux")
+            expect(phone.get_by_text("Entregando", exact=False)).to_be_visible(timeout=30000)
+            phone.wait_for_timeout(3000)
+            shot(phone, "50-remux-srt-celular", full=True)
+            phone.get_by_role("button", name="Editar").click()
+            phone.wait_for_timeout(500)
+            shot(phone, "51-remux-srt-form-celular", full=True)
+        finally:
+            edge.terminate()
         b.close()
     running = False
     print("ok")

@@ -1,0 +1,20 @@
+{
+  "version": 1,
+  "name": "Retransmissora",
+  "input": {
+    "mode": "listener",
+    "address": "",
+    "port": 9000,
+    "latency_ms": 1000
+  },
+  "passphrase": "TROQUE-ESTA-SENHA-123",
+  "output": {
+    "address": "192.168.10.20",
+    "port": 5000,
+    "interface": null,
+    "ttl": 4
+  },
+  "output_rtp": false,
+  "per_datagram": 7,
+  "status_listen": "0.0.0.0:8090"
+}
