@@ -7,6 +7,7 @@ import {
   interleavings,
   layerMbps,
   layoutFromTmcc,
+  savedPass,
   segmentsTotal,
   withMode,
 } from "./remuxForm";
@@ -66,8 +67,50 @@ describe("re-mux BTS: transmissão nova", () => {
     const d = draftFrom();
     Object.assign(d, { name: "x", outAddress: "10.0.0.1" });
     expect("layout" in bodyFrom(d)).toBe(false);
-    expect(bodyFrom(d, true).layout).toBeNull();
+    expect(bodyFrom(d, { layout: hitachiLayout() } as never).layout).toBeNull();
     d.rebuild = true;
     expect(bodyFrom(d).layout).toEqual(hitachiLayout());
+  });
+});
+
+describe("re-mux BTS: saída SRT (H3)", () => {
+  it("SRT sem o UDP, senha nova, mantida ou ausente, e o status do Edge", () => {
+    const d = draftFrom();
+    Object.assign(d, {
+      name: "Lagarto",
+      transport: "srt",
+      srtAddress: " 10.20.0.5 ",
+      srtPort: "9000",
+      srtLatency: "1500",
+      srtPass: "senha-da-retransmissora",
+      edgeUrl: " http://10.20.0.5:8090/status ",
+    });
+    const b = bodyFrom(d);
+    expect(b.output).toBeUndefined();
+    expect(b.output_srt).toEqual({
+      mode: "caller",
+      address: "10.20.0.5",
+      port: 9000,
+      latency_ms: 1500,
+      passphrase: { value: "senha-da-retransmissora" },
+    });
+    expect(b.edge_status_url).toBe("http://10.20.0.5:8090/status");
+    // editando com senha salva e campo vazio: mantém
+    const prev = {
+      output_srt: { mode: "caller", port: 9000, passphrase: { set: true, last4: "sora" } },
+    };
+    d.srtPass = "";
+    expect(bodyFrom(d, prev as never).output_srt?.passphrase).toEqual({ set: true });
+    expect(savedPass(prev as never)).toBe("sora");
+    // sem senha salva e campo vazio: sem cifra
+    expect(bodyFrom(d).output_srt?.passphrase).toBeUndefined();
+    // voltar para UDP apaga a saída SRT e o status
+    d.transport = "udp";
+    d.edgeUrl = "";
+    d.outAddress = "10.0.0.9";
+    const back = bodyFrom(d, { ...prev, edge_status_url: "http://x/status" } as never);
+    expect(back.output_srt).toBeNull();
+    expect(back.edge_status_url).toBeNull();
+    expect(back.output).toEqual({ address: "10.0.0.9", port: 5000 });
   });
 });

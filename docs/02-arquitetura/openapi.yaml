@@ -765,6 +765,11 @@ paths:
                   oneOf:
                     - {$ref: '#/components/schemas/RemuxLayout'}
                     - {type: 'null'}
+                output_srt:
+                  oneOf:
+                    - {$ref: '#/components/schemas/RemuxSrt'}
+                    - {type: 'null'}
+                edge_status_url: {type: [string, 'null']}
       responses:
         '200':
           description: Alterado
@@ -1634,9 +1639,62 @@ components:
         out_mbps: {type: number}
         dropped: {type: integer}
 
+    RemuxSrt:
+      type: object
+      description: Saída SRT até o Morfeu Edge da retransmissora (H3)
+      required: [mode, port]
+      properties:
+        mode: {type: string, enum: [caller, listener]}
+        address: {type: string, description: IP ou nome da retransmissora (caller)}
+        port: {type: integer, minimum: 1, maximum: 65535}
+        latency_ms: {type: integer, minimum: 20, maximum: 8000}
+        stream_id: {type: string, maxLength: 512}
+        passphrase: {$ref: '#/components/schemas/Secret'}
+        key_length: {type: integer, enum: [16, 24, 32]}
+        max_overhead_pct: {type: integer}
+
+    SrtLinkStats:
+      type: object
+      required: [connected, rtt_ms, rate_mbps, packets, lost, retransmitted, dropped, loss_pct]
+      properties:
+        connected: {type: boolean}
+        rtt_ms: {type: number}
+        rate_mbps: {type: number}
+        packets: {type: integer}
+        lost: {type: integer, description: Perdidos no enlace}
+        retransmitted: {type: integer, description: Recuperados (reenviados)}
+        dropped: {type: integer, description: Não recuperados a tempo}
+        loss_pct: {type: number, description: Perda no último segundo}
+        reconnects: {type: integer}
+
+    EdgeStats:
+      type: object
+      required: [uptime_s, receiving, not_bts, in_mbps, out_mbps, packets, tsp_gaps, tsp_gaps_last, srt]
+      properties:
+        name: {type: string}
+        version: {type: string}
+        uptime_s: {type: integer}
+        receiving: {type: boolean}
+        not_bts: {type: boolean}
+        in_mbps: {type: number}
+        out_mbps: {type: number, description: Entregue ao transmissor}
+        packets: {type: integer}
+        tsp_gaps: {type: integer, description: Pacotes que faltaram na saída (acumulado)}
+        tsp_gaps_last: {type: integer}
+        srt: {$ref: '#/components/schemas/SrtLinkStats'}
+
+    EdgeView:
+      type: object
+      required: [reachable]
+      properties:
+        reachable: {type: boolean}
+        checked_at: {type: [string, 'null']}
+        error: {type: string}
+        stats: {$ref: '#/components/schemas/EdgeStats'}
+
     RemuxIn:
       type: object
-      required: [name, input, output]
+      required: [name, input]
       additionalProperties: false
       properties:
         name: {type: string, maxLength: 64}
@@ -1649,6 +1707,12 @@ components:
           oneOf:
             - {$ref: '#/components/schemas/RemuxLayout'}
             - {type: 'null'}
+        output_srt:
+          description: Saída por SRT (H3); com ela, `output` (UDP) pode ser omitido
+          oneOf:
+            - {$ref: '#/components/schemas/RemuxSrt'}
+            - {type: 'null'}
+        edge_status_url: {type: [string, 'null'], description: 'GET /status do Morfeu Edge, ex.: http://10.20.0.5:8090/status'}
 
     Remux:
       type: object
@@ -1669,6 +1733,16 @@ components:
           type: [array, 'null']
           description: Capacidade de cada camada da transmissão nova
           items: {type: number}
+        output_srt:
+          oneOf:
+            - {$ref: '#/components/schemas/RemuxSrt'}
+            - {type: 'null'}
+        edge_status_url: {type: [string, 'null']}
+        edge:
+          description: O Morfeu Edge da retransmissora (com endereço de status)
+          oneOf:
+            - {$ref: '#/components/schemas/EdgeView'}
+            - {type: 'null'}
         desired_state: {type: string, enum: [running, stopped]}
         version: {type: integer}
         created_at: {type: string}
@@ -1706,6 +1780,7 @@ components:
                   description: Uso de cada camada (na remontagem, com capacidade e saída)
                   items: {$ref: '#/components/schemas/LayerUse'}
                 rebuilt: {type: boolean}
+                srt: {$ref: '#/components/schemas/SrtLinkStats'}
 
     Mux:
       type: object

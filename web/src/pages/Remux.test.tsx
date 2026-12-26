@@ -180,4 +180,95 @@ describe("Re-mux BTS", () => {
     expect(await screen.findByText("17,84")).toBeInTheDocument();
     expect(screen.getByText("12 seg · 64QAM 3/4 · TI 2")).toBeInTheDocument();
   });
+
+  it("cria com saída SRT e mostra o enlace até a retransmissora", async () => {
+    const r = {
+      ...remux,
+      output_srt: {
+        mode: "caller",
+        address: "10.20.0.5",
+        port: 9000,
+        latency_ms: 1500,
+        passphrase: { set: true, last4: "sora" },
+      },
+      edge_status_url: "http://10.20.0.5:8090/status",
+      edge: {
+        reachable: true,
+        checked_at: "2026-12-26T18:00:00Z",
+        stats: {
+          name: "Lagarto",
+          uptime_s: 3600,
+          receiving: true,
+          not_bts: false,
+          in_mbps: 32.6,
+          out_mbps: 32.51,
+          packets: 1000,
+          tsp_gaps: 0,
+          tsp_gaps_last: 0,
+          srt: {
+            connected: true,
+            rtt_ms: 18,
+            rate_mbps: 32.6,
+            packets: 1,
+            lost: 120,
+            retransmitted: 120,
+            dropped: 0,
+            loss_pct: 0.2,
+          },
+        },
+      },
+      status: {
+        ...remux.status,
+        stats: {
+          ...remux.status.stats,
+          srt: {
+            connected: true,
+            rtt_ms: 18.5,
+            rate_mbps: 33.1,
+            packets: 1,
+            lost: 121,
+            retransmitted: 121,
+            dropped: 0,
+            loss_pct: 0.2,
+          },
+        },
+      },
+    };
+    const calls = mockApi((m, p) =>
+      p === "remuxes" && m === "GET"
+        ? { json: { items: [r] } }
+        : p === "remuxes" && m === "POST"
+          ? { status: 201, json: r }
+          : undefined,
+    );
+    renderAt(<RemuxPage />, { perms: ["preset.write"] });
+    expect(await screen.findByText(/SRT 10.20.0.5:9000/)).toBeInTheDocument();
+    expect(screen.getByText(/Conectado · 33,1 Mb\/s · RTT 18,5 ms/)).toBeInTheDocument();
+    expect(screen.getByText("Entregando 32,51 Mb/s ao transmissor")).toBeInTheDocument();
+    expect(screen.getByText("Retransmissora (Lagarto)")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Novo re-mux" }));
+    fireEvent.change(screen.getByLabelText("Nome"), { target: { value: "Lagarto" } });
+    fireEvent.click(screen.getByLabelText(/SRT até o Morfeu Edge/));
+    fireEvent.change(screen.getByLabelText("IP da retransmissora"), {
+      target: { value: "10.20.0.5" },
+    });
+    fireEvent.change(screen.getByLabelText("Senha (AES)"), {
+      target: { value: "senha-da-retransmissora" },
+    });
+    fireEvent.change(screen.getByLabelText("Status do Edge"), {
+      target: { value: "http://10.20.0.5:8090/status" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Criar re-mux" }));
+    await waitFor(() => expect(calls.some((c) => c.method === "POST")).toBe(true));
+    const body = calls.find((c) => c.method === "POST")!.body as Record<string, unknown>;
+    expect(body.output).toBeUndefined();
+    expect(body.output_srt).toEqual({
+      mode: "caller",
+      address: "10.20.0.5",
+      port: 9000,
+      latency_ms: 1000,
+      passphrase: { value: "senha-da-retransmissora" },
+    });
+    expect(body.edge_status_url).toBe("http://10.20.0.5:8090/status");
+  });
 });

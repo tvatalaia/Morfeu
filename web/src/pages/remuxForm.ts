@@ -76,14 +76,18 @@ export function withMode(l: Layout, mode: Layout["mode"]): Layout {
 
 type Udp = { address: string; port: number; interface?: string };
 
+type SrtOut = components["schemas"]["RemuxSrt"];
+
 /** Corpo de criação e edição do re-mux. */
 export interface RemuxBody {
   name: string;
   input: Udp;
-  output: Udp;
+  output?: Udp;
   output_rtp: boolean;
   patch: NitPatch;
   layout?: Layout | null;
+  output_srt?: SrtOut | null;
+  edge_status_url?: string | null;
 }
 
 /** Frequência central do canal físico (MHz), como o servidor calcula; `null` fora da faixa. */
@@ -110,6 +114,15 @@ export interface Draft {
   /** Muda modulação e camadas (H2): o BTS é remontado. */
   rebuild: boolean;
   layout: Layout;
+  /** Saída: UDP/RTP ou SRT até o Morfeu Edge (H3). */
+  transport: "udp" | "srt";
+  srtMode: "caller" | "listener";
+  srtAddress: string;
+  srtPort: string;
+  srtLatency: string;
+  /** Senha nova; vazio = mantém a salva (ou sem senha). */
+  srtPass: string;
+  edgeUrl: string;
 }
 
 export const s = (v?: number | string | null) => (v == null ? "" : String(v));
@@ -131,7 +144,20 @@ export function draftFrom(r?: Remux): Draft {
     netName: r?.patch.network_name ?? "",
     rebuild: r?.layout != null,
     layout: r?.layout ?? hitachiLayout(),
+    transport: r?.output_srt ? "srt" : "udp",
+    srtMode: r?.output_srt?.mode ?? "caller",
+    srtAddress: r?.output_srt?.address ?? "",
+    srtPort: s(r?.output_srt?.port ?? 9000),
+    srtLatency: s(r?.output_srt?.latency_ms ?? 1000),
+    srtPass: "",
+    edgeUrl: r?.edge_status_url ?? "",
   };
+}
+
+/** Senha salva do SRT (os 4 últimos caracteres), se houver. */
+export function savedPass(r?: Remux): string | null {
+  const p = r?.output_srt?.passphrase as { set?: boolean; last4?: string } | undefined;
+  return p?.set ? (p.last4 ?? "") : null;
 }
 
 export const num = (v: string) => (v.trim() === "" ? undefined : Number(v));
@@ -140,7 +166,8 @@ export const num = (v: string) => (v.trim() === "" ? undefined : Number(v));
  * Corpo para a API: campos vazios do novo canal ficam como vêm do mux. Sem "mudar modulação e
  * camadas", não manda `layout` (ou manda `null` se o re-mux tinha, para voltar a só trocar a NIT).
  */
-export function bodyFrom(d: Draft, hadLayout = false): RemuxBody {
+export function bodyFrom(d: Draft, prev?: Remux): RemuxBody {
+  const hadLayout = prev?.layout != null;
   const p: NitPatch = {};
   if (num(d.channel) !== undefined) p.channel = num(d.channel);
   if (num(d.area) !== undefined) p.area_code = num(d.area);
@@ -152,13 +179,34 @@ export function bodyFrom(d: Draft, hadLayout = false): RemuxBody {
     port: Number(port),
     ...(iface.trim() ? { interface: iface.trim() } : {}),
   });
+  const srt = d.transport === "srt";
+  const pass = d.srtPass
+    ? { value: d.srtPass }
+    : savedPass(prev) !== null
+      ? { set: true }
+      : undefined;
+  const edge = d.edgeUrl.trim();
   return {
     name: d.name.trim(),
     input: udp(d.inAddress, d.inPort, d.inIface),
-    output: udp(d.outAddress, d.outPort, d.outIface),
+    ...(srt ? {} : { output: udp(d.outAddress, d.outPort, d.outIface) }),
     output_rtp: d.rtp,
     patch: p,
     ...(d.rebuild ? { layout: d.layout } : hadLayout ? { layout: null } : {}),
+    ...(srt
+      ? {
+          output_srt: {
+            mode: d.srtMode,
+            address: d.srtAddress.trim(),
+            port: Number(d.srtPort),
+            latency_ms: Number(d.srtLatency),
+            ...(pass ? { passphrase: pass } : {}),
+          } as SrtOut,
+        }
+      : prev?.output_srt
+        ? { output_srt: null }
+        : {}),
+    ...(edge ? { edge_status_url: edge } : prev?.edge_status_url ? { edge_status_url: null } : {}),
   };
 }
 

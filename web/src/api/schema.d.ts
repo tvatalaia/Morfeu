@@ -1489,6 +1489,8 @@ export interface paths {
                         output_rtp?: boolean;
                         patch?: components["schemas"]["NitPatch"];
                         layout?: components["schemas"]["RemuxLayout"] | null;
+                        output_srt?: components["schemas"]["RemuxSrt"] | null;
+                        edge_status_url?: string | null;
                     };
                 };
             };
@@ -2414,14 +2416,68 @@ export interface components {
             out_mbps?: number;
             dropped: number;
         };
+        /** @description Saída SRT até o Morfeu Edge da retransmissora (H3) */
+        RemuxSrt: {
+            /** @enum {string} */
+            mode: "caller" | "listener";
+            /** @description IP ou nome da retransmissora (caller) */
+            address?: string;
+            port: number;
+            latency_ms?: number;
+            stream_id?: string;
+            passphrase?: components["schemas"]["Secret"];
+            /** @enum {integer} */
+            key_length?: 16 | 24 | 32;
+            max_overhead_pct?: number;
+        };
+        SrtLinkStats: {
+            connected: boolean;
+            rtt_ms: number;
+            rate_mbps: number;
+            packets: number;
+            /** @description Perdidos no enlace */
+            lost: number;
+            /** @description Recuperados (reenviados) */
+            retransmitted: number;
+            /** @description Não recuperados a tempo */
+            dropped: number;
+            /** @description Perda no último segundo */
+            loss_pct: number;
+            reconnects?: number;
+        };
+        EdgeStats: {
+            name?: string;
+            version?: string;
+            uptime_s: number;
+            receiving: boolean;
+            not_bts: boolean;
+            in_mbps: number;
+            /** @description Entregue ao transmissor */
+            out_mbps: number;
+            packets: number;
+            /** @description Pacotes que faltaram na saída (acumulado) */
+            tsp_gaps: number;
+            tsp_gaps_last: number;
+            srt: components["schemas"]["SrtLinkStats"];
+        };
+        EdgeView: {
+            reachable: boolean;
+            checked_at?: string | null;
+            error?: string;
+            stats?: components["schemas"]["EdgeStats"];
+        };
         RemuxIn: {
             name: string;
             input: components["schemas"]["UdpTarget"];
-            output: components["schemas"]["UdpTarget"];
+            output?: components["schemas"]["UdpTarget"];
             output_rtp?: boolean;
             patch?: components["schemas"]["NitPatch"];
             /** @description Transmissão nova; ausente ou null = só troca a NIT (H1) */
             layout?: components["schemas"]["RemuxLayout"] | null;
+            /** @description Saída por SRT (H3); com ela, `output` (UDP) pode ser omitido */
+            output_srt?: components["schemas"]["RemuxSrt"] | null;
+            /** @description GET /status do Morfeu Edge, ex.: http://10.20.0.5:8090/status */
+            edge_status_url?: string | null;
         };
         Remux: {
             id: string;
@@ -2435,6 +2491,10 @@ export interface components {
             layout?: components["schemas"]["RemuxLayout"] | null;
             /** @description Capacidade de cada camada da transmissão nova */
             capacity_mbps?: number[] | null;
+            output_srt?: components["schemas"]["RemuxSrt"] | null;
+            edge_status_url?: string | null;
+            /** @description O Morfeu Edge da retransmissora (com endereço de status) */
+            edge?: components["schemas"]["EdgeView"] | null;
             /** @enum {string} */
             desired_state: "running" | "stopped";
             version: number;
@@ -2464,6 +2524,7 @@ export interface components {
                     /** @description Uso de cada camada (na remontagem, com capacidade e saída) */
                     layers?: components["schemas"]["LayerUse"][];
                     rebuilt?: boolean;
+                    srt?: components["schemas"]["SrtLinkStats"];
                 };
             };
         };

@@ -9,7 +9,17 @@ import { ApiError, del, get, patch, post } from "../api/client";
 import type { components } from "../api/schema";
 import { useAuth } from "../auth/context";
 import { Confirm, ErrorNotice, Field } from "../components/ui";
-import { bodyFrom, channelMHz, describeLayer, draftFrom, num, s, type Draft } from "./remuxForm";
+import {
+  bodyFrom,
+  channelMHz,
+  describeLayer,
+  draftFrom,
+  fmt,
+  num,
+  s,
+  savedPass,
+  type Draft,
+} from "./remuxForm";
 import LayoutEditor, { LayerUseTable } from "./RemuxLayout";
 import "./editor.css";
 
@@ -56,8 +66,7 @@ function RemuxForm({ editing, onDone }: { editing?: Remux; onDone: () => void })
     setErr(null);
     setOther(null);
     try {
-      if (editing)
-        await patch(`remuxes/${editing.id}`, bodyFrom(d, editing.layout != null), editing.version);
+      if (editing) await patch(`remuxes/${editing.id}`, bodyFrom(d, editing), editing.version);
       else await post("remuxes", bodyFrom(d));
       await qc.invalidateQueries({ queryKey: ["remuxes"] });
       onDone();
@@ -82,18 +91,97 @@ function RemuxForm({ editing, onDone }: { editing?: Remux; onDone: () => void })
       </fieldset>
       <fieldset className="block">
         <legend>Saída: BTS para a retransmissora</legend>
-        <div className="form-grid">
-          {text("outAddress", "IP de destino", "output")}
-          {text("outPort", "Porta", "output.port", { numeric: true })}
-          {text("outIface", "Interface de rede", "output.interface", { hint: "Vazio = a padrão." })}
+        <div className="mux-mode" role="radiogroup" aria-label="Como o sinal vai">
+          <label className="check">
+            <input
+              type="radio"
+              name="transport"
+              checked={d.transport === "srt"}
+              onChange={() => set({ transport: "srt" })}
+            />
+            SRT até o Morfeu Edge (recupera perdas do enlace)
+          </label>
+          <label className="check">
+            <input
+              type="radio"
+              name="transport"
+              checked={d.transport === "udp"}
+              onChange={() => set({ transport: "udp" })}
+            />
+            UDP ou RTP direto (rede sem perdas)
+          </label>
         </div>
-        <label className="check">
-          <input type="checkbox" checked={d.rtp} onChange={(e) => set({ rtp: e.target.checked })} />
-          Enviar com cabeçalho RTP
-        </label>
-        <p className="muted">
-          Se o transmissor só tem entrada ASI, use um conversor IP→ASI na retransmissora.
-        </p>
+        {d.transport === "udp" ? (
+          <>
+            <div className="form-grid">
+              {text("outAddress", "IP de destino", "output")}
+              {text("outPort", "Porta", "output.port", { numeric: true })}
+              {text("outIface", "Interface de rede", "output.interface", {
+                hint: "Vazio = a padrão.",
+              })}
+            </div>
+            <label className="check">
+              <input
+                type="checkbox"
+                checked={d.rtp}
+                onChange={(e) => set({ rtp: e.target.checked })}
+              />
+              Enviar com cabeçalho RTP
+            </label>
+          </>
+        ) : (
+          <>
+            <div className="form-grid">
+              <Field label="Conexão" error={err?.fieldMessage("output_srt.mode")}>
+                {(id) => (
+                  <select
+                    id={id}
+                    value={d.srtMode}
+                    onChange={(e) => set({ srtMode: e.target.value as Draft["srtMode"] })}
+                  >
+                    <option value="caller">A emissora chama a retransmissora</option>
+                    <option value="listener">A retransmissora chama a emissora</option>
+                  </select>
+                )}
+              </Field>
+              {d.srtMode === "caller" &&
+                text("srtAddress", "IP da retransmissora", "output_srt.address", {
+                  hint: "IP do Morfeu Edge (pela VPN ou público).",
+                })}
+              {text("srtPort", "Porta SRT", "output_srt.port", { numeric: true })}
+              {text("srtLatency", "Latência (ms)", "output_srt.latency_ms", {
+                numeric: true,
+                hint: "Internet: 1000 a 2000. Quanto maior, mais perda o SRT recupera.",
+              })}
+              <Field
+                label="Senha (AES)"
+                hint={
+                  savedPass(editing) !== null
+                    ? `Salva (final ${savedPass(editing)}). Vazio = mantém.`
+                    : "De 10 a 79 caracteres; a mesma no Edge. Vazio = sem cifra."
+                }
+                error={err?.fieldMessage("output_srt.passphrase")}
+              >
+                {(id, invalid) => (
+                  <input
+                    id={id}
+                    type="password"
+                    autoComplete="new-password"
+                    aria-invalid={invalid}
+                    value={d.srtPass}
+                    onChange={(e) => set({ srtPass: e.target.value })}
+                  />
+                )}
+              </Field>
+            </div>
+            <div className="form-grid">
+              {text("edgeUrl", "Status do Edge", "edge_status_url", {
+                placeholder: "http://10.20.0.5:8090/status",
+                hint: "O painel acompanha a retransmissora e abre alarme se ela parar.",
+              })}
+            </div>
+          </>
+        )}
       </fieldset>
       <fieldset className="block">
         <legend>Novo canal (vazio = como vem do mux)</legend>
@@ -168,6 +256,64 @@ function RemuxForm({ editing, onDone }: { editing?: Remux; onDone: () => void })
           {editing ? "Salvar" : "Criar re-mux"}
         </button>
       </div>
+    </div>
+  );
+}
+
+type SrtLinkStats = components["schemas"]["SrtLinkStats"];
+type EdgeView = components["schemas"]["EdgeView"];
+
+/** O enlace até a retransmissora: SRT visto da emissora e o Morfeu Edge. */
+function Link({ srt, edge }: { srt?: SrtLinkStats; edge?: EdgeView | null }) {
+  const e = edge?.stats;
+  return (
+    <div className="table-scroll">
+      <table className="grid">
+        <thead>
+          <tr>
+            <th>Enlace</th>
+            <th>Estado</th>
+            <th>Perdidos</th>
+            <th>Recuperados</th>
+            <th>Não recuperados</th>
+          </tr>
+        </thead>
+        <tbody>
+          {srt && (
+            <tr>
+              <td>SRT (emissora)</td>
+              <td className={srt.connected ? undefined : "error"}>
+                {srt.connected
+                  ? `Conectado · ${fmt(srt.rate_mbps)} Mb/s · RTT ${fmt(srt.rtt_ms)} ms`
+                  : "Sem conexão"}
+              </td>
+              <td>
+                {srt.lost}
+                {srt.loss_pct ? ` (${fmt(srt.loss_pct)}%)` : ""}
+              </td>
+              <td>{srt.retransmitted}</td>
+              <td className={srt.dropped ? "error" : undefined}>{srt.dropped}</td>
+            </tr>
+          )}
+          {edge && (
+            <tr>
+              <td>Retransmissora{e?.name ? ` (${e.name})` : ""}</td>
+              <td className={edge.reachable && e?.receiving ? undefined : "error"}>
+                {!edge.reachable
+                  ? `Edge ${edge.error ?? "sem resposta"}`
+                  : e?.receiving
+                    ? `Entregando ${fmt(e.out_mbps)} Mb/s ao transmissor`
+                    : "Edge sem sinal"}
+              </td>
+              <td>{e ? e.srt.lost : "—"}</td>
+              <td>{e ? e.srt.retransmitted : "—"}</td>
+              <td className={e?.tsp_gaps ? "error" : undefined}>
+                {e ? `${e.tsp_gaps} pacotes` : "—"}
+              </td>
+            </tr>
+          )}
+        </tbody>
+      </table>
     </div>
   );
 }
@@ -262,9 +408,12 @@ export default function RemuxPage() {
                 <div>
                   <h2>{r.name}</h2>
                   <p className="muted">
-                    {STATE[r.status.state]} · {r.input.address}:{r.input.port} → {r.output.address}:
-                    {r.output.port}
-                    {r.output_rtp ? " (RTP)" : ""}
+                    {STATE[r.status.state]} · {r.input.address}:{r.input.port} →{" "}
+                    {r.output_srt
+                      ? r.output_srt.mode === "caller"
+                        ? `SRT ${r.output_srt.address}:${r.output_srt.port}`
+                        : `SRT escutando na porta ${r.output_srt.port}`
+                      : `${r.output.address}:${r.output.port}${r.output_rtp ? " (RTP)" : ""}`}
                     {st ? ` · entrada ${st.in_mbps} Mb/s · saída ${st.out_mbps} Mb/s` : ""}
                   </p>
                   {r.status.state !== "stopped" && st && !st.receiving && (
@@ -312,6 +461,7 @@ export default function RemuxPage() {
                   aparece quando a NIT do mux chegar.
                 </p>
               )}
+              {(st?.srt || r.edge) && <Link srt={st?.srt} edge={r.edge} />}
               {r.layout && st?.rebuilt && st.layers && (
                 <LayerUseTable layout={r.layout} layers={st.layers} />
               )}
