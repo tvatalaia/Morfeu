@@ -52,7 +52,8 @@
 - [ ] Re-mux BTS (ADR-009): H0, H1 e H2 entregues; **aguardando aprovação do gate**. Próximas: H3 (SRT, alarmes, Chronos na saída), H4 (ASI), H5 (campo)
 - [ ] Re-mux BTS H2: comparar o arranjo das camadas e o ponteiro do IIP com uma captura do BTS real da Hitachi (alguns segundos, `tsp -I ip … -O file`)
 - [x] Re-mux BTS: recepção na retransmissora decidida (2026-12-26): mini PC com DekTec DTU-245B (USB, ASI) e TSDuck, enlace SRT, VPN só para gerência (`REMUX_BTS.md` §5a)
-- [ ] Re-mux BTS H4: comprar uma DTU-245B-SLP para o teste de bancada com o Teletronix (204 bytes, IIP/TMCC, taxa por horas, queda de enlace) antes de comprar para todas
+- [ ] Re-mux BTS: a página do TE7040H digital (UBX) lista **entrada BTS Ethernet (GbE)**. Confirmar com a Teletronix se as unidades instaladas têm essa entrada e o protocolo (UDP/RTP, multicast, 204 bytes, buffer) e o formato do descompressor de BTS. Se tiver, o H4 (ASI) não é necessário e não se compra placa
+- [ ] Re-mux BTS H4 (só se não houver entrada IP): placa ASI para teste de bancada com o Teletronix; opções mais baratas que a DTU-245B: Tecsys TS9090-ASI/IP, DekTec PCIe usada, TBS690B-Lite
 - [ ] Re-mux BTS: informar o enlace de cada retransmissora (fibra, rádio ou internet; Mb/s) e confirmar o significado de "SAT" no código do Teletronix
 - [ ] Engenharia/Anatel: a retransmissora usa o mesmo Network ID da geradora ou um próprio? (Service IDs)
 - [ ] Lote G (ADR-008): MPTS com tabela de PIDs, tabelas editáveis e importação do backup da Hitachi; **aguardando aprovação do gate**

@@ -24,9 +24,20 @@ Teletronix TE7040H-1K-250D (250 W digital, catálogo recebido em 26/12/2026):
 - ISDB-Tb com DQPSK, QPSK, 16QAM e 64QAM, FEC 1/2 a 7/8, guarda 1/4 a 1/32, IFFT 2K/4K/8K;
 - VHF 7 a 13 e UHF 14 a 68; GPS interno com 10 MHz e 1PPS (MFN e SFN).
 
-Consequência: na retransmissora o BTS que chega por IP precisa virar ASI antes do transmissor
-(conversor IP→ASI ou o Morfeu em modo receptor com placa ASI). Por isso o H4 (ASI) é
-necessário para estas retransmissoras. Os modos do transmissor cobrem tudo o que o H2 gera.
+**Atualização (26/12/2026, página do produto "Transmissor de TV Digital 250W (UBX)",
+TE7040H):** a versão digital UBX lista **entrada BTS Ethernet (GbE)** e outra entrada
+Ethernet, além de ASI A e B (TS ou BTS), satélite DVB-S/S2, recepção do ar, GPS,
+**descompressor de BTS** (com troca de canal virtual e NIT, para outras marcas de compressor
+também) e remux por software. A página não diz se a entrada IP é de série ou opcional, nem o
+protocolo (UDP/RTP, multicast, tamanho do buffer). A lâmina anterior (ASI só) era de outra
+versão ou desatualizada.
+
+Consequência: **se as unidades instaladas tiverem a entrada BTS Ethernet, o Morfeu entrega o
+BTS direto por IP e o H4 (ASI) deixa de ser necessário.** Falta confirmar com a Teletronix,
+para as unidades instaladas: entrada GbE presente (ou como habilitar); UDP ou RTP; unicast e
+multicast; pacote de 204 bytes; pacotes por datagrama; tamanho do buffer de jitter; e o
+formato aceito pelo descompressor de BTS (se for aberto, o Morfeu pode mandar o BTS
+comprimido e economizar banda). Os modos do transmissor cobrem tudo o que o H2 gera.
 
 ## 2. O pacote do BTS (204 bytes)
 
