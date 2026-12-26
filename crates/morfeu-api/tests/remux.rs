@@ -387,3 +387,192 @@ async fn transmissao_nova_pela_api_valida_confere_capacidade_e_remonta() {
     .await
     .expect(200);
 }
+
+/// Processo filho que morre junto com o teste (mesmo se o teste falhar).
+struct Child(std::process::Child);
+
+impl Drop for Child {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+/// H3: saída SRT até um Morfeu Edge de verdade (processo `morfeu-worker edge`), senha no
+/// cofre, estado da retransmissora no painel e alarmes quando o Edge some.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn saida_srt_ate_o_edge_com_estado_da_retransmissora_e_alarmes() {
+    const PASS: &str = "senha-SRT-da-retransmissora";
+    let app = TestApp::new().await;
+    let admin = app.admin().await;
+    let pin = free_port();
+    let (p_srt, p_status) = (free_port(), {
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        l.local_addr().unwrap().port()
+    });
+    let tx_sink = UdpSocket::bind("127.0.0.1:0").unwrap();
+    tx_sink
+        .set_read_timeout(Some(Duration::from_millis(300)))
+        .unwrap();
+
+    // o Edge da retransmissora (processo à parte, como no NanoPi)
+    let dir = std::env::temp_dir().join(format!("edge-{p_srt}"));
+    std::fs::create_dir_all(&dir).unwrap();
+    let cfg = dir.join("edge.json");
+    std::fs::write(
+        &cfg,
+        json!({
+            "version": 1, "name": "Lagarto",
+            "input": {"mode": "listener", "address": "127.0.0.1", "port": p_srt, "latency_ms": 300,
+                      "passphrase": {"value": PASS}},
+            "passphrase": PASS,
+            "output": {"address": "127.0.0.1", "port": tx_sink.local_addr().unwrap().port()},
+            "status_listen": format!("127.0.0.1:{p_status}")
+        })
+        .to_string(),
+    )
+    .unwrap();
+    let mut edge = Child(
+        std::process::Command::new(worker_bin())
+            .args(["edge", cfg.to_str().unwrap()])
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+            .unwrap(),
+    );
+
+    let srt = |pass: Value| {
+        json!({"mode": "caller", "address": "127.0.0.1", "port": p_srt, "latency_ms": 300,
+               "passphrase": pass})
+    };
+    let mut body = json!({
+        "name": "Retransmissora Lagarto",
+        "input": {"address": "127.0.0.1", "port": pin},
+        "output_srt": srt(json!({"value": "curta"})),
+        "edge_status_url": format!("http://127.0.0.1:{p_status}/status"),
+        "patch": {"channel": 22}
+    });
+    let r = app.post("/api/v1/remuxes", body.clone(), &admin).await;
+    r.expect(422);
+    assert!(r.text.contains("output_srt.passphrase"), "{}", r.text);
+    body["output_srt"] = srt(json!({"set": true}));
+    let r = app.post("/api/v1/remuxes", body.clone(), &admin).await;
+    assert!(r.text.contains("REQUIRED"), "{}", r.text);
+    body["edge_status_url"] = json!("ftp://x");
+    body["output_srt"] = srt(json!({"value": PASS}));
+    let r = app.post("/api/v1/remuxes", body.clone(), &admin).await;
+    assert!(r.text.contains("edge_status_url"), "{}", r.text);
+    body["edge_status_url"] = json!(format!("http://127.0.0.1:{p_status}/status"));
+
+    // sem o campo de saída UDP: a saída é o SRT
+    let r = app.post("/api/v1/remuxes", body.clone(), &admin).await;
+    r.expect(201);
+    let id = r.json["id"].as_str().unwrap().to_string();
+    assert_eq!(r.json["output_srt"]["passphrase"]["set"], true);
+    assert_eq!(r.json["output_srt"]["passphrase"]["last4"], "sora");
+    assert!(!r.text.contains(PASS), "senha não volta: {}", r.text);
+    let audit: Vec<String> = sqlx::query_scalar(
+        "SELECT COALESCE(\"before\", '') || COALESCE(\"after\", '') FROM audit_log",
+    )
+    .fetch_all(&app.st.db)
+    .await
+    .unwrap();
+    assert!(
+        audit.iter().all(|a| !a.contains(PASS)),
+        "senha fora da auditoria"
+    );
+    app.post(
+        &format!("/api/v1/remuxes/{id}/actions/start"),
+        json!({}),
+        &admin,
+    )
+    .await
+    .expect(200);
+    tokio::time::sleep(Duration::from_millis(1500)).await;
+
+    // o mux manda; o "transmissor" recebe pelo Edge
+    let feeder = feed_live(pin, 10);
+    let mut got = 0usize;
+    let end = Instant::now() + Duration::from_secs(4);
+    let mut buf = vec![0u8; 65_536];
+    while Instant::now() < end {
+        if let Ok(n) = tx_sink.recv(&mut buf) {
+            got += n;
+        }
+    }
+    let client = reqwest::Client::new();
+    morfeu_api::remux_monitor::check(&app.st, &client).await;
+    let v = app.get(&format!("/api/v1/remuxes/{id}"), &admin).await.json;
+    feeder.join().unwrap();
+    assert!(got > 5 * 4352 * BTS, "o transmissor recebeu {got} bytes");
+    let s = &v["status"]["stats"];
+    assert_eq!(s["srt"]["connected"], true, "{v}");
+    let e = &v["edge"];
+    assert_eq!(e["reachable"], true, "{v}");
+    assert_eq!(e["stats"]["name"], "Lagarto");
+    assert_eq!(e["stats"]["receiving"], true, "{v}");
+    assert_eq!(e["stats"]["srt"]["connected"], true);
+    assert_eq!(e["stats"]["tsp_gaps"], 0);
+
+    // o Edge some: alarmes de SRT e da retransmissora
+    edge.0.kill().unwrap();
+    let _ = edge.0.wait();
+    let mut codes = Vec::new();
+    for _ in 0..12 {
+        morfeu_api::remux_monitor::check(&app.st, &client).await;
+        app.clock.advance(Duration::from_secs(2));
+        app.st.alarms.tick_now().await;
+        let r = app.get("/api/v1/alarms/active", &admin).await;
+        codes = r.json["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|a| a["code"].as_str().unwrap().to_string())
+            .collect();
+        if codes.contains(&"REMUX_RETRANSMISSORA_SEM_RESPOSTA".to_string())
+            && codes.contains(&"REMUX_SRT_DESCONECTADO".to_string())
+        {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(700)).await;
+    }
+    assert!(
+        codes.contains(&"REMUX_RETRANSMISSORA_SEM_RESPOSTA".to_string()),
+        "{codes:?}"
+    );
+    assert!(
+        codes.contains(&"REMUX_SRT_DESCONECTADO".to_string()),
+        "{codes:?}"
+    );
+    let v = app.get(&format!("/api/v1/remuxes/{id}"), &admin).await.json;
+    assert_eq!(v["edge"]["reachable"], false, "{v}");
+
+    // parar fecha as condições do re-mux; trocar para UDP apaga a senha
+    app.post(
+        &format!("/api/v1/remuxes/{id}/actions/stop"),
+        json!({}),
+        &admin,
+    )
+    .await
+    .expect(200);
+    let ver = v["version"].as_i64().unwrap();
+    let r = with_etag(
+        &app,
+        &admin,
+        Method::PATCH,
+        &format!("/api/v1/remuxes/{id}"),
+        json!({"output_srt": null, "output": {"address": "127.0.0.1", "port": free_port()}}),
+        ver,
+    )
+    .await;
+    r.expect(200);
+    assert!(r.json["output_srt"].is_null());
+    let last4: Option<String> =
+        sqlx::query_scalar("SELECT srt_secret_last4 FROM remux WHERE id = ?")
+            .bind(&id)
+            .fetch_one(&app.st.db)
+            .await
+            .unwrap();
+    assert!(last4.is_none());
+    let _ = std::fs::remove_dir_all(dir);
+}

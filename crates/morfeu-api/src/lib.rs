@@ -20,6 +20,7 @@ pub mod password;
 pub mod principal;
 pub mod ratelimit;
 pub mod rbac;
+pub mod remux_monitor;
 pub mod request_id;
 pub mod retention;
 pub mod routes;
@@ -104,6 +105,7 @@ pub async fn build_state(cfg: Config, clock: Arc<dyn Clock>) -> anyhow::Result<A
     let st = AppState {
         muxes,
         remuxes,
+        edges: Arc::default(),
         alarms,
         notifier,
         health,
@@ -119,6 +121,7 @@ pub async fn build_state(cfg: Config, clock: Arc<dyn Clock>) -> anyhow::Result<A
         manager,
     };
     netif::spawn_monitor(st.clone());
+    remux_monitor::spawn(st.clone());
     Ok(st)
 }
 

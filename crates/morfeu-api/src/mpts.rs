@@ -122,7 +122,18 @@ where
         let dir = self.run_dir.join(format!("{}-{id}", self.kind));
         std::fs::create_dir_all(&dir)?;
         let path = dir.join("config.json");
-        std::fs::write(&path, serde_json::to_vec(cfg).unwrap_or_default())?;
+        // 0600: a configuração pode levar a senha do SRT (re-mux, H3)
+        {
+            use std::io::Write as _;
+            use std::os::unix::fs::OpenOptionsExt as _;
+            let _ = std::fs::remove_file(&path);
+            std::fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .mode(0o600)
+                .open(&path)?
+                .write_all(&serde_json::to_vec(cfg).unwrap_or_default())?;
+        }
         let (tx, rx) = watch::channel(false);
         let status = Arc::new(StdMutex::new(ProcStatus {
             state: "running",
