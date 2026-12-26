@@ -20,6 +20,8 @@ use crate::shared::{lock, Shared};
 
 /// Prazo para o pipeline entrar no ar (US-2.1).
 pub const START_TIMEOUT: Duration = Duration::from_secs(10);
+/// Prazo para o EOS limpo ao parar (o mux fecha os pacotes pendentes); passado, para assim mesmo.
+pub const EOS_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// Como o worker terminou (vira o código de saída do processo).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -151,28 +153,60 @@ impl WorkerHandle {
 
     fn finish(self, exit: Exit) -> Exit {
         let sh = &self.shared;
+        // o pipeline pode ir ao estado nulo (não há envio de EOS preso segurando a trava)
+        let mut can_null = true;
         if exit == Exit::Stopped {
             sh.transition(ChannelEvent::Stop, None);
-            // EOS limpo: o mux fecha os pacotes pendentes antes de parar
-            self.pipeline.send_event(gst::event::Eos::new());
-            let deadline = Instant::now() + Duration::from_secs(5);
-            while !sh.eos.load(Ordering::SeqCst) && Instant::now() < deadline {
+            // EOS limpo: o mux fecha os pacotes pendentes antes de parar. O envio vai numa
+            // linha de execução à parte porque, raramente, ele fica preso numa trava interna
+            // do GStreamer (consulta serializada pelo fallbackswitch com as filas; achado nos
+            // testes de SCTE) e, preso, segura também a trava de estado do pipeline.
+            let p = self.pipeline.clone();
+            let eos = std::thread::spawn(move || {
+                p.send_event(gst::event::Eos::new());
+            });
+            let deadline = Instant::now() + EOS_TIMEOUT;
+            while !(sh.eos.load(Ordering::SeqCst) && eos.is_finished()) && Instant::now() < deadline
+            {
                 std::thread::sleep(Duration::from_millis(20));
+            }
+            if eos.is_finished() {
+                let _ = eos.join();
+            } else {
+                // preso: pedir o estado nulo travaria aqui também. O processo do canal termina
+                // logo em seguida e o sistema solta tudo.
+                can_null = false;
+                eprintln!(
+                    "morfeu-worker: o EOS ficou preso no GStreamer; encerrando sem esperar o pipeline"
+                );
             }
             sh.transition(ChannelEvent::Stopped, None);
         }
-        let _ = self.pipeline.set_state(gst::State::Null);
+        if can_null {
+            let _ = self.pipeline.set_state(gst::State::Null);
+        }
         sh.shutdown.store(true, Ordering::SeqCst);
         if let Some(o) = lock(&sh.outputs).as_mut() {
             o.finalize_hls(sh);
             o.stop_all();
         }
-        for t in self.threads {
-            let _ = t.join();
-        }
         let side = std::mem::take(&mut *lock(&sh.side_threads));
-        for t in side {
-            let _ = t.join();
+        let threads = self.threads.into_iter().chain(side);
+        if can_null {
+            for t in threads {
+                let _ = t.join();
+            }
+        } else {
+            // com o pipeline preso, uma linha pode estar presa nele: espera um pouco e segue
+            let deadline = Instant::now() + Duration::from_secs(2);
+            for t in threads {
+                while !t.is_finished() && Instant::now() < deadline {
+                    std::thread::sleep(Duration::from_millis(20));
+                }
+                if t.is_finished() {
+                    let _ = t.join();
+                }
+            }
         }
         let _ = std::fs::remove_file(&self.socket);
         exit

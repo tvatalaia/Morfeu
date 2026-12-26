@@ -12,6 +12,7 @@
 
 | Data | Decisão |
 |---|---|
+| 2026-12-26 | **Gate do re-mux H3 aprovado ("Sim") e correção da trava ao parar o canal autorizada:** EOS com prazo, sem segurar o encerramento |
 | 2026-12-26 | **Re-mux H3 entregue:** saída SRT no re-mux (mensagens de 6 pacotes), Morfeu Edge (`morfeu-worker edge`: SRT → UDP de 7 pacotes, contador TSP, `GET /status`), senha no cofre, vigia do Edge e alarmes `REMUX_*`, tela com o enlace, pacote `morfeu-edge` e guia NanoPi/MikroTik. Teste com 2% de perda no enlace: BTS inteiro no transmissor |
 | 2026-12-26 | **Gate do re-mux H2 aprovado ("Sim") e H3 autorizado:** saída SRT no re-mux e **Morfeu Edge** na retransmissora (recebe SRT, entrega UDP ao transmissor pela entrada BTS Ethernet; NanoPi R5S com Debian como aparelho de referência, também MikroTik com contêiner ou mini PC), estado da retransmissora no painel e alarmes |
 | 2026-12-26 | **Re-mux BTS H2 autorizado ("Pode") e entregue:** troca de modulação e camadas com BTS remontado (quadro com a capacidade de cada camada pela ABNT NBR 15601, IIP novo, PCR reescrito, relógio próprio a 32,5079 Mb/s seguindo o do mux, saída contínua sem entrada), NIT com modo/guarda/modulação novos, recusa `DOES_NOT_FIT` no ar, editor de camadas na tela (computador e celular). Conferido com TSDuck (`isdbinfo`, `tables`, `pcrverify` 50 µs) e o analisador do Chronos. 391 Rust + 57 web |
@@ -52,8 +53,9 @@
 - [ ] TI: e-mail da engenharia para o campo mantenedor do pacote (hoje `engenharia@tvatalaia.local`) e o certificado da CA interna para `morfeuctl tls-instalar`
 - [ ] Lote F (ADR-007): F1 a F5 feitos (perfil ISDB-Tb: PMT, PCR em PID próprio, áudio LATM, teste de conformidade, legenda ABNT nos PIDs 278/530); **aguardando aprovação do gate**. Confirmar o CRC e o DMF da legenda com uma captura do ar da Hitachi
 - [x] Re-mux BTS (ADR-009): H0, H1 e H2 entregues e aprovados
-- [ ] **Defeito achado (anterior ao H3):** o teste `scte` às vezes trava ao parar o canal: `WorkerHandle::finish` manda EOS ao pipeline e o `gst_element_send_event` fica preso numa trava do `libgstbase` (fonte ao vivo). Reproduz também na versão de antes do H3 (6f25c38), 1 vez em 2. Risco: parar um canal pode travar. Correção proposta: mandar o EOS sem bloquear o encerramento (com prazo) e seguir para o estado nulo
-- [ ] Re-mux BTS H3 entregue (saída SRT, Morfeu Edge, estado da retransmissora, alarmes, pacote `morfeu-edge`); **aguardando aprovação do gate**. Próximo: teste de bancada com NanoPi R5S + Teletronix (H5)
+- [x] **Defeito corrigido (anterior ao H3):** parar o canal às vezes travava. O EOS enviado ao pipeline ficava preso numa consulta serializada entre o `fallbackswitch` e as filas, e preso segurava a trava de estado do pipeline (pedir o estado nulo também travava). Agora o EOS vai numa linha à parte com prazo de 5 s; se ficar preso, o canal encerra sem esperar o pipeline e o processo termina. Nos testes de SCTE o caso preso aconteceu 4 vezes em 8 rodadas e todas terminaram
+- [x] Re-mux BTS H3 entregue e aprovado (saída SRT, Morfeu Edge, estado da retransmissora, alarmes, pacote `morfeu-edge`)
+- [ ] Re-mux BTS H5: teste de bancada com NanoPi R5S + Teletronix (entrada BTS Ethernet) por algumas horas, de preferência no enlace real
 - [ ] Re-mux BTS H2: comparar o arranjo das camadas e o ponteiro do IIP com uma captura do BTS real da Hitachi (alguns segundos, `tsp -I ip … -O file`)
 - [x] Re-mux BTS: recepção na retransmissora decidida (2026-12-26): mini PC com DekTec DTU-245B (USB, ASI) e TSDuck, enlace SRT, VPN só para gerência (`REMUX_BTS.md` §5a)
 - [ ] Re-mux BTS: a página do TE7040H digital (UBX) lista **entrada BTS Ethernet (GbE)**. Confirmar com a Teletronix se as unidades instaladas têm essa entrada e o protocolo (UDP/RTP, multicast, 204 bytes, buffer) e o formato do descompressor de BTS. Se tiver, o H4 (ASI) não é necessário e não se compra placa
