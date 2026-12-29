@@ -1,0 +1,66 @@
+# Morfeu: um canal (ADR-004, T5.14). A API liga e desliga esta unidade pelo systemctl
+# (a regra do polkit em /usr/share/polkit-1/rules.d/50-morfeu.rules libera só estas
+# unidades para o usuário morfeu). O canal não depende da API: segue no ar quando ela
+# reinicia ou é atualizada, e a API se reconecta ao socket do canal.
+# Ver um canal: systemctl status morfeu-worker@<id> · journalctl -u morfeu-worker@<id>
+[Unit]
+Description=Morfeu: canal %i
+Documentation=file:///usr/share/doc/morfeu/README.md
+After=network-online.target
+Wants=network-online.target
+# 5 falhas em 10 min e o systemd desiste (o painel mostra "falhou")
+StartLimitIntervalSec=600
+StartLimitBurst=5
+
+[Service]
+Type=exec
+User=morfeu
+Group=morfeu
+SupplementaryGroups=video render morfeu-hls
+Environment=MORFEU_RUN_DIR=/run/morfeu/channels
+EnvironmentFile=-/etc/morfeu/morfeu.env
+# a configuração é gravada pela API antes de ligar (modo 0600)
+ExecStart=/usr/lib/morfeu/morfeu-worker run ${MORFEU_RUN_DIR}/%i/config.json
+Restart=on-failure
+RestartSec=2
+# 2 = configuração inválida, 5 = pipeline não monta: repetir não adianta
+RestartPreventExitStatus=2 5
+# o worker fecha o TS (EOS) ao receber SIGTERM; o EOS preso desiste em 5 s
+TimeoutStopSec=12
+LimitNOFILE=65536
+UMask=0027
+ReadWritePaths=/run/morfeu /var/lib/morfeu
+
+# Endurecimento, igual ao da API (T15.2). Verificar: systemd-analyze security morfeu-worker@x
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+AmbientCapabilities=
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateUsers=no
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+ProtectProc=invisible
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+KeyringMode=private
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallFilter=~@privileged @obsolete
+SystemCallErrorNumber=EPERM
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
+DevicePolicy=closed
+DeviceAllow=char-blackmagic rw
+DeviceAllow=char-nvidia-frontend rw
+DeviceAllow=char-nvidia-uvm rw
+DeviceAllow=char-nvidia-caps rw
+DeviceAllow=char-drm rw
+# o GStreamer (liborc) gera código em tempo de execução
+MemoryDenyWriteExecute=no

@@ -2,9 +2,9 @@
 
 > Fonte única da verdade do projeto. Em um novo contexto, leia este arquivo e a pasta `/docs` antes de qualquer ação.
 
-**Última atualização:** 2026-12-10 (Fase 6 aprovada; desenvolvimento em emulação completo)
+**Última atualização:** 2026-12-29 (canais no systemd, backup antes de atualizar, versões na Home)
 **Fase atual:** 6 — Operação **aprovada** (2026-12-10) · próximo: janela no servidor de referência (`JANELA_SERVIDOR.md`)
-**Situação:** Lote A: 💻 T1.1–T1.5 concluídas · ⏸️ T1.6–T1.10 aguardando o servidor. Lotes B, C, D e E validados em emulação. Fase 5 (QA) entregue: `TEST_REPORT.md`, `SECURITY_AUDIT.md`, `JANELA_SERVIDOR.md`. Tarefas de servidor: T4.9, T4.10, T5.14, T6.8, T7.4 (Dolby), T7.6, T7.7, T9.8, T10.5, T11.6, T12.6, T15.5, T15.7.
+**Situação:** Lote A: 💻 T1.1–T1.5 concluídas · ⏸️ T1.6–T1.10 aguardando o servidor. Lotes B, C, D e E validados em emulação. Fase 5 (QA) entregue: `TEST_REPORT.md`, `SECURITY_AUDIT.md`, `JANELA_SERVIDOR.md`. Tarefas de servidor: T4.9, T4.10, T6.8, T7.4 (Dolby), T7.6, T7.7, T9.8, T10.5, T11.6, T12.6, T15.7 (T5.14 e T15.5 entregues; conferir no servidor).
 
 ---
 
@@ -12,6 +12,7 @@
 
 | Data | Decisão |
 |---|---|
+| 2026-12-29 | **Melhorias da fase do servidor autorizadas ("pode fazer"), começando pelo T5.14, "como no Chronos": versões na Home com as melhorias e backup antes de cada atualização.** Entregue: cada canal é a unidade `morfeu-worker@<id>.service` (polkit só para essas unidades); a API liga/desliga, se reconecta ao canal que ficou no ar quando ela reinicia (mesmo sem `autostart`), desliga unidades órfãs e cai para processo filho se o systemd recusar; quem religa canal que caiu é o systemd (5 em 10 min). `morfeu-update` faz backup (banco + `/etc/morfeu`) antes de instalar e guarda 3 pacotes; `morfeuctl versoes` e `morfeuctl reverter` (pula a versão revertida). `packaging/versoes.json` → `/system/versions` → painel **Versões** no Mosaico. Testes: `tests/units.rs` (systemctl de mentira: API reinicia e o canal fica no mesmo processo; systemd religa; parar desliga; órfã desligada; sem systemd vira filho) e `scripts/test-update-revert.sh` na CI |
 | 2026-12-29 | **Atualização automática pelo GitHub** (pedido: "assim que sair", token só de leitura): `morfeu-update` + `morfeu-update.timer` (5 min) conferem o GitHub Releases, baixam o `.deb`, conferem o SHA-256 e instalam; `morfeuctl atualizacao token|ligar|desligar|estado` e `morfeuctl atualizar`; `scripts/publish-release.sh` publica. Versão do pacote passa a `0.1.0+<commits>.g<hash>` (crescente). Cada atualização reinicia a API e derruba os canais por alguns segundos até o T5.14 |
 | 2026-12-29 | **Defeito achado no servidor e corrigido:** canal transcoder **entrelaçado** (1080i) caía ao conectar a entrada (`live_in: Internal data stream error`, código 4). O vídeo recebido (progressivo, ou entrelaçado "misto" do `avdec_h264`) não negociava com as caps entrelaçadas do canal. Agora passa pelo mesmo caminho do decoder (progressivo na taxa de campos → `interlace` TFF). Teste novo com SRT caller e fontes entrelaçada e progressiva |
 | 2026-12-26 | **Gate do re-mux H3 aprovado ("Sim") e correção da trava ao parar o canal autorizada:** EOS com prazo, sem segurar o encerramento |
@@ -156,7 +157,7 @@ Testes: 12 de ponta a ponta no worker (sobem o canal, capturam o UDP e conferem 
 | T5.2 Cofre AES-256-GCM | ✅ | AAD `canal|campo`; segredo nunca em JSON, log ou auditoria (testado) |
 | T5.3 Validar e criar | ✅ | Erros por campo com limites; 409 com o canal dono; aviso de capacidade |
 | T5.4 Ler, alterar, excluir com `If-Match` | ✅ | 412 com a versão atual; segredo mantido quando o cliente devolve `{"set": true}` |
-| T5.5 Supervisor | ✅ emulação | Processos filhos; systemd fica para o T5.14 |
+| T5.5 Supervisor | ✅ emulação | Processos filhos (emulação, testes) ou unidades do systemd (T5.14) |
 | T5.6 Iniciar, parar, reiniciar | ✅ | Idempotentes; parar no ar exige o nome do canal |
 | T5.7 Estado ao vivo | ✅ | Estado, motivo, métricas, PID e reinícios por canal |
 | T5.8 WebSocket | ✅ | Tópicos por canal, todos os canais e configuração |
@@ -165,7 +166,7 @@ Testes: 12 de ponta a ponta no worker (sobem o canal, capturam o UDP e conferem 
 | T5.11 Aplicar com volta automática | ✅ | Configuração que não sobe é desfeita e a anterior volta ao ar (`CONFIG_REJECTED`) |
 | T5.12 Canal protegido | ✅ | Operador recebe `CHANNEL_PROTECTED` |
 | T5.13 Slate | ✅ | PNG/JPEG conferido pelo conteúdo, recodificado, até 10 MB; exclusão bloqueada se em uso |
-| T5.14 systemd, polkit, portas reais | ⏸️ servidor | — |
+| T5.14 systemd, polkit, portas reais | ✅ código · ⏸️ servidor | `morfeu-worker@.service` + `50-morfeu.rules`; `units.rs`, `tests/units.rs`. Conferir no servidor: polkit ativo, canal no ar durante `apt install`. MPTS e re-mux seguem filhos da API |
 
 Testes: 16 de ponta a ponta com workers reais (incluindo WebSocket em servidor HTTP real) + 5 do cofre.
 
@@ -322,7 +323,7 @@ Defeitos achados pela demonstração e corrigidos: break preso na API depois da 
 | T15.2 systemd e nftables | ✅ | `systemd-analyze security`: 1,6 (API) e 1,0 (cópia), "OK"; firewall validado com `nft -c`, aplicado à mão |
 | T15.3 TLS e cabeçalhos | ✅ | Autoassinado na instalação; `morfeuctl tls-instalar` confere o par; CSP, HSTS e demais cabeçalhos testados pelo `curl` e pela CI |
 | T15.4 Modo emulação no notebook | ✅ | `deploy/emulacao/`: o mesmo `.deb` num contêiner; painel usado do assistente ao canal no ar |
-| T15.5 Atualização sem derrubar canais | ⏸️ servidor | Depende da `morfeu-worker@.service` (T5.14) |
+| T15.5 Atualização sem derrubar canais | ✅ código · ⏸️ servidor | Só a API reinicia; backup antes de instalar e `morfeuctl reverter` (`scripts/test-update-revert.sh`) |
 | T15.6 Cópia diária e restauração | ✅ | `morfeu-backup.timer` + `morfeuctl`; `scripts/test-backup-restore.sh` na CI |
 | T15.7 Aceitação no servidor | ⏸️ servidor | — |
 

@@ -12,6 +12,8 @@
 #   morfeuctl atualizacao token <TOKEN>  token só de leitura do GitHub (liga a automática)
 #   morfeuctl atualizacao ligar|desligar instala sozinho ou não
 #   morfeuctl atualizacao estado         última conferência e resultado
+#   morfeuctl versoes                    backups feitos antes de cada atualização
+#   morfeuctl reverter [versão] [-y]     volta para a versão anterior (pacote e banco)
 set -euo pipefail
 
 ENV_FILE=${MORFEU_ENV_FILE:-/etc/morfeu/morfeu.env}
@@ -29,7 +31,8 @@ TLS_DIR=${MORFEU_TLS_DIR:-/etc/morfeu/tls}
 NFT_FILE=${MORFEU_NFT_FILE:-/etc/morfeu/nftables.nft}
 
 die() { echo "morfeuctl: $*" >&2; exit 1; }
-need_root() { [ "$(id -u)" -eq 0 ] || die "rode com sudo"; }
+# MORFEU_SEM_ROOT=1 só nos testes (scripts/test-*.sh), fora do servidor
+need_root() { [ "${MORFEU_SEM_ROOT:-}" = 1 ] || [ "$(id -u)" -eq 0 ] || die "rode com sudo"; }
 has_systemd() { [ -d /run/systemd/system ]; }
 
 # ---------------------------------------------------------------- cópia de segurança
@@ -213,14 +216,14 @@ set_update_var() {
     else
         echo "$key=$value" >> "$UPDATE_ENV"
     fi
-    chown root:root "$UPDATE_ENV"
+    chown root:root "$UPDATE_ENV" 2> /dev/null || [ "${MORFEU_SEM_ROOT:-}" = 1 ]
     chmod 0600 "$UPDATE_ENV"
 }
 
 update_status() {
     local f=$STATE/update-status.json
     if [ -f "$f" ]; then
-        python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); print("%s  %s  instalada %s  publicada %s  %s" % (d["checked_at"], d["result"], d["installed"] or "-", d["latest"] or "-", d["message"]))' "$f"
+        python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); print("%s  %s  instalada %s  publicada %s  %s%s" % (d["checked_at"], d["result"], d["installed"] or "-", d["latest"] or "-", d["message"], ("  backup " + d["backup"]) if d.get("backup") else ""))' "$f"
     else
         echo "ainda não conferiu"
     fi
@@ -247,6 +250,81 @@ update_cmd() {
     esac
 }
 
+SAFE_DIR=${MORFEU_UPDATE_BACKUP_DIR:-$STATE/backup/atualizacoes}
+PKG_DIR=${MORFEU_UPDATE_WORK:-$STATE/update}
+
+# valor de chave=valor no versao.txt de um backup
+backup_field() { sed -n "s/^$2=//p" "$1/versao.txt" 2> /dev/null | head -1; }
+
+versions() {
+    [ -d "$SAFE_DIR" ] || { echo "nenhum backup de atualização ainda"; return; }
+    printf '%-26s %-24s %-24s %s\n' "quando" "de" "para" "pasta"
+    find "$SAFE_DIR" -mindepth 1 -maxdepth 1 -type d -printf '%f\n' | sort -r | while read -r d; do
+        printf '%-26s %-24s %-24s %s\n' "$(backup_field "$SAFE_DIR/$d" quando)" \
+            "$(backup_field "$SAFE_DIR/$d" de)" "$(backup_field "$SAFE_DIR/$d" para)" "$SAFE_DIR/$d"
+    done
+}
+
+# volta para a versão anterior: o pacote dela e o banco como estava antes da atualização
+revert() {
+    need_root
+    local target="" yes=0
+    for a in "$@"; do
+        case $a in -y | --sim) yes=1 ;; *) target=$a ;; esac
+    done
+    local current
+    current=$(dpkg-query -W -f='${Version}' morfeu 2> /dev/null || true)
+    local dir=""
+    if [ -z "$target" ]; then
+        # o backup mais novo que levou à versão atual
+        while read -r d; do
+            if [ "$(backup_field "$SAFE_DIR/$d" para)" = "$current" ]; then dir=$SAFE_DIR/$d; break; fi
+        done < <(find "$SAFE_DIR" -mindepth 1 -maxdepth 1 -type d -printf '%f\n' 2> /dev/null | sort -r)
+        [ -n "$dir" ] || die "não há backup feito antes da atualização para $current; veja: morfeuctl versoes"
+        target=$(backup_field "$dir" de)
+    else
+        while read -r d; do
+            if [ "$(backup_field "$SAFE_DIR/$d" de)" = "$target" ]; then dir=$SAFE_DIR/$d; break; fi
+        done < <(find "$SAFE_DIR" -mindepth 1 -maxdepth 1 -type d -printf '%f\n' 2> /dev/null | sort -r)
+        [ -n "$dir" ] || die "não há backup de quando a versão $target estava no ar; veja: morfeuctl versoes"
+    fi
+    [ "$target" != nenhuma ] || die "antes de $current o Morfeu não estava instalado"
+    [ "$target" != "$current" ] || die "a versão $target já é a instalada"
+    local arch deb
+    arch=$(dpkg --print-architecture)
+    deb="$PKG_DIR/morfeu_${target}_${arch}.deb"
+    if [ ! -f "$deb" ]; then
+        echo "baixando o pacote da versão $target do GitHub..."
+        deb=$("${MORFEU_UPDATE_BIN:-/usr/sbin/morfeu-update}" baixar "$target") || die "não consegui o pacote da versão $target"
+    fi
+    echo "Voltar de $current para $target:"
+    echo "  pacote: $deb"
+    echo "  banco:  $dir (como estava antes da atualização; o que mudou depois se perde)"
+    echo "  a atualização automática vai pular a $current e esperar a próxima versão"
+    echo "  os canais seguem no ar; reinicie cada um no painel para usar o worker antigo"
+    if [ "$yes" -ne 1 ]; then
+        local ok
+        read -r -p "Confirma? Digite SIM: " ok
+        [ "$ok" = SIM ] || die "cancelado"
+    fi
+    set_update_var MORFEU_UPDATE_SKIP "$current"
+    if has_systemd; then systemctl stop morfeu-api || true; fi
+    if [ -f "$dir/morfeu.db.gz" ]; then
+        [ -f "$DB" ] && cp -p "$DB" "$DB.antes-da-reversao-$(date +%Y%m%d-%H%M%S)"
+        rm -f "$DB-wal" "$DB-shm"
+        gzip -dc "$dir/morfeu.db.gz" > "$DB.novo"
+        chown morfeu:morfeu "$DB.novo" 2> /dev/null || true
+        chmod 0640 "$DB.novo"
+        mv "$DB.novo" "$DB"
+        echo "banco de volta ao de $(backup_field "$dir" quando)"
+    fi
+    DEBIAN_FRONTEND=noninteractive apt-get install -y -q --allow-downgrades \
+        -o Dpkg::Options::=--force-confold "$deb" \
+        || die "a instalação da versão $target falhou; o banco já voltou (cópia do atual em $DB.antes-da-reversao-*)"
+    if has_systemd; then systemctl start morfeu-api || true; fi
+    echo "Morfeu de volta na versão $(dpkg-query -W -f='${Version}' morfeu)."
+}
+
 status() {
     if has_systemd; then
         for u in morfeu-api nginx morfeu-backup.timer morfeu-update.timer; do
@@ -263,6 +341,11 @@ status() {
     printf '%-22s %s\n' "firewall" "$(nft list table inet morfeu > /dev/null 2>&1 && echo aplicado || echo 'não aplicado')"
     printf '%-22s %s\n' "versão" "$(dpkg-query -W -f='${Version}' morfeu 2> /dev/null || echo '-')"
     printf '%-22s %s\n' "atualização" "$(update_status)"
+    if has_systemd; then
+        local n
+        n=$(systemctl list-units --plain --no-legend --state=active 'morfeu-worker@*.service' 2> /dev/null | wc -l)
+        printf '%-22s %s\n' "canais no systemd" "$n no ar (systemctl list-units 'morfeu-worker@*')"
+    fi
 }
 
 cmd=${1:-}
@@ -277,5 +360,7 @@ case "$cmd" in
     estado | status) status ;;
     atualizar) need_root && /usr/sbin/morfeu-update ;;
     atualizacao) update_cmd "$@" ;;
-    *) sed -n '2,15p' "$0" | sed 's/^# \{0,1\}//'; [ -z "$cmd" ] || exit 1 ;;
+    versoes) versions ;;
+    reverter) revert "$@" ;;
+    *) sed -n '2,17p' "$0" | sed 's/^# \{0,1\}//'; [ -z "$cmd" ] || exit 1 ;;
 esac

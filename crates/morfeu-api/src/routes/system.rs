@@ -260,3 +260,51 @@ pub async fn set_network(
     tx.commit().await?;
     Ok(Json(network_view(&nics, &after)))
 }
+
+/// `GET /system/versions`: versão instalada, melhorias de cada versão e a última
+/// conferência da atualização automática (com o backup feito antes de instalar).
+pub async fn versions(State(st): State<AppState>, p: Principal) -> ApiResult<Json<Value>> {
+    p.require(Permission::ChannelRead)?;
+    let file: Value = tokio::fs::read(&st.cfg.versions_file)
+        .await
+        .ok()
+        .and_then(|b| serde_json::from_slice(&b).ok())
+        .unwrap_or(Value::Null);
+    let installed = file["instalada"]
+        .as_str()
+        .map_or_else(|| morfeu_core::VERSION.to_string(), str::to_string);
+    let items: Vec<Value> = file["versoes"]
+        .as_array()
+        .map(|a| {
+            a.iter()
+                .map(|e| {
+                    json!({
+                        "version": e["versao"],
+                        "date": e["data"],
+                        "title": e["titulo"],
+                        "improvements": e["melhorias"].as_array().cloned().unwrap_or_default(),
+                        "installed": e["versao"].as_str() == Some(installed.as_str()),
+                    })
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    let update: Value = tokio::fs::read(st.cfg.data_dir.join("update-status.json"))
+        .await
+        .ok()
+        .and_then(|b| serde_json::from_slice::<Value>(&b).ok())
+        .map_or(Value::Null, |u| {
+            json!({
+                "checked_at": u["checked_at"],
+                "result": u["result"],
+                "latest": u["latest"],
+                "message": u["message"],
+                "backup": u.get("backup").filter(|b| b.as_str().is_some_and(|s| !s.is_empty())),
+            })
+        });
+    Ok(Json(json!({
+        "installed": installed,
+        "items": items,
+        "update": update,
+    })))
+}

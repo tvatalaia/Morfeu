@@ -29,20 +29,25 @@ trap 'rm -rf "$STAGE"' EXIT
 P=$STAGE/morfeu
 install -d "$P/DEBIAN" "$P/usr/lib/morfeu" "$P/usr/sbin" "$P/usr/share/morfeu" \
     "$P/usr/lib/systemd/system" "$P/etc/morfeu" "$P/etc/nginx/sites-available" \
-    "$P/usr/share/doc/morfeu" "$P/usr/share/snmp/mibs"
+    "$P/usr/share/doc/morfeu" "$P/usr/share/snmp/mibs" "$P/usr/share/polkit-1/rules.d"
 
 install -m 0755 -s target/release/morfeu-api target/release/morfeu-worker "$P/usr/lib/morfeu/"
 install -m 0755 packaging/bin/morfeuctl packaging/bin/morfeu-update "$P/usr/sbin/"
 cp -r web/dist "$P/usr/share/morfeu/web"
 install -m 0644 packaging/systemd/morfeu-api.service packaging/systemd/morfeu-backup.service \
     packaging/systemd/morfeu-backup.timer packaging/systemd/morfeu-update.service \
-    packaging/systemd/morfeu-update.timer "$P/usr/lib/systemd/system/"
+    packaging/systemd/morfeu-update.timer packaging/systemd/morfeu-worker@.service \
+    "$P/usr/lib/systemd/system/"
+install -m 0644 packaging/polkit/50-morfeu.rules "$P/usr/share/polkit-1/rules.d/50-morfeu.rules"
 install -m 0640 packaging/etc/morfeu.env "$P/etc/morfeu/morfeu.env"
 install -m 0600 packaging/etc/update.env "$P/etc/morfeu/update.env"
 install -m 0644 packaging/nftables/morfeu.nft "$P/etc/morfeu/nftables.nft"
 install -m 0644 packaging/nginx/morfeu.conf "$P/etc/nginx/sites-available/morfeu.conf"
 install -m 0644 packaging/snmp/MORFEU-MIB.txt "$P/usr/share/snmp/mibs/MORFEU-MIB.txt"
 install -m 0644 packaging/README.md "$P/usr/share/doc/morfeu/README.md"
+# versões e melhorias, para a Home do painel
+python3 scripts/stamp-versions.py "$FULL" "$P/usr/share/morfeu/versoes.json"
+chmod 0644 "$P/usr/share/morfeu/versoes.json"
 install -m 0644 packaging/deb/copyright "$P/usr/share/doc/morfeu/copyright"
 printf 'morfeu (%s) stable; urgency=medium\n\n  * Versão %s (%s).\n\n -- Engenharia Televisão Atalaia <engenharia@tvatalaia.local>  %s\n' \
     "$FULL" "$VERSION" "$GIT" "$(date -R)" | gzip -9n > "$P/usr/share/doc/morfeu/changelog.gz"

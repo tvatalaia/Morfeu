@@ -1,7 +1,9 @@
 #!/bin/sh
 set -e
-# Na remoção, para o serviço. Na atualização, o postinst reinicia só a API.
+# Na remoção, para o serviço e os canais. Na atualização, o postinst reinicia só a API.
 if [ "$1" = "remove" ] && [ -d /run/systemd/system ]; then
     deb-systemd-invoke stop morfeu-update.timer morfeu-backup.timer morfeu-api.service > /dev/null || true
+    # os canais (morfeu-worker@<id>) só param na remoção do pacote, nunca na atualização
+    systemctl stop 'morfeu-worker@*.service' > /dev/null 2>&1 || true
 fi
 exit 0

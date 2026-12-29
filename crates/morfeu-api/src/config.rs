@@ -31,6 +31,7 @@ impl Argon2Params {
 
 /// Configuração.
 #[derive(Debug, Clone)]
+#[allow(clippy::struct_excessive_bools)] // chaves de liga/desliga da configuração
 pub struct Config {
     /// Endereço de escuta.
     pub listen: String,
@@ -56,6 +57,15 @@ pub struct Config {
     pub argon2: Argon2Params,
     /// Modo emulação: workers com fontes de teste, supervisor de processos filhos.
     pub emulation: bool,
+    /// Canais como unidades `morfeu-worker@` do systemd (ADR-004); `false` = processos
+    /// filhos da API. Se o systemd recusar, o canal cai sozinho para processo filho.
+    pub systemd: bool,
+    /// `systemctl` usado para as unidades dos canais.
+    pub systemctl_bin: PathBuf,
+    /// `journalctl` (motivo da queda de um canal).
+    pub journalctl_bin: PathBuf,
+    /// Versões e melhorias (gerado pelo pacote; a Home do painel mostra).
+    pub versions_file: PathBuf,
     /// Binário do worker.
     pub worker_bin: PathBuf,
     /// Diretório-base em `/run` (um subdiretório por canal).
@@ -110,6 +120,10 @@ impl Config {
             lockout_duration: Duration::from_secs(15 * 60),
             argon2: Argon2Params::PRODUCTION,
             emulation: false,
+            systemd: true,
+            systemctl_bin: "systemctl".into(),
+            journalctl_bin: "journalctl".into(),
+            versions_file: "/usr/share/morfeu/versoes.json".into(),
             worker_bin: "/usr/lib/morfeu/morfeu-worker".into(),
             run_dir: "/run/morfeu/channels".into(),
             data_dir: "/var/lib/morfeu".into(),
@@ -143,6 +157,20 @@ impl Config {
         }
         if std::env::var("MORFEU_EMULATION").is_ok_and(|v| v == "1") {
             c.emulation = true;
+        }
+        match std::env::var("MORFEU_SUPERVISION").as_deref() {
+            Ok("filhos" | "children") => c.systemd = false,
+            Ok("systemd") => c.systemd = true,
+            _ => {}
+        }
+        if let Ok(v) = std::env::var("MORFEU_SYSTEMCTL") {
+            c.systemctl_bin = v.into();
+        }
+        if let Ok(v) = std::env::var("MORFEU_JOURNALCTL") {
+            c.journalctl_bin = v.into();
+        }
+        if let Ok(v) = std::env::var("MORFEU_VERSIONS_FILE") {
+            c.versions_file = v.into();
         }
         if let Ok(v) = std::env::var("MORFEU_WORKER_BIN") {
             c.worker_bin = v.into();
@@ -181,6 +209,7 @@ impl Config {
             cookie_secure: false,
             argon2: Argon2Params::TEST_ONLY,
             emulation: true,
+            systemd: false,
             master_key_path: None,
             cpu_cores: 16.0,
             restart_delay: Duration::from_millis(200),

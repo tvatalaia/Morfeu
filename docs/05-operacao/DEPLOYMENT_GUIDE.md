@@ -143,34 +143,59 @@ Cada push na `main` com a CI toda verde publica sozinho uma versão no GitHub Re
    mostra a versão instalada. `sudo morfeuctl atualizar` confere e instala agora.
 4. Para parar de instalar sozinho: `sudo morfeuctl atualizacao desligar`.
 
-> **Atenção:** instalar reinicia a API. Enquanto os canais forem processos da API
-> (T5.14 pendente), **os canais no ar caem por alguns segundos** a cada atualização e
-> voltam sozinhos (os marcados para voltar ao ar). O histórico fica em
-> `journalctl -u morfeu-update`.
+Antes de instalar, o `morfeu-update` faz um **backup da versão que está no ar** em
+`/var/lib/morfeu/backup/atualizacoes/<data>-<versão>/` (banco, cópia consistente com a
+API no ar, e `/etc/morfeu`) e guarda os 3 últimos pacotes em `/var/lib/morfeu/update/`.
+Sem backup, não instala. Os 10 backups mais novos ficam; `sudo morfeuctl versoes` lista.
+
+Instalar reinicia **só a API**. Os canais são unidades próprias do systemd
+(`morfeu-worker@<id>`, ADR-004) e **seguem no ar**; a API nova se reconecta a eles em
+segundos (o Mosaico mostra o canal "No ar" o tempo todo). O canal passa a usar o worker
+novo quando for parado e iniciado de novo no painel. O histórico fica em
+`journalctl -u morfeu-update`; a Home (Mosaico) mostra a versão instalada, as melhorias e
+o resultado da última conferência.
 
 ### 3.2 Manual
 
 ```bash
-sudo morfeuctl backup
 sudo apt install ./morfeu_<versão-nova>_amd64.deb
 ```
 
-A API reinicia. Enquanto o T5.14 não for feito, os canais são processos da API e **caem
-por alguns segundos**, voltando sozinhos os marcados para voltar ao ar. O banco é migrado
-sozinho na partida. Confira depois com
-`sudo morfeuctl estado` e `dpkg -l morfeu` (versão instalada).
+Faça antes `sudo morfeuctl backup` (o automático faz o dele sozinho). A API reinicia e os
+canais seguem no ar. O banco é migrado sozinho na partida. Confira depois com
+`sudo morfeuctl estado` (versão e quantos canais estão no systemd).
+
+### 3.3 Canais no systemd
+
+```bash
+systemctl list-units 'morfeu-worker@*'       # canais no ar
+systemctl status morfeu-worker@<id>          # um canal (o id aparece na URL do canal)
+journalctl -u morfeu-worker@<id> -f          # log do canal
+```
+
+Se um canal cair, o próprio systemd o religa em 2 s (até 5 vezes em 10 min; erro de
+configuração não repete), mesmo com a API parada. A API liga e desliga essas unidades pelo
+polkit (`/usr/share/polkit-1/rules.d/50-morfeu.rules`, só `morfeu-worker@*`). Se o systemd
+recusar (polkit ausente, por exemplo), o canal entra no ar como processo da API, o painel
+registra o evento `supervision_fallback`, e esse canal cai junto quando a API reinicia.
 
 ## 4. Voltar uma versão
 
-As migrações do banco só andam para frente. Para voltar:
-
 ```bash
-sudo apt install ./morfeu_<versão-anterior>_amd64.deb
-sudo morfeuctl restaurar /var/lib/morfeu/backup/<cópia-de-antes-da-atualização>.db
+sudo morfeuctl versoes          # backups feitos antes de cada atualização
+sudo morfeuctl reverter         # volta para a versão de antes da última atualização
+sudo morfeuctl reverter 0.1.0+88.gf57167f   # ou para uma versão que já esteve no ar
 ```
 
-O `restaurar` para a API, troca o banco e sobe de novo; os canais voltam conforme o banco
-restaurado.
+O `reverter` pede confirmação (digite `SIM`; `-y` pula) e:
+
+1. usa o pacote guardado da versão ou o baixa do GitHub, conferindo o SHA-256;
+2. marca a versão atual para a atualização automática **pular** (`MORFEU_UPDATE_SKIP` no
+   `update.env`); a próxima versão publicada instala normalmente;
+3. para a API, guarda o banco atual em `morfeu.db.antes-da-reversao-<data>` e volta o banco
+   do backup de antes da atualização (as migrações só andam para frente; o que mudou
+   depois da atualização se perde);
+4. instala o pacote anterior e sobe a API. Os canais seguem no ar.
 
 ## 5. Remoção
 
@@ -189,9 +214,12 @@ sudo apt purge morfeu      # tira também /etc/morfeu e /var/lib/morfeu (sem vol
 | `/etc/morfeu/nftables.nft` | Regras do firewall |
 | `/var/lib/morfeu/db/morfeu.db` | Banco (canais, usuários, alarmes, auditoria) |
 | `/var/lib/morfeu/backup/` | Cópias diárias do banco |
+| `/var/lib/morfeu/backup/atualizacoes/` | Backup de antes de cada atualização (banco e `/etc/morfeu`) |
+| `/usr/share/morfeu/versoes.json` | Versões e melhorias mostradas na Home |
 | `/var/lib/morfeu/hls/` | Segmentos HLS servidos pelo nginx em `/hls/` |
-| `/run/morfeu/channels/` | Configuração de cada canal no ar (some no reinício) |
-| `journalctl -u morfeu-api` | Log da API e dos canais |
+| `/run/morfeu/channels/` | Configuração de cada canal no ar (fica quando a API para; some no reinício do servidor) |
+| `journalctl -u morfeu-api` | Log da API |
+| `journalctl -u morfeu-worker@<id>` | Log de um canal |
 
 ## 7. Modo emulação (treinamento)
 

@@ -14,6 +14,7 @@ import type { Alarm } from "../api/types";
 import { Meter } from "../components/ui";
 import { fmtKbps } from "../components/format";
 import { useAuth } from "../auth/context";
+import { VersionsPanel } from "../components/Versions";
 import "./multiview.css";
 
 /** Miniatura renovada a cada 2 s enquanto o canal está no ar. */
@@ -135,6 +136,7 @@ export default function Multiview() {
           ))}
         </div>
       )}
+      <VersionsPanel />
     </>
   );
 }

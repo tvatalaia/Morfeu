@@ -150,7 +150,56 @@ fn ambiente_do_pacote_bate_com_a_unidade_e_com_os_padroes() {
     ] {
         assert!(unit.contains(k), "falta {k}");
     }
+    // os canais são unidades próprias e /run/morfeu não pode sumir quando a API para
+    assert!(unit.contains("RuntimeDirectoryPreserve=yes"));
+    assert!(!unit.contains("RemoveIPC=yes"), "apagaria a memória compartilhada dos canais");
+    assert_eq!(env_value(&env, "MORFEU_SUPERVISION"), "systemd");
+    assert!(cfg.systemd, "produção: canais no systemd");
     // o nginx lê o HLS pelo grupo morfeu-hls, que o postinst cria
     assert!(unit.contains("morfeu-hls"));
     assert!(file("packaging/deb/postinst").contains("-g morfeu-hls -m 2750 /var/lib/morfeu/hls"));
+}
+
+#[test]
+fn unidade_dos_canais_e_regra_do_polkit_batem_com_a_api() {
+    let w = file("packaging/systemd/morfeu-worker@.service");
+    let cfg = Config::production_defaults();
+    // o caminho da configuração é o que a API grava: <run_dir>/<id>/config.json
+    assert!(w.contains(&format!(
+        "Environment=MORFEU_RUN_DIR={}",
+        cfg.run_dir.display()
+    )));
+    assert!(w.contains(&format!(
+        "ExecStart={} run ${{MORFEU_RUN_DIR}}/%i/config.json",
+        cfg.worker_bin.display()
+    )));
+    for k in [
+        "User=morfeu",
+        "Restart=on-failure",
+        "RestartPreventExitStatus=2 5",
+        "StartLimitIntervalSec=600",
+        "StartLimitBurst=5",
+        "NoNewPrivileges=yes",
+        "ProtectSystem=strict",
+        "ReadWritePaths=/run/morfeu /var/lib/morfeu",
+        "DevicePolicy=closed",
+    ] {
+        assert!(w.contains(k), "falta {k}");
+    }
+    assert!(!w.contains("[Install]"), "o canal só sobe pela API, nunca sozinho no boot");
+    let rule = file("packaging/polkit/50-morfeu.rules");
+    assert!(rule.contains(r#"subject.user !== "morfeu""#));
+    assert!(rule.contains(&format!(
+        "/^{}[A-Za-z0-9_-]+\\.service$/",
+        morfeu_api::units::UNIT_PREFIX
+    )));
+    for verb in ["start", "stop", "restart", "reset-failed"] {
+        assert!(rule.contains(&format!("\"{verb}\"")), "{verb}");
+    }
+    let build = file("scripts/build-deb.sh");
+    assert!(build.contains("packaging/systemd/morfeu-worker@.service"));
+    assert!(build.contains("rules.d/50-morfeu.rules"));
+    assert!(build.contains("stamp-versions.py"));
+    assert!(file("packaging/deb/control.in").contains("polkitd"));
+    assert!(file("packaging/deb/prerm").contains("morfeu-worker@*.service"));
 }

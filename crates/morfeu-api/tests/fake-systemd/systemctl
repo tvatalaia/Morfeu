@@ -1,0 +1,122 @@
+#!/usr/bin/env bash
+# systemctl de mentira para os testes da supervisão por unidades (T5.14).
+#
+# Cada unidade morfeu-worker@<id>.service vira uma pasta em $FAKE_SYSTEMD_DIR. O
+# processo do canal roda num laço destacado (setsid) que imita a unidade instalada pelo
+# pacote: Restart=on-failure, RestartPreventExitStatus=2 5, 5 falhas e desiste.
+# Variáveis: FAKE_SYSTEMD_DIR, FAKE_WORKER_BIN, FAKE_RUN_DIR, FAKE_RESTART_SEC (1).
+set -u
+D=${FAKE_SYSTEMD_DIR:?}
+args=()
+for a in "$@"; do
+    case $a in --no-ask-password | --quiet | -q | --no-pager) ;; *) args+=("$a") ;; esac
+done
+cmd=${args[0]:-}
+unit=${args[${#args[@]} - 1]}
+U="$D/$unit"
+get() { cat "$U/$1" 2> /dev/null || echo "$2"; }
+put() { echo "$2" > "$U/$1"; }
+alive() { [ -n "$1" ] && [ "$1" != 0 ] && kill -0 "$1" 2> /dev/null; }
+
+case $cmd in
+    show)
+        case $unit in morfeu-worker@*.service) load=loaded ;; *) load=not-found ;; esac
+        echo "LoadState=$load"
+        echo "ActiveState=$(get state inactive)"
+        echo "SubState=$(get sub dead)"
+        echo "MainPID=$(get pid 0)"
+        echo "ExecMainCode=$(get code 0)"
+        echo "ExecMainStatus=$(get status 0)"
+        echo "Result=$(get result success)"
+        ;;
+    start)
+        mkdir -p "$U"
+        if alive "$(get loop 0)"; then exit 0; fi
+        rm -f "$U/stopping"
+        put state activating
+        put sub start
+        setsid "$0" __run "$unit" < /dev/null > /dev/null 2>&1 &
+        for _ in $(seq 100); do
+            [ "$(get state x)" = active ] && exit 0
+            [ "$(get state x)" = failed ] && exit 0
+            sleep 0.05
+        done
+        echo "Job for $unit timed out." >&2
+        exit 1
+        ;;
+    __run)
+        inst=${unit#morfeu-worker@}
+        inst=${inst%.service}
+        echo $$ > "$U/loop"
+        fails=0
+        while :; do
+            "${FAKE_WORKER_BIN:?}" run "${FAKE_RUN_DIR:?}/$inst/config.json" 2>> "$U/log" &
+            w=$!
+            put pid "$w"
+            put code 0
+            put status 0
+            put state active
+            put sub running
+            wait "$w"
+            rc=$?
+            put pid 0
+            if [ $rc -gt 128 ]; then
+                put code 2
+                put status $((rc - 128))
+                put result signal
+            else
+                put code 1
+                put status $rc
+                put result exit-code
+            fi
+            if [ -e "$U/stopping" ] || [ $rc -eq 0 ]; then
+                put state inactive
+                put sub dead
+                [ $rc -eq 0 ] && put result success
+                break
+            fi
+            if [ $rc -eq 2 ] || [ $rc -eq 5 ]; then
+                put state failed
+                put sub failed
+                break
+            fi
+            fails=$((fails + 1))
+            if [ $fails -ge 5 ]; then
+                put state failed
+                put sub failed
+                put result start-limit-hit
+                break
+            fi
+            put state activating
+            put sub auto-restart
+            sleep "${FAKE_RESTART_SEC:-1}"
+            [ -e "$U/stopping" ] && {
+                put state inactive
+                put sub dead
+                break
+            }
+        done
+        put loop 0
+        ;;
+    stop)
+        [ -d "$U" ] || exit 0
+        touch "$U/stopping"
+        w=$(get pid 0)
+        alive "$w" && kill -TERM "$w"
+        for _ in $(seq 200); do
+            alive "$(get loop 0)" || exit 0
+            sleep 0.05
+        done
+        w=$(get pid 0)
+        alive "$w" && kill -KILL "$w"
+        sleep 0.2
+        ;;
+    reset-failed)
+        [ "$(get state x)" = failed ] && put state inactive
+        exit 0
+        ;;
+    *)
+        echo "systemctl de teste: comando não suportado: $cmd" >&2
+        exit 1
+        ;;
+esac

@@ -40,6 +40,8 @@ jobs:
       - run: cargo test --workspace
       - name: Cópia de segurança e restauração (T15.6)
         run: scripts/test-backup-restore.sh
+      - name: Atualização com backup e reversão
+        run: scripts/test-update-revert.sh
 
   pacote:
     # scripts do pacote, unidades systemd e firewall (T15.1, T15.2)
@@ -50,12 +52,15 @@ jobs:
           # a versão do pacote conta os commits (0.1.0+<commits>.g<hash>)
           fetch-depth: 0
       - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends shellcheck nftables
-      - run: shellcheck -S warning packaging/bin/morfeuctl packaging/bin/morfeu-update scripts/publish-release.sh packaging/deb/postinst packaging/deb/prerm packaging/deb/postrm deploy/emulacao/entrypoint.sh scripts/build-deb.sh scripts/test-backup-restore.sh
+      - run: shellcheck -S warning packaging/bin/morfeuctl packaging/bin/morfeu-update scripts/publish-release.sh packaging/deb/postinst packaging/deb/prerm packaging/deb/postrm deploy/emulacao/entrypoint.sh scripts/build-deb.sh scripts/test-backup-restore.sh scripts/test-update-revert.sh
       - run: sudo nft -c -f packaging/nftables/morfeu.nft
       - name: Exposição das unidades (systemd-analyze security)
         run: |
           for u in packaging/systemd/*.service; do
-            systemd-analyze security --offline=yes --threshold=20 --no-pager "$u" | tail -1
+            f=$u
+            # unidade modelo (morfeu-worker@): analisa uma instância
+            case $u in *@.service) f="$RUNNER_TEMP/$(basename "${u%.service}")ci.service"; cp "$u" "$f" ;; esac
+            systemd-analyze security --offline=yes --threshold=20 --no-pager "$f" | tail -1
           done
       - name: Dependências de compilação
         run: |

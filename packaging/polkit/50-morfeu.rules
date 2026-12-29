@@ -1,0 +1,14 @@
+// Morfeu (ADR-004, T5.14): a API, que roda como o usuário morfeu, pode ligar, desligar
+// e reiniciar só as unidades dos canais (morfeu-worker@<id>.service). Nada mais.
+polkit.addRule(function (action, subject) {
+    if (action.id !== "org.freedesktop.systemd1.manage-units" || subject.user !== "morfeu") {
+        return polkit.Result.NOT_HANDLED;
+    }
+    var unit = action.lookup("unit") || "";
+    var verb = action.lookup("verb") || "";
+    if (/^morfeu-worker@[A-Za-z0-9_-]+\.service$/.test(unit) &&
+        ["start", "stop", "restart", "reset-failed"].indexOf(verb) >= 0) {
+        return polkit.Result.YES;
+    }
+    return polkit.Result.NOT_HANDLED;
+});

@@ -43,16 +43,13 @@ async fn main() -> anyhow::Result<()> {
     let manager = std::sync::Arc::clone(&st.manager);
     let muxes = std::sync::Arc::clone(&st.muxes);
     let remuxes = std::sync::Arc::clone(&st.remuxes);
-    let emulation = st.cfg.emulation;
     let served = axum::serve(listener, morfeu_api::router(st))
         .with_graceful_shutdown(stop_signal())
         .await
         .context("servidor HTTP encerrou com erro");
-    // em emulação os workers são filhos desta API e param junto;
-    // em produção (systemd) eles seguem no ar (ADR-004)
-    if emulation {
-        manager.stop_all().await;
-    }
+    // canais como processos filhos param junto; as unidades do systemd seguem no ar
+    // (ADR-004): a próxima API se reconecta a elas
+    manager.shutdown().await;
     // os MPTS são filhos da API (ver ARCHITECTURE.md): param junto
     muxes.stop_all().await;
     remuxes.stop_all().await;

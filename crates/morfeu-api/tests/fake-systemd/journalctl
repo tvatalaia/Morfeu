@@ -1,0 +1,10 @@
+#!/usr/bin/env bash
+# journalctl de mentira: `-u UNIDADE -n N` mostra o fim do log da unidade.
+set -u
+unit=""
+n=10
+while [ $# -gt 0 ]; do
+    case $1 in -u) unit=$2; shift ;; -n) n=$2; shift ;; esac
+    shift
+done
+tail -n "$n" "${FAKE_SYSTEMD_DIR:?}/$unit/log" 2> /dev/null || true

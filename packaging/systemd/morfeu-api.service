@@ -11,8 +11,9 @@ Type=exec
 User=morfeu
 Group=morfeu
 # DeckLink (/dev/blackmagic) e GPU (/dev/nvidia*, /dev/dri) pertencem a estes grupos;
-# morfeu-hls é o grupo que o nginx usa para ler só a pasta do HLS
-SupplementaryGroups=video render morfeu-hls
+# morfeu-hls é o grupo que o nginx usa para ler só a pasta do HLS; systemd-journal,
+# para mostrar no painel a última linha de log de um canal que caiu
+SupplementaryGroups=video render morfeu-hls systemd-journal
 EnvironmentFile=/etc/morfeu/morfeu.env
 ExecStart=/usr/lib/morfeu/morfeu-api
 Restart=on-failure
@@ -27,6 +28,9 @@ StateDirectory=morfeu
 StateDirectoryMode=0751
 RuntimeDirectory=morfeu morfeu/channels
 RuntimeDirectoryMode=0750
+# os canais são unidades próprias (morfeu-worker@) e seguem no ar quando a API para:
+# a configuração ativa e os sockets em /run/morfeu não podem sumir junto
+RuntimeDirectoryPreserve=yes
 ConfigurationDirectory=morfeu
 ConfigurationDirectoryMode=0750
 UMask=0027
@@ -50,7 +54,7 @@ RestrictNamespaces=yes
 RestrictRealtime=yes
 RestrictSUIDSGID=yes
 LockPersonality=yes
-RemoveIPC=yes
+# sem RemoveIPC: os canais rodam com o mesmo usuário e seguem no ar sem a API
 KeyringMode=private
 SystemCallArchitectures=native
 SystemCallFilter=@system-service

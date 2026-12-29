@@ -1,17 +1,22 @@
 //! Supervisor dos canais (T5.5 a T5.10).
 //!
-//! Em **emulação**, cada canal é um processo filho `morfeu-worker run <config>` vigiado
-//! por esta API. Em **produção**, o systemd faz esse papel (ADR-004, T5.14); a API só
-//! se conecta ao socket do worker.
+//! Em **produção**, cada canal é a unidade `morfeu-worker@<id>.service` do systemd
+//! (ADR-004, T5.14, ver `units.rs`): o canal não depende da API, segue no ar quando ela
+//! reinicia ou é atualizada, e a API se reconecta ao socket. Se o systemd recusar (sem
+//! polkit, unidade não instalada, fora do systemd), o canal volta a ser processo filho.
+//!
+//! Como **processo filho** (emulação, testes, notebook), `morfeu-worker run <config>`
+//! é vigiado por esta API, que aplica a política de reinício (5 falhas em 10 min).
 //!
 //! Para cada canal no ar existe uma tarefa que: grava a configuração em `/run`,
-//! inicia o worker, conecta no socket, repassa estado e métricas, manda `ping` a cada
-//! 2 s e aplica a política de reinício (5 falhas em 10 min, ADR-004).
+//! inicia o worker, conecta no socket, repassa estado e métricas e manda `ping` a cada
+//! 2 s.
 
 use std::collections::{HashMap, VecDeque};
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex as StdMutex};
 use std::time::{Duration, Instant};
 
@@ -24,10 +29,11 @@ use morfeu_proto::worker::WorkerConfig;
 use serde::Serialize;
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::net::UnixStream;
-use tokio::process::{Child, Command as Proc};
+use tokio::process::{Child, Command as ProcCmd};
 use tokio::sync::{broadcast, mpsc, oneshot, Mutex};
 
 use crate::clock::{iso, Clock};
+use crate::units::{self, UnitInfo, Units};
 
 /// Estado ao vivo de um canal.
 #[derive(Debug, Clone, Serialize)]
@@ -144,6 +150,8 @@ pub struct ManagerConfig {
     pub failure_window: Duration,
     /// Sem `pong` por este tempo → worker travado.
     pub hang_timeout: Duration,
+    /// Canais como unidades do systemd (`None` = processos filhos).
+    pub units: Option<Units>,
 }
 
 enum Ctl {
@@ -174,6 +182,60 @@ pub enum HotError {
 struct Slot {
     live: Arc<StdMutex<Live>>,
     ctl: mpsc::Sender<Ctl>,
+    /// Roda como unidade do systemd (não para junto com a API).
+    unit: Arc<AtomicBool>,
+}
+
+/// Processo do canal: filho desta API ou processo principal de uma unidade.
+enum Proc {
+    Child(Child),
+    Unit { units: Units, id: String, pid: u32 },
+}
+
+impl Proc {
+    fn pid(&self) -> Option<u32> {
+        match self {
+            Self::Child(c) => c.id(),
+            Self::Unit { pid, .. } => Some(*pid),
+        }
+    }
+
+    fn exited(&mut self) -> bool {
+        match self {
+            Self::Child(c) => matches!(c.try_wait(), Ok(Some(_))),
+            Self::Unit { pid, .. } => !units::alive(*pid),
+        }
+    }
+
+    /// Espera o processo terminar (para a unidade: confere a cada 250 ms).
+    async fn wait(&mut self) -> Option<std::process::ExitStatus> {
+        match self {
+            Self::Child(c) => c.wait().await.ok(),
+            Self::Unit { units, id, pid } => {
+                while units::alive(*pid) {
+                    tokio::time::sleep(Duration::from_millis(250)).await;
+                }
+                units.show(id).await.ok().and_then(|i| i.exit_status())
+            }
+        }
+    }
+
+    fn kill(&mut self) {
+        match self {
+            Self::Child(c) => {
+                let _ = c.start_kill();
+            }
+            Self::Unit { pid, .. } => units::kill(*pid),
+        }
+    }
+}
+
+/// Resultado da supervisão pelo systemd.
+enum UnitRun {
+    /// Terminou (parado ou falha); estado já gravado.
+    Done,
+    /// O systemd recusou na primeira tentativa: segue como processo filho.
+    Refused(String),
 }
 
 /// Supervisor.
@@ -279,20 +341,84 @@ impl Manager {
         let id = wc.channel_id.clone();
         let live = Arc::new(StdMutex::new(self.blank(ChannelState::Starting, None)));
         let (tx, rx) = mpsc::channel(4);
+        let unit = Arc::new(AtomicBool::new(self.cfg.units.is_some()));
         slots.insert(
             id.clone(),
             Slot {
                 live: Arc::clone(&live),
                 ctl: tx,
+                unit: Arc::clone(&unit),
             },
         );
         drop(slots);
         lock(&self.finished).remove(&id);
         let me = Arc::clone(self);
         tokio::spawn(async move {
-            me.run(wc, live, rx, on_up).await;
+            me.run(wc, live, rx, on_up, unit).await;
         });
         true
+    }
+
+    /// A unidade do canal está no ar ou sendo reiniciada pelo systemd (a API acabou de
+    /// subir e o canal ficou no ar sem ela). Sempre `false` com processos filhos.
+    pub async fn unit_alive(&self, id: &str) -> bool {
+        let Some(u) = &self.cfg.units else {
+            return false;
+        };
+        if !units::valid_instance(id) {
+            return false;
+        }
+        u.show(id)
+            .await
+            .is_ok_and(|i| i.running() || i.restarting())
+    }
+
+    /// Para as unidades de canais que ficaram no ar sem motivo: canal apagado ou que
+    /// não deve estar no ar (`keep` = canais que devem seguir). Devolve quantas parou.
+    pub async fn reap_orphans(&self, keep: &std::collections::HashSet<String>) -> usize {
+        let Some(u) = self.cfg.units.clone() else {
+            return 0;
+        };
+        let Ok(dir) = std::fs::read_dir(&self.cfg.run_dir) else {
+            return 0;
+        };
+        let names: Vec<String> = dir
+            .filter_map(Result::ok)
+            .filter_map(|e| e.file_name().into_string().ok())
+            .filter(|n| units::valid_instance(n))
+            .collect();
+        let mut n = 0;
+        for id in names {
+            if keep.contains(&id) || self.slots.lock().await.contains_key(&id) {
+                continue;
+            }
+            if u.show(&id)
+                .await
+                .is_ok_and(|i| i.running() || i.restarting())
+            {
+                tracing::warn!(channel_id = %id, "canal no ar sem estar previsto; desligando a unidade");
+                if u.stop(&id).await.is_ok() {
+                    n += 1;
+                }
+            }
+        }
+        n
+    }
+
+    /// Encerramento da API: para só os canais que são processos filhos; as unidades
+    /// do systemd seguem no ar (ADR-004).
+    pub async fn shutdown(&self) {
+        let ids: Vec<String> = self
+            .slots
+            .lock()
+            .await
+            .iter()
+            .filter(|(_, s)| !s.unit.load(Ordering::SeqCst))
+            .map(|(k, _)| k.clone())
+            .collect();
+        for id in ids {
+            self.stop(&id).await;
+        }
     }
 
     /// Para o canal e espera terminar (até ~6 s). Idempotente.
@@ -457,13 +583,261 @@ impl Manager {
         });
     }
 
-    #[allow(clippy::too_many_lines)]
     async fn run(
         self: Arc<Self>,
         mut wc: WorkerConfig,
         live: Arc<StdMutex<Live>>,
         mut ctl: mpsc::Receiver<Ctl>,
         on_up: OnUp,
+        unit: Arc<AtomicBool>,
+    ) {
+        let id = wc.channel_id.clone();
+        let mut stop_ack: Option<oneshot::Sender<()>> = None;
+        let mut as_child = true;
+        if let Some(u) = self.cfg.units.clone() {
+            match self
+                .run_unit(&u, &mut wc, &live, &mut ctl, &mut stop_ack, &on_up)
+                .await
+            {
+                UnitRun::Done => as_child = false,
+                UnitRun::Refused(why) => {
+                    tracing::warn!(channel_id = %id, motivo = %why,
+                        "o systemd recusou a unidade do canal; seguindo como processo filho da API");
+                    self.channel_event(
+                        &id,
+                        &live,
+                        "supervision_fallback".into(),
+                        serde_json::json!({"message": format!(
+                            "canal como processo filho da API (o systemd recusou: {why}); \
+                             vai cair junto quando a API reiniciar")}),
+                    );
+                }
+            }
+        }
+        if as_child {
+            unit.store(false, Ordering::SeqCst);
+            self.run_children(&mut wc, &live, &mut ctl, &mut stop_ack, &on_up)
+                .await;
+        }
+
+        let final_live = lock(&live).clone();
+        lock(&self.finished).insert(id.clone(), final_live);
+        self.slots.lock().await.remove(&id);
+        if let Some(ack) = stop_ack {
+            let _ = ack.send(());
+        }
+    }
+
+    /// Canal como unidade do systemd: liga (ou reconecta a uma que já está no ar),
+    /// acompanha e, se cair, mostra o reinício que o próprio systemd faz.
+    #[allow(clippy::too_many_lines)]
+    async fn run_unit(
+        &self,
+        u: &Units,
+        wc: &mut WorkerConfig,
+        live: &StdMutex<Live>,
+        ctl: &mut mpsc::Receiver<Ctl>,
+        stop_ack: &mut Option<oneshot::Sender<()>>,
+        on_up: &OnUp,
+    ) -> UnitRun {
+        let id = wc.channel_id.clone();
+        if !units::valid_instance(&id) {
+            return UnitRun::Refused(format!("id {id} não serve de nome de unidade"));
+        }
+        // a configuração em disco é a dos reinícios do systemd; o processo que já está
+        // no ar não a relê
+        if let Err(e) = write_config(wc) {
+            self.set(&id, live, |l| {
+                l.state = ChannelState::Failed;
+                l.reason = Some(format!("não foi possível gravar a configuração: {e}"));
+            });
+            return UnitRun::Done;
+        }
+        let mut first = true;
+        let mut crashed = false;
+        loop {
+            if crashed {
+                // o systemd leva um instante para marcar o reinício
+                tokio::time::sleep(Duration::from_millis(300)).await;
+            }
+            let info = match u.show(&id).await {
+                Ok(i) if i.load != "not-found" => i,
+                Ok(_) => return UnitRun::Refused("unidade morfeu-worker@ não instalada".into()),
+                Err(e) if first => return UnitRun::Refused(e.to_string()),
+                Err(e) => {
+                    self.set(&id, live, |l| {
+                        l.state = ChannelState::Failed;
+                        l.reason = Some(format!("systemd sem resposta: {e}"));
+                        l.pid = None;
+                    });
+                    return UnitRun::Done;
+                }
+            };
+            if info.running() || info.restarting() {
+                if first {
+                    tracing::info!(channel_id = %id, "canal já estava no ar; reconectando");
+                }
+            } else if crashed {
+                // o systemd não religou: códigos 2 e 5 ou 5 falhas em 10 min
+                let tail = u.last_lines(&id, 5).await;
+                self.set(&id, live, |l| {
+                    l.state = ChannelState::Failed;
+                    l.reason = Some(gave_up(&info, tail.last().map(String::as_str)));
+                    l.pid = None;
+                    l.metrics = None;
+                });
+                return UnitRun::Done;
+            } else if let Err(e) = u.start(&id).await {
+                if first {
+                    return UnitRun::Refused(e.to_string());
+                }
+                self.set(&id, live, |l| {
+                    l.state = ChannelState::Failed;
+                    l.reason = Some(format!("o systemd não ligou o canal: {e}"));
+                    l.pid = None;
+                });
+                return UnitRun::Done;
+            }
+            first = false;
+
+            let pid = match self.wait_main_pid(u, wc, live, ctl, stop_ack).await {
+                MainPid::Up(p) => p,
+                MainPid::Stop => {
+                    let _ = u.stop(&id).await;
+                    self.set(&id, live, |l| {
+                        l.state = ChannelState::Stopped;
+                        l.pid = None;
+                        l.metrics = None;
+                        l.alarms.clear();
+                    });
+                    return UnitRun::Done;
+                }
+                MainPid::Gone(info) => {
+                    let tail = u.last_lines(&id, 5).await;
+                    self.set(&id, live, |l| {
+                        l.state = ChannelState::Failed;
+                        l.reason = Some(gave_up(&info, tail.last().map(String::as_str)));
+                        l.pid = None;
+                        l.metrics = None;
+                    });
+                    return UnitRun::Done;
+                }
+            };
+            self.set(&id, live, |l| {
+                if !matches!(l.state, ChannelState::Restarting) {
+                    l.state = ChannelState::Starting;
+                }
+                l.pid = Some(pid);
+                l.reason = None;
+                l.alarms.clear();
+                l.current_break = None;
+            });
+            let mut proc_ = Proc::Unit {
+                units: u.clone(),
+                id: id.clone(),
+                pid,
+            };
+            let socket = wc.socket_path();
+            let mut stream = None;
+            for _ in 0..200 {
+                if let Ok(s) = UnixStream::connect(&socket).await {
+                    stream = Some(s);
+                    break;
+                }
+                if proc_.exited() {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+            let (exit, stopping) = match stream {
+                Some(s) => {
+                    self.session(&id, live, s, &mut proc_, ctl, stop_ack, on_up, wc)
+                        .await
+                }
+                None => (proc_.wait().await, false),
+            };
+            if stopping {
+                // se o worker não saiu sozinho e foi morto, o systemd o religaria
+                let _ = u.stop(&id).await;
+                self.set(&id, live, |l| {
+                    l.state = ChannelState::Stopped;
+                    l.pid = None;
+                    l.metrics = None;
+                    l.alarms.clear();
+                });
+                return UnitRun::Done;
+            }
+            let tail = u.last_lines(&id, 5).await;
+            let reason = exit_reason(exit, tail.last().map(String::as_str));
+            tracing::warn!(channel_id = %id, %reason, "falha do canal");
+            self.set(&id, live, |l| {
+                l.state = ChannelState::Restarting;
+                l.reason = Some(reason);
+                l.pid = None;
+                l.restarts += 1;
+            });
+            crashed = true;
+            // o systemd decide: reinicia (volta ao laço e reconecta) ou desiste
+        }
+    }
+
+    /// Espera a unidade ter processo principal (até 20 s), atendendo pedidos.
+    async fn wait_main_pid(
+        &self,
+        u: &Units,
+        wc: &mut WorkerConfig,
+        live: &StdMutex<Live>,
+        ctl: &mut mpsc::Receiver<Ctl>,
+        stop_ack: &mut Option<oneshot::Sender<()>>,
+    ) -> MainPid {
+        let id = wc.channel_id.clone();
+        let deadline = Instant::now() + Duration::from_secs(20);
+        let mut last = UnitInfo::default();
+        loop {
+            if let Ok(i) = u.show(&id).await {
+                if i.running() {
+                    return MainPid::Up(i.main_pid);
+                }
+                if !i.restarting() {
+                    return MainPid::Gone(i);
+                }
+                last = i;
+            }
+            if Instant::now() >= deadline {
+                return MainPid::Gone(last);
+            }
+            let tick = tokio::time::sleep(Duration::from_millis(200));
+            tokio::pin!(tick);
+            tokio::select! {
+                () = &mut tick => {}
+                Some(msg) = ctl.recv() => match msg {
+                    Ctl::Stop(ack) => {
+                        *stop_ack = Some(ack);
+                        self.set(&id, live, |l| l.state = ChannelState::Stopping);
+                        return MainPid::Stop;
+                    }
+                    Ctl::Hot { wc: Some(new_wc), reply, .. } => {
+                        *wc = *new_wc;
+                        let _ = write_config(wc);
+                        let _ = reply.send(Ok(None));
+                    }
+                    Ctl::Hot { wc: None, reply, .. } => {
+                        let _ = reply.send(Err(HotError::Unavailable));
+                    }
+                },
+            }
+        }
+    }
+
+    /// Canal como processo filho desta API, com a política de reinício da própria API.
+    #[allow(clippy::too_many_lines)]
+    async fn run_children(
+        &self,
+        wc: &mut WorkerConfig,
+        live: &StdMutex<Live>,
+        ctl: &mut mpsc::Receiver<Ctl>,
+        stop_ack: &mut Option<oneshot::Sender<()>>,
+        on_up: &OnUp,
     ) {
         let id = wc.channel_id.clone();
         let mut policy = RestartPolicy::new(
@@ -471,13 +845,12 @@ impl Manager {
             u64::try_from(self.cfg.failure_window.as_millis()).unwrap_or(u64::MAX),
         );
         let t0 = Instant::now();
-        let mut stop_ack: Option<oneshot::Sender<()>> = None;
 
         'outer: loop {
-            let config_path = match write_config(&wc) {
+            let config_path = match write_config(wc) {
                 Ok(p) => p,
                 Err(e) => {
-                    self.set(&id, &live, |l| {
+                    self.set(&id, live, |l| {
                         l.state = ChannelState::Failed;
                         l.reason = Some(format!("não foi possível gravar a configuração: {e}"));
                     });
@@ -485,17 +858,17 @@ impl Manager {
                 }
             };
             let mut child = match spawn_worker(&self.cfg.worker_bin, &config_path) {
-                Ok(c) => c,
+                Ok(c) => Proc::Child(c),
                 Err(e) => {
-                    self.set(&id, &live, |l| {
+                    self.set(&id, live, |l| {
                         l.state = ChannelState::Failed;
                         l.reason = Some(format!("não foi possível iniciar o worker: {e}"));
                     });
                     break;
                 }
             };
-            let pid = child.id();
-            self.set(&id, &live, |l| {
+            let pid = child.pid();
+            self.set(&id, live, |l| {
                 l.state = ChannelState::Starting;
                 l.pid = pid;
                 l.reason = None;
@@ -504,7 +877,11 @@ impl Manager {
                 l.current_break = None;
             });
             let stderr_tail = Arc::new(StdMutex::new(VecDeque::<String>::new()));
-            if let Some(err) = child.stderr.take() {
+            let stderr = match &mut child {
+                Proc::Child(c) => c.stderr.take(),
+                Proc::Unit { .. } => None,
+            };
+            if let Some(err) = stderr {
                 let tail = Arc::clone(&stderr_tail);
                 let cid = id.clone();
                 tokio::spawn(async move {
@@ -528,7 +905,7 @@ impl Manager {
                     stream = Some(s);
                     break;
                 }
-                if let Ok(Some(_)) = child.try_wait() {
+                if child.exited() {
                     break;
                 }
                 tokio::time::sleep(Duration::from_millis(50)).await;
@@ -536,23 +913,14 @@ impl Manager {
 
             let (exit, stopping) = match stream {
                 Some(s) => {
-                    self.session(
-                        &id,
-                        &live,
-                        s,
-                        &mut child,
-                        &mut ctl,
-                        &mut stop_ack,
-                        &on_up,
-                        &mut wc,
-                    )
-                    .await
+                    self.session(&id, live, s, &mut child, ctl, stop_ack, on_up, wc)
+                        .await
                 }
-                None => (child.wait().await.ok(), false),
+                None => (child.wait().await, false),
             };
 
             if stopping {
-                self.set(&id, &live, |l| {
+                self.set(&id, live, |l| {
                     l.state = ChannelState::Stopped;
                     l.pid = None;
                     l.metrics = None;
@@ -575,7 +943,7 @@ impl Manager {
             };
             match decision {
                 WatchdogDecision::GiveUp => {
-                    self.set(&id, &live, |l| {
+                    self.set(&id, live, |l| {
                         l.state = ChannelState::Failed;
                         l.reason = Some(reason);
                         l.pid = None;
@@ -584,7 +952,7 @@ impl Manager {
                     break 'outer;
                 }
                 WatchdogDecision::Restart => {
-                    self.set(&id, &live, |l| {
+                    self.set(&id, live, |l| {
                         l.state = ChannelState::Restarting;
                         l.reason = Some(reason);
                         l.pid = None;
@@ -597,13 +965,13 @@ impl Manager {
                             () = &mut wake => break,
                             Some(msg) = ctl.recv() => match msg {
                                 Ctl::Stop(ack) => {
-                                    stop_ack = Some(ack);
-                                    self.set(&id, &live, |l| l.state = ChannelState::Stopped);
+                                    *stop_ack = Some(ack);
+                                    self.set(&id, live, |l| l.state = ChannelState::Stopped);
                                     break 'outer;
                                 }
                                 // entre dois processos: a alteração vale para o próximo
                                 Ctl::Hot { wc: Some(new_wc), reply, .. } => {
-                                    wc = *new_wc;
+                                    *wc = *new_wc;
                                     let _ = reply.send(Ok(None));
                                 }
                                 // comandos de operação (splice) precisam do worker no ar
@@ -616,13 +984,6 @@ impl Manager {
                 }
             }
         }
-
-        let final_live = lock(&live).clone();
-        lock(&self.finished).insert(id.clone(), final_live);
-        self.slots.lock().await.remove(&id);
-        if let Some(ack) = stop_ack {
-            let _ = ack.send(());
-        }
     }
 
     /// Conversa com o worker até ele terminar. Devolve (código de saída, parada pedida).
@@ -632,7 +993,7 @@ impl Manager {
         id: &str,
         live: &StdMutex<Live>,
         stream: UnixStream,
-        child: &mut Child,
+        child: &mut Proc,
         ctl: &mut mpsc::Receiver<Ctl>,
         stop_ack: &mut Option<oneshot::Sender<()>>,
         on_up: &OnUp,
@@ -652,7 +1013,7 @@ impl Manager {
         loop {
             tokio::select! {
                 status = child.wait() => {
-                    return (status.ok(), stopping);
+                    return (status, stopping);
                 }
                 n = rd.read(&mut buf) => {
                     let Ok(n) = n else { continue };
@@ -660,9 +1021,9 @@ impl Manager {
                         // socket fechou: espera o processo terminar
                         let status = tokio::time::timeout(Duration::from_secs(6), child.wait()).await;
                         if status.is_err() {
-                            let _ = child.start_kill();
+                            child.kill();
                         }
-                        let code = match status { Ok(Ok(s)) => Some(s), _ => None };
+                        let code = status.ok().flatten();
                         return (code, stopping);
                     }
                     for frame in lb.push(&buf[..n]) {
@@ -706,11 +1067,11 @@ impl Manager {
                 _ = ping.tick() => {
                     if let Some(d) = stop_deadline {
                         if Instant::now() > d {
-                            let _ = child.start_kill();
+                            child.kill();
                         }
                     } else if last_pong.elapsed() > self.cfg.hang_timeout {
                         tracing::warn!(channel_id = %id, "worker sem resposta; encerrando o processo");
-                        let _ = child.start_kill();
+                        child.kill();
                     } else {
                         seq += 1;
                         let _ = send(&mut wr, &format!("p{seq}"), Command::Ping).await;
@@ -722,7 +1083,7 @@ impl Manager {
                         *stop_ack = Some(ack);
                         self.set(id, live, |l| l.state = ChannelState::Stopping);
                         if send(&mut wr, "stop", Command::Shutdown).await.is_err() {
-                            let _ = child.start_kill();
+                            child.kill();
                         }
                         stop_deadline = Some(Instant::now() + Duration::from_secs(5));
                     }
@@ -738,6 +1099,23 @@ impl Manager {
                 },
             }
         }
+    }
+}
+
+/// Processo principal da unidade.
+enum MainPid {
+    Up(u32),
+    Stop,
+    Gone(UnitInfo),
+}
+
+/// Por que o systemd não religou o canal.
+fn gave_up(info: &UnitInfo, last_line: Option<&str>) -> String {
+    let base = exit_reason(info.exit_status(), last_line);
+    if info.result == "start-limit-hit" {
+        format!("{base}; o systemd desistiu depois de 5 falhas em 10 min")
+    } else {
+        base
     }
 }
 
@@ -763,6 +1141,10 @@ fn resolve_hot(
         Reply::Ok | Reply::Data { .. } => {
             if let Some(n) = new_wc {
                 *wc = *n;
+                // vale também para quando o systemd religar o canal
+                if let Err(e) = write_config(wc) {
+                    tracing::warn!(channel_id = %wc.channel_id, error = %e, "não regravou a configuração");
+                }
             }
             Ok(match r {
                 Reply::Data { data } => Some(data.clone()),
@@ -811,7 +1193,7 @@ fn write_config(wc: &WorkerConfig) -> std::io::Result<PathBuf> {
 }
 
 fn spawn_worker(bin: &Path, config: &Path) -> std::io::Result<Child> {
-    Proc::new(bin)
+    ProcCmd::new(bin)
         .arg("run")
         .arg(config)
         .stdin(Stdio::null())

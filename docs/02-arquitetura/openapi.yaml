@@ -845,6 +845,17 @@ paths:
             application/json:
               schema: {$ref: '#/components/schemas/HealthSnapshot'}
 
+  /system/versions:
+    get:
+      tags: [system]
+      summary: Versão instalada, melhorias de cada versão e a última atualização automática
+      responses:
+        '200':
+          description: Versões (a mais nova primeiro)
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Versions'}
+
   /system/health/history:
     get:
       tags: [system]
@@ -1035,6 +1046,38 @@ components:
           schema: {$ref: '#/components/schemas/Problem'}
 
   schemas:
+    Versions:
+      type: object
+      required: [installed, items, update]
+      properties:
+        installed: {type: string, example: '0.1.0+90.g1a2b3c4'}
+        items:
+          type: array
+          items: {$ref: '#/components/schemas/VersionEntry'}
+        update:
+          description: Última conferência do morfeu-update (null fora do servidor)
+          nullable: true
+          allOf: [{$ref: '#/components/schemas/UpdateStatus'}]
+    VersionEntry:
+      type: object
+      required: [version, date, title, improvements, installed]
+      properties:
+        version: {type: string}
+        date: {type: string, format: date}
+        title: {type: string}
+        improvements: {type: array, items: {type: string}}
+        installed: {type: boolean, description: É a versão instalada}
+    UpdateStatus:
+      type: object
+      required: [checked_at, result]
+      properties:
+        checked_at: {type: string, format: date-time}
+        result:
+          type: string
+          enum: [sem_token, desligada, em_dia, instalada, pulada, erro]
+        latest: {type: string, nullable: true}
+        message: {type: string, nullable: true}
+        backup: {type: string, nullable: true, description: Pasta do backup feito antes de instalar}
     NetworkList:
       type: object
       required: [items]

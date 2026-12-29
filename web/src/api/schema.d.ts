@@ -1673,6 +1673,42 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/system/versions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Versão instalada, melhorias de cada versão e a última atualização automática */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Versões (a mais nova primeiro) */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Versions"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/system/health/history": {
         parameters: {
             query?: never;
@@ -1916,6 +1952,32 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        Versions: {
+            /** @example 0.1.0+90.g1a2b3c4 */
+            installed: string;
+            items: components["schemas"]["VersionEntry"][];
+            /** @description Última conferência do morfeu-update (null fora do servidor) */
+            update: components["schemas"]["UpdateStatus"] | null;
+        };
+        VersionEntry: {
+            version: string;
+            /** Format: date */
+            date: string;
+            title: string;
+            improvements: string[];
+            /** @description É a versão instalada */
+            installed: boolean;
+        };
+        UpdateStatus: {
+            /** Format: date-time */
+            checked_at: string;
+            /** @enum {string} */
+            result: "sem_token" | "desligada" | "em_dia" | "instalada" | "pulada" | "erro";
+            latest?: string | null;
+            message?: string | null;
+            /** @description Pasta do backup feito antes de instalar */
+            backup?: string | null;
+        };
         NetworkList: {
             items: {
                 name: string;

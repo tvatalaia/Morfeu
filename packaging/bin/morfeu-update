@@ -9,9 +9,13 @@
 #   MORFEU_UPDATE_TOKEN    token do GitHub só de leitura (Contents: Read-only) do repositório
 #   MORFEU_UPDATE_REPO     dono/repositório (padrão: tvatalaia/morfeu)
 #   MORFEU_UPDATE_ENABLED  1 = instala sozinho (padrão), 0 = desligado
+#   MORFEU_UPDATE_SKIP     versão que não deve ser instalada (gravada pelo
+#                          `morfeuctl reverter`); a próxima versão publicada instala
 #
-# Atenção: instalar reinicia a API, e os canais no ar caem por alguns segundos e voltam
-# sozinhos (enquanto o T5.14, canais fora da API, não for feito).
+# Antes de instalar, faz o backup da versão que está no ar (banco e /etc/morfeu) em
+# /var/lib/morfeu/backup/atualizacoes e guarda o pacote, para `morfeuctl reverter`.
+# Sem backup, não instala. Instalar reinicia só a API: os canais são unidades próprias
+# do systemd (morfeu-worker@<id>) e seguem no ar (T5.14).
 set -euo pipefail
 
 ENV_FILE=${MORFEU_UPDATE_ENV:-/etc/morfeu/update.env}
@@ -24,26 +28,33 @@ fi
 REPO=${MORFEU_UPDATE_REPO:-tvatalaia/morfeu}
 TOKEN=${MORFEU_UPDATE_TOKEN:-}
 ENABLED=${MORFEU_UPDATE_ENABLED:-1}
+SKIP=${MORFEU_UPDATE_SKIP:-}
 STATE=${MORFEU_DATA_DIR:-/var/lib/morfeu}
+DB=${MORFEU_DB_PATH:-$STATE/db/morfeu.db}
+ETC=${MORFEU_ETC_DIR:-/etc/morfeu}
+SAFE=${MORFEU_UPDATE_BACKUP_DIR:-$STATE/backup/atualizacoes}
+KEEP_SAFE=${MORFEU_UPDATE_BACKUP_KEEP:-10}
 STATUS_FILE=$STATE/update-status.json
 WORK=$STATE/update
 PKG=${MORFEU_UPDATE_PACKAGE:-morfeu}
 API=${MORFEU_UPDATE_API:-https://api.github.com}
 
-log() { echo "morfeu-update: $*"; }
+log() { echo "morfeu-update: $*" >&2; }
 
 installed_version() { dpkg-query -W -f='${Version}' "$PKG" 2> /dev/null || echo ""; }
 
 # status <resultado> <versão publicada> <mensagem>
 status() {
     mkdir -p "$STATE"
-    python3 - "$STATUS_FILE" "$1" "$(installed_version)" "${2:-}" "${3:-}" << 'PY'
+    python3 - "$STATUS_FILE" "$1" "$(installed_version)" "${2:-}" "${3:-}" "${BACKUP_DONE:-}" << 'PY'
 import json, sys, datetime, os
-path, result, installed, latest, msg = sys.argv[1:6]
+path, result, installed, latest, msg, backup = sys.argv[1:7]
 tmp = path + ".tmp"
 with open(tmp, "w") as f:
     json.dump({"checked_at": datetime.datetime.now().astimezone().isoformat(timespec="seconds"),
-               "result": result, "installed": installed, "latest": latest, "message": msg}, f)
+               "result": result, "installed": installed, "latest": latest, "message": msg,
+               "backup": backup}, f)
+os.chmod(tmp, 0o644)
 os.replace(tmp, path)
 PY
     log "$1${3:+: $3}"
@@ -54,7 +65,7 @@ fail() {
     exit 1
 }
 
-exec 9> /run/lock/morfeu-update.lock
+exec 9> "${MORFEU_UPDATE_LOCK:-/run/lock/morfeu-update.lock}"
 flock -n 9 || { log "outra atualização em andamento"; exit 0; }
 
 [ "$ENABLED" = 1 ] || { status desligada "" "MORFEU_UPDATE_ENABLED=0"; exit 0; }
@@ -66,9 +77,20 @@ api() {
         -H "X-GitHub-Api-Version: 2022-11-28" "$@"
 }
 
-REL=$(api -H "Accept: application/vnd.github+json" \
-    "$API/repos/$REPO/releases/latest" 2>&1) \
-    || fail "não consegui consultar o GitHub (token, internet ou repositório): ${REL:0:200}"
+# `morfeu-update baixar <versão>`: só baixa e confere o pacote dessa versão (usado pelo
+# `morfeuctl reverter`); não instala nem mexe no estado
+MODE=${1:-}
+if [ "$MODE" = baixar ]; then
+    WANTED=${2:?uso: morfeu-update baixar <versão>}
+    fail() { echo "morfeu-update: $1" >&2; exit 1; }
+    REL=$(api -H "Accept: application/vnd.github+json" \
+        "$API/repos/$REPO/releases/tags/v$WANTED" 2>&1) \
+        || fail "a versão $WANTED não está publicada no GitHub: ${REL:0:200}"
+else
+    REL=$(api -H "Accept: application/vnd.github+json" \
+        "$API/repos/$REPO/releases/latest" 2>&1) \
+        || fail "não consegui consultar o GitHub (token, internet ou repositório): ${REL:0:200}"
+fi
 
 # nome e id do .deb e do .sha256 desta arquitetura
 ARCH=$(dpkg --print-architecture)
@@ -92,8 +114,15 @@ print(deb["id"] if deb else "-", deb["name"] if deb else "-", sha["id"] if sha e
 LATEST=${DEB_NAME#"${PKG}"_}
 LATEST=${LATEST%_"$ARCH".deb}
 INSTALLED=$(installed_version)
-if [ -n "$INSTALLED" ] && ! dpkg --compare-versions "$LATEST" gt "$INSTALLED"; then
+if [ "$MODE" = baixar ]; then
+    LATEST=$WANTED
+elif [ -n "$INSTALLED" ] && ! dpkg --compare-versions "$LATEST" gt "$INSTALLED"; then
     status em_dia "$LATEST" "instalada $INSTALLED"
+    exit 0
+fi
+
+if [ -n "$SKIP" ] && [ "$LATEST" = "$SKIP" ]; then
+    status pulada "$LATEST" "a versão $LATEST foi revertida; espera a próxima"
     exit 0
 fi
 
@@ -109,6 +138,39 @@ GOT=$(sha256sum "$WORK/$DEB_NAME" | awk '{print $1}')
 [ -n "$WANT" ] && [ "$WANT" = "$GOT" ] || fail "SHA-256 não confere: o pacote baixado foi descartado"
 [ "$(dpkg-deb -f "$WORK/$DEB_NAME" Package)" = "$PKG" ] || fail "o arquivo baixado não é o pacote $PKG"
 [ "$(dpkg-deb -f "$WORK/$DEB_NAME" Version)" = "$LATEST" ] || fail "a versão dentro do pacote não confere"
+if [ "$MODE" = baixar ]; then
+    echo "$WORK/$DEB_NAME"
+    exit 0
+fi
+
+# backup da versão que está no ar: banco (cópia consistente com a API no ar) e
+# /etc/morfeu. Sem backup, não instala.
+pre_backup() {
+    local from=${INSTALLED:-nenhuma} stamp dir
+    stamp=$(date +%Y%m%d-%H%M%S)
+    dir="$SAFE/$stamp-$from"
+    install -d -m 0700 "$SAFE" "$dir"
+    if [ -f "$DB" ]; then
+        sqlite3 "$DB" "VACUUM INTO '$dir/morfeu.db'" 2> "$dir/erro.txt" \
+            || { rm -rf "$dir"; fail "backup do banco falhou; nada instalado: $(head -1 "$dir/erro.txt" 2> /dev/null)"; }
+        [ "$(sqlite3 "$dir/morfeu.db" "PRAGMA integrity_check" 2>&1 | head -1)" = ok ] \
+            || { rm -rf "$dir"; fail "a cópia do banco saiu corrompida; nada instalado"; }
+        gzip -9 "$dir/morfeu.db"
+        rm -f "$dir/erro.txt"
+    fi
+    if [ -d "$ETC" ]; then
+        tar -czf "$dir/etc-morfeu.tar.gz" -C "$(dirname "$ETC")" "$(basename "$ETC")" 2> /dev/null \
+            || { rm -rf "$dir"; fail "backup de $ETC falhou; nada instalado"; }
+    fi
+    printf 'de=%s\npara=%s\nquando=%s\n' "$from" "$LATEST" "$(date -Iseconds)" > "$dir/versao.txt"
+    chmod -R go-rwx "$dir"
+    # mantém só os mais novos
+    find "$SAFE" -mindepth 1 -maxdepth 1 -type d -printf '%f\n' | sort -r | tail -n +"$((KEEP_SAFE + 1))" \
+        | while read -r old; do rm -rf "${SAFE:?}/$old"; done
+    BACKUP_DONE=$dir
+    log "backup antes da atualização: $dir"
+}
+pre_backup
 
 log "instalando $DEB_NAME"
 if ! DEBIAN_FRONTEND=noninteractive apt-get install -y -q \
@@ -116,6 +178,7 @@ if ! DEBIAN_FRONTEND=noninteractive apt-get install -y -q \
     fail "a instalação falhou (veja $WORK/apt.log): $(tail -3 "$WORK/apt.log" | tr '\n' ' ')"
 fi
 [ "$(installed_version)" = "$LATEST" ] || fail "o pacote não ficou instalado"
-# guarda só o último pacote (serve para reinstalar na mão)
-find "$WORK" -maxdepth 1 -name "${PKG}_*.deb*" ! -name "$DEB_NAME*" -delete
+# guarda os 3 últimos pacotes (para `morfeuctl reverter` sem depender do GitHub)
+find "$WORK" -maxdepth 1 -name "${PKG}_*.deb" -printf '%T@ %f\n' | sort -rn | tail -n +4 \
+    | while read -r _ old; do rm -f "$WORK/$old" "$WORK/$old.sha256"; done
 status instalada "$LATEST" "atualizado de ${INSTALLED:-nenhuma} para $LATEST"

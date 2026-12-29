@@ -1013,10 +1013,23 @@ pub async fn resume_on_boot(st: &AppState) -> Result<usize, ApiError> {
         .fetch_all(&st.db)
         .await?;
     let mut started = 0;
-    for rec in all
-        .iter()
-        .filter(|c| c.desired_state == "running" && c.spec.autostart)
-    {
+    let mut keep = std::collections::HashSet::new();
+    for rec in all.iter().filter(|c| c.desired_state == "running") {
+        // a API reiniciou e o canal seguiu no ar pelo systemd: reconecta, mesmo sem
+        // `autostart` (ADR-004)
+        let still_up = st.manager.unit_alive(&rec.id).await;
+        if !still_up && !rec.spec.autostart {
+            continue;
+        }
+        keep.insert(rec.id.clone());
+        if still_up {
+            if let Err(e) = launch(st, rec, false).await {
+                tracing::error!(channel_id = %rec.id, error = ?e.code(), "não reconectou ao canal");
+            } else {
+                started += 1;
+            }
+            continue;
+        }
         if let Some((_, port)) = sdi_ports(&rec.spec)
             .into_iter()
             .find(|(_, p)| absent.contains(p))
@@ -1033,6 +1046,13 @@ pub async fn resume_on_boot(st: &AppState) -> Result<usize, ApiError> {
         }
         started += 1;
         tokio::time::sleep(st.cfg.boot_spacing).await;
+    }
+    let reaped = st.manager.reap_orphans(&keep).await;
+    if reaped > 0 {
+        tracing::warn!(
+            canais = reaped,
+            "unidades de canais fora do previsto desligadas"
+        );
     }
     let now = st.now_iso();
     let _g = st.write_lock.lock().await;

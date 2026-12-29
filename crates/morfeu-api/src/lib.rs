@@ -25,6 +25,7 @@ pub mod request_id;
 pub mod retention;
 pub mod routes;
 pub mod state;
+pub mod units;
 pub mod util;
 pub mod vault;
 
@@ -65,6 +66,10 @@ pub async fn build_state(cfg: Config, clock: Arc<dyn Clock>) -> anyhow::Result<A
             max_failures: cfg.max_failures,
             failure_window: cfg.failure_window,
             hang_timeout: cfg.hang_timeout,
+            units: cfg.systemd.then(|| units::Units {
+                systemctl: cfg.systemctl_bin.clone(),
+                journalctl: cfg.journalctl_bin.clone(),
+            }),
         },
         Arc::clone(&clock),
     ));
@@ -253,6 +258,7 @@ fn lote_e_routes() -> Router<AppState> {
             post(routes::notifications::test),
         )
         .route("/system/capacity", get(system::capacity))
+        .route("/system/versions", get(system::versions))
 }
 
 /// Monta o roteador.

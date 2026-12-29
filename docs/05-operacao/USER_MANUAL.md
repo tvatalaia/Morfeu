@@ -31,6 +31,10 @@ A cor acompanha o estado, mas o texto sempre diz o que está acontecendo.
 - **Alerta sonoro em alarme crítico** (canto superior direito): marque para ouvir dois bipes
   quando abrir um alarme crítico. Vale só para este navegador e fica guardado para a
   próxima vez.
+- **Versões** (abaixo dos canais): a versão instalada no servidor, o que mudou nela e o
+  resultado da última conferência da atualização automática, com a pasta do backup feito
+  antes de instalar. As versões anteriores ficam em **Versões anteriores**. A atualização
+  não derruba os canais: o Morfeu reinicia e os canais seguem no ar.
 
 ## 3. Detalhe do canal
 

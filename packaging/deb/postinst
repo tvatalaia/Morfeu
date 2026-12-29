@@ -9,7 +9,7 @@ if [ "$1" = "configure" ]; then
         adduser --system --quiet --group --home /var/lib/morfeu --no-create-home \
             --shell /usr/sbin/nologin --gecos "Morfeu" morfeu
     fi
-    for g in video render morfeu-hls; do
+    for g in video render morfeu-hls systemd-journal; do
         getent group "$g" > /dev/null && adduser --quiet morfeu "$g" > /dev/null || true
     done
     getent passwd www-data > /dev/null && adduser --quiet www-data morfeu-hls > /dev/null || true
@@ -54,8 +54,10 @@ if [ "$1" = "configure" ]; then
     fi
 fi
 
-# systemd: habilita e (re)inicia. Em produção os canais seguem no ar durante a
-# atualização da API (ADR-004); em emulação, eles param e voltam com ela.
+# systemd: habilita e (re)inicia a API. Os canais são unidades próprias
+# (morfeu-worker@<id>, ADR-004) e seguem no ar durante a atualização; a API nova se
+# reconecta a eles. O canal só reinicia quando é parado e iniciado de novo no painel
+# (aí ele passa a usar o worker novo).
 if [ "$1" = "configure" ] || [ "$1" = "abort-upgrade" ] || [ "$1" = "abort-deconfigure" ] || [ "$1" = "abort-remove" ]; then
     for unit in morfeu-api.service morfeu-backup.timer morfeu-update.timer; do
         deb-systemd-helper unmask "$unit" > /dev/null || true

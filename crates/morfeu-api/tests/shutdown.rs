@@ -55,6 +55,7 @@ fn sigterm_na_api_em_emulacao_para_os_workers() {
         .env("MORFEU_LISTEN", format!("127.0.0.1:{PORT}"))
         .env("MORFEU_INSECURE_COOKIE", "1")
         .env("MORFEU_EMULATION", "1")
+        .env("MORFEU_SUPERVISION", "filhos")
         .env("MORFEU_WORKER_BIN", bin_dir.join("morfeu-worker"))
         .env("MORFEU_RUN_DIR", d.join("run"))
         .env("MORFEU_DATA_DIR", d.join("data"))

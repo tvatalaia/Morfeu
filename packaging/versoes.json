@@ -1,0 +1,39 @@
+{
+  "_como_usar": "Uma entrada por versão publicada, a mais nova primeiro: título curto e as melhorias em linguagem de quem opera. Sem 'versao': o build-deb.sh descobre pela tag do GitHub que primeiro contém a entrada (ou usa a versão que está sendo gerada). A Home do painel mostra esta lista.",
+  "versoes": [
+    {
+      "id": "2026-12-29-canais-fora-da-api",
+      "data": "2026-12-29",
+      "titulo": "Atualizar sem derrubar o ar",
+      "melhorias": [
+        "Cada canal roda como serviço próprio do Linux (morfeu-worker@): reiniciar ou atualizar o Morfeu não derruba mais o PGM, e o painel se reconecta ao canal que está no ar.",
+        "Se um canal cair, o próprio sistema o religa (até 5 vezes em 10 minutos) mesmo com o painel fora do ar.",
+        "Backup automático do banco e da configuração antes de cada atualização.",
+        "Novo comando para voltar para a versão anterior: sudo morfeuctl reverter. A versão revertida é pulada e a próxima instala sozinha.",
+        "As versões e as melhorias de cada uma aparecem aqui no Mosaico."
+      ]
+    },
+    {
+      "id": "2026-12-29-atualizacao-automatica",
+      "data": "2026-12-29",
+      "versao": "0.1.0+88.gf57167f",
+      "titulo": "Atualização automática pelo GitHub",
+      "melhorias": [
+        "O servidor confere a cada 5 minutos se há versão nova publicada e instala sozinho, conferindo o SHA-256 do pacote.",
+        "Comandos novos: sudo morfeuctl atualizar e sudo morfeuctl atualizacao token|ligar|desligar|estado.",
+        "Cada envio aprovado nos testes vira uma versão publicada no GitHub."
+      ]
+    },
+    {
+      "id": "2026-12-29-legenda-automatica-poc",
+      "data": "2026-12-29",
+      "versao": "0.1.0+87.g53b4309",
+      "titulo": "Primeiro teste da legenda automática",
+      "melhorias": [
+        "Ferramenta de teste (Calíope) que gera legenda automática do áudio do canal, para medir acerto e atraso antes de levar ao painel.",
+        "Correção: canal com entrada SRT entrelaçada (1080i) não entrava no ar (erro live_in).",
+        "Correção: parar um canal às vezes travava esperando o fim do fluxo."
+      ]
+    }
+  ]
+}
