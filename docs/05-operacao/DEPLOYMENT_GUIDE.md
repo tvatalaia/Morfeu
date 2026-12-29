@@ -130,8 +130,9 @@ o firewall aplicado.
 
 ### 3.1 Automática pelo GitHub
 
-Cada versão nova é publicada no GitHub Releases do repositório (pacote `.deb` e
-`.sha256`, pelo `scripts/publish-release.sh`). O `morfeu-update.timer` confere a cada
+Cada push na `main` com a CI toda verde publica sozinho uma versão no GitHub Releases
+(pacote `.deb` e `.sha256`, job `publicar` do `.github/workflows/ci.yml`); o
+`scripts/publish-release.sh` faz o mesmo à mão. O `morfeu-update.timer` confere a cada
 5 minutos e, se a versão publicada for mais nova, baixa, confere o SHA-256 e instala.
 
 1. No GitHub, crie um token **fine-grained** só para o repositório do Morfeu, com a

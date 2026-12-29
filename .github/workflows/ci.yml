@@ -46,8 +46,11 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
+        with:
+          # a versão do pacote conta os commits (0.1.0+<commits>.g<hash>)
+          fetch-depth: 0
       - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends shellcheck nftables
-      - run: shellcheck -S warning packaging/bin/morfeuctl packaging/deb/postinst packaging/deb/prerm packaging/deb/postrm deploy/emulacao/entrypoint.sh scripts/build-deb.sh scripts/test-backup-restore.sh
+      - run: shellcheck -S warning packaging/bin/morfeuctl packaging/bin/morfeu-update scripts/publish-release.sh packaging/deb/postinst packaging/deb/prerm packaging/deb/postrm deploy/emulacao/entrypoint.sh scripts/build-deb.sh scripts/test-backup-restore.sh
       - run: sudo nft -c -f packaging/nftables/morfeu.nft
       - name: Exposição das unidades (systemd-analyze security)
         run: |
@@ -72,6 +75,33 @@ jobs:
         with:
           name: morfeu-deb
           path: target/deb/*.deb
+
+  publicar:
+    # Com tudo verde num push na main, publica o .deb no GitHub Releases. Os servidores
+    # com a atualização automática (morfeu-update.timer) instalam em até 5 minutos; a
+    # instalação reinicia a API e os canais caem por alguns segundos (até o T5.14).
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: [rust, pacote, web]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: morfeu-deb
+          path: deb
+      - name: Publicar a versão
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NOTES: ${{ github.event.head_commit.message }}
+        run: |
+          cd deb
+          DEB=$(ls morfeu_*_amd64.deb | head -1)
+          VERSION=$(dpkg-deb -f "$DEB" Version)
+          sha256sum "$DEB" > "$DEB.sha256"
+          gh release create "v$VERSION" "$DEB" "$DEB.sha256" \
+            --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+            --title "Morfeu $VERSION" --notes "$NOTES" --latest
 
   web:
     runs-on: ubuntu-24.04
