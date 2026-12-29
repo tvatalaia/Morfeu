@@ -1,0 +1,121 @@
+#!/usr/bin/env bash
+# morfeu-update: atualização automática do Morfeu pelo GitHub.
+#
+# Confere a última versão publicada (GitHub Releases do repositório do Morfeu) e, se for
+# mais nova que a instalada, baixa o pacote, confere o SHA-256 e instala. Disparado pelo
+# morfeu-update.timer a cada 5 minutos; também roda na mão com `sudo morfeuctl atualizar`.
+#
+# Configuração em /etc/morfeu/update.env (só root lê):
+#   MORFEU_UPDATE_TOKEN    token do GitHub só de leitura (Contents: Read-only) do repositório
+#   MORFEU_UPDATE_REPO     dono/repositório (padrão: tvatalaia/morfeu)
+#   MORFEU_UPDATE_ENABLED  1 = instala sozinho (padrão), 0 = desligado
+#
+# Atenção: instalar reinicia a API, e os canais no ar caem por alguns segundos e voltam
+# sozinhos (enquanto o T5.14, canais fora da API, não for feito).
+set -euo pipefail
+
+ENV_FILE=${MORFEU_UPDATE_ENV:-/etc/morfeu/update.env}
+if [ -r "$ENV_FILE" ]; then
+    set -a
+    # shellcheck source=/dev/null
+    . "$ENV_FILE"
+    set +a
+fi
+REPO=${MORFEU_UPDATE_REPO:-tvatalaia/morfeu}
+TOKEN=${MORFEU_UPDATE_TOKEN:-}
+ENABLED=${MORFEU_UPDATE_ENABLED:-1}
+STATE=${MORFEU_DATA_DIR:-/var/lib/morfeu}
+STATUS_FILE=$STATE/update-status.json
+WORK=$STATE/update
+PKG=${MORFEU_UPDATE_PACKAGE:-morfeu}
+API=${MORFEU_UPDATE_API:-https://api.github.com}
+
+log() { echo "morfeu-update: $*"; }
+
+installed_version() { dpkg-query -W -f='${Version}' "$PKG" 2> /dev/null || echo ""; }
+
+# status <resultado> <versão publicada> <mensagem>
+status() {
+    mkdir -p "$STATE"
+    python3 - "$STATUS_FILE" "$1" "$(installed_version)" "${2:-}" "${3:-}" << 'PY'
+import json, sys, datetime, os
+path, result, installed, latest, msg = sys.argv[1:6]
+tmp = path + ".tmp"
+with open(tmp, "w") as f:
+    json.dump({"checked_at": datetime.datetime.now().astimezone().isoformat(timespec="seconds"),
+               "result": result, "installed": installed, "latest": latest, "message": msg}, f)
+os.replace(tmp, path)
+PY
+    log "$1${3:+: $3}"
+}
+
+fail() {
+    status erro "${LATEST:-}" "$1"
+    exit 1
+}
+
+exec 9> /run/lock/morfeu-update.lock
+flock -n 9 || { log "outra atualização em andamento"; exit 0; }
+
+[ "$ENABLED" = 1 ] || { status desligada "" "MORFEU_UPDATE_ENABLED=0"; exit 0; }
+[ -n "$TOKEN" ] || { status sem_token "" "configure com: sudo morfeuctl atualizacao token <TOKEN>"; exit 0; }
+
+api() {
+    curl -fsS --max-time 60 --retry 2 \
+        -H "Authorization: Bearer $TOKEN" \
+        -H "X-GitHub-Api-Version: 2022-11-28" "$@"
+}
+
+REL=$(api -H "Accept: application/vnd.github+json" \
+    "$API/repos/$REPO/releases/latest" 2>&1) \
+    || fail "não consegui consultar o GitHub (token, internet ou repositório): ${REL:0:200}"
+
+# nome e id do .deb e do .sha256 desta arquitetura
+ARCH=$(dpkg --print-architecture)
+read -r DEB_ID DEB_NAME SHA_ID < <(printf '%s' "$REL" | python3 -c '
+import json, sys
+r = json.load(sys.stdin)
+pkg, arch = sys.argv[1], sys.argv[2]
+deb = sha = None
+for a in r.get("assets", []):
+    n = a["name"]
+    if n.startswith(pkg + "_") and n.endswith("_" + arch + ".deb"):
+        deb = a
+for a in r.get("assets", []):
+    if deb and a["name"] == deb["name"] + ".sha256":
+        sha = a
+print(deb["id"] if deb else "-", deb["name"] if deb else "-", sha["id"] if sha else "-")
+' "$PKG" "$ARCH") || fail "resposta do GitHub inesperada"
+[ "$DEB_ID" != "-" ] || fail "a última versão publicada não tem o pacote ${PKG}_*_${ARCH}.deb"
+[ "$SHA_ID" != "-" ] || fail "a última versão publicada não tem o $DEB_NAME.sha256"
+
+LATEST=${DEB_NAME#"${PKG}"_}
+LATEST=${LATEST%_"$ARCH".deb}
+INSTALLED=$(installed_version)
+if [ -n "$INSTALLED" ] && ! dpkg --compare-versions "$LATEST" gt "$INSTALLED"; then
+    status em_dia "$LATEST" "instalada $INSTALLED"
+    exit 0
+fi
+
+log "versão nova: $LATEST (instalada: ${INSTALLED:-nenhuma})"
+mkdir -p "$WORK"
+chmod 0700 "$WORK"
+asset() { api -L -H "Accept: application/octet-stream" "$API/repos/$REPO/releases/assets/$1" -o "$2"; }
+asset "$DEB_ID" "$WORK/$DEB_NAME" || fail "não consegui baixar $DEB_NAME"
+asset "$SHA_ID" "$WORK/$DEB_NAME.sha256" || fail "não consegui baixar $DEB_NAME.sha256"
+
+WANT=$(awk '{print $1; exit}' "$WORK/$DEB_NAME.sha256")
+GOT=$(sha256sum "$WORK/$DEB_NAME" | awk '{print $1}')
+[ -n "$WANT" ] && [ "$WANT" = "$GOT" ] || fail "SHA-256 não confere: o pacote baixado foi descartado"
+[ "$(dpkg-deb -f "$WORK/$DEB_NAME" Package)" = "$PKG" ] || fail "o arquivo baixado não é o pacote $PKG"
+[ "$(dpkg-deb -f "$WORK/$DEB_NAME" Version)" = "$LATEST" ] || fail "a versão dentro do pacote não confere"
+
+log "instalando $DEB_NAME"
+if ! DEBIAN_FRONTEND=noninteractive apt-get install -y -q \
+    -o Dpkg::Options::=--force-confold "$WORK/$DEB_NAME" > "$WORK/apt.log" 2>&1; then
+    fail "a instalação falhou (veja $WORK/apt.log): $(tail -3 "$WORK/apt.log" | tr '\n' ' ')"
+fi
+[ "$(installed_version)" = "$LATEST" ] || fail "o pacote não ficou instalado"
+# guarda só o último pacote (serve para reinstalar na mão)
+find "$WORK" -maxdepth 1 -name "${PKG}_*.deb*" ! -name "$DEB_NAME*" -delete
+status instalada "$LATEST" "atualizado de ${INSTALLED:-nenhuma} para $LATEST"

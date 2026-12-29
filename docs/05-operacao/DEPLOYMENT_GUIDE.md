@@ -128,6 +128,27 @@ o firewall aplicado.
 
 ## 3. Atualização
 
+### 3.1 Automática pelo GitHub
+
+Cada versão nova é publicada no GitHub Releases do repositório (pacote `.deb` e
+`.sha256`, pelo `scripts/publish-release.sh`). O `morfeu-update.timer` confere a cada
+5 minutos e, se a versão publicada for mais nova, baixa, confere o SHA-256 e instala.
+
+1. No GitHub, crie um token **fine-grained** só para o repositório do Morfeu, com a
+   permissão **Contents: Read-only** (e nada mais).
+2. No servidor: `sudo morfeuctl atualizacao token` (cole o token; ele fica em
+   `/etc/morfeu/update.env`, só root lê). Ele já confere na hora.
+3. `sudo morfeuctl atualizacao estado` mostra a última conferência; `sudo morfeuctl estado`
+   mostra a versão instalada. `sudo morfeuctl atualizar` confere e instala agora.
+4. Para parar de instalar sozinho: `sudo morfeuctl atualizacao desligar`.
+
+> **Atenção:** instalar reinicia a API. Enquanto os canais forem processos da API
+> (T5.14 pendente), **os canais no ar caem por alguns segundos** a cada atualização e
+> voltam sozinhos (os marcados para voltar ao ar). O histórico fica em
+> `journalctl -u morfeu-update`.
+
+### 3.2 Manual
+
 ```bash
 sudo morfeuctl backup
 sudo apt install ./morfeu_<versão-nova>_amd64.deb

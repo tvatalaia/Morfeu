@@ -22,6 +22,8 @@ if [ "$1" = "configure" ]; then
     install -d -o morfeu -g morfeu-hls -m 2750 /var/lib/morfeu/hls
     install -d -o root -g morfeu -m 0750 /etc/morfeu
     chown root:morfeu /etc/morfeu/morfeu.env && chmod 0640 /etc/morfeu/morfeu.env
+    # o token do GitHub da atualização automática: só root
+    [ -f /etc/morfeu/update.env ] && chown root:root /etc/morfeu/update.env && chmod 0600 /etc/morfeu/update.env
 
     # chave mestra do cofre de segredos: criada uma vez, nunca sobrescrita
     if [ ! -f /etc/morfeu/master.key ]; then
@@ -55,7 +57,7 @@ fi
 # systemd: habilita e (re)inicia. Em produção os canais seguem no ar durante a
 # atualização da API (ADR-004); em emulação, eles param e voltam com ela.
 if [ "$1" = "configure" ] || [ "$1" = "abort-upgrade" ] || [ "$1" = "abort-deconfigure" ] || [ "$1" = "abort-remove" ]; then
-    for unit in morfeu-api.service morfeu-backup.timer; do
+    for unit in morfeu-api.service morfeu-backup.timer morfeu-update.timer; do
         deb-systemd-helper unmask "$unit" > /dev/null || true
         if deb-systemd-helper --quiet was-enabled "$unit"; then
             deb-systemd-helper enable "$unit" > /dev/null || true
@@ -72,6 +74,7 @@ if [ "$1" = "configure" ] || [ "$1" = "abort-upgrade" ] || [ "$1" = "abort-decon
             deb-systemd-invoke start morfeu-api.service > /dev/null || true
         fi
         deb-systemd-invoke start morfeu-backup.timer > /dev/null || true
+        deb-systemd-invoke start morfeu-update.timer > /dev/null || true
     fi
 fi
 

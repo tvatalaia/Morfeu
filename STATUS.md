@@ -12,6 +12,7 @@
 
 | Data | Decisão |
 |---|---|
+| 2026-12-29 | **Atualização automática pelo GitHub** (pedido: "assim que sair", token só de leitura): `morfeu-update` + `morfeu-update.timer` (5 min) conferem o GitHub Releases, baixam o `.deb`, conferem o SHA-256 e instalam; `morfeuctl atualizacao token|ligar|desligar|estado` e `morfeuctl atualizar`; `scripts/publish-release.sh` publica. Versão do pacote passa a `0.1.0+<commits>.g<hash>` (crescente). Cada atualização reinicia a API e derruba os canais por alguns segundos até o T5.14 |
 | 2026-12-29 | **Defeito achado no servidor e corrigido:** canal transcoder **entrelaçado** (1080i) caía ao conectar a entrada (`live_in: Internal data stream error`, código 4). O vídeo recebido (progressivo, ou entrelaçado "misto" do `avdec_h264`) não negociava com as caps entrelaçadas do canal. Agora passa pelo mesmo caminho do decoder (progressivo na taxa de campos → `interlace` TFF). Teste novo com SRT caller e fontes entrelaçada e progressiva |
 | 2026-12-26 | **Gate do re-mux H3 aprovado ("Sim") e correção da trava ao parar o canal autorizada:** EOS com prazo, sem segurar o encerramento |
 | 2026-12-26 | **Re-mux H3 entregue:** saída SRT no re-mux (mensagens de 6 pacotes), Morfeu Edge (`morfeu-worker edge`: SRT → UDP de 7 pacotes, contador TSP, `GET /status`), senha no cofre, vigia do Edge e alarmes `REMUX_*`, tela com o enlace, pacote `morfeu-edge` e guia NanoPi/MikroTik. Teste com 2% de perda no enlace: BTS inteiro no transmissor |

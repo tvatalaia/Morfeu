@@ -11,7 +11,10 @@ ROOT=$PWD
 OUT=${1:-$ROOT/target/deb}
 VERSION=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
 GIT=$(git rev-parse --short HEAD 2> /dev/null || echo local)
-FULL="$VERSION+$GIT"
+# número de commits antes do hash: as versões crescem e o dpkg (e a atualização
+# automática) sabe qual é a mais nova
+COUNT=$(git rev-list --count HEAD 2> /dev/null || echo 0)
+FULL="$VERSION+$COUNT.g$GIT"
 
 if [ -z "${MORFEU_DEB_SKIP_BUILD:-}" ]; then
     cargo build --release -p morfeu-api -p morfeu-worker
@@ -29,11 +32,13 @@ install -d "$P/DEBIAN" "$P/usr/lib/morfeu" "$P/usr/sbin" "$P/usr/share/morfeu" \
     "$P/usr/share/doc/morfeu" "$P/usr/share/snmp/mibs"
 
 install -m 0755 -s target/release/morfeu-api target/release/morfeu-worker "$P/usr/lib/morfeu/"
-install -m 0755 packaging/bin/morfeuctl "$P/usr/sbin/morfeuctl"
+install -m 0755 packaging/bin/morfeuctl packaging/bin/morfeu-update "$P/usr/sbin/"
 cp -r web/dist "$P/usr/share/morfeu/web"
 install -m 0644 packaging/systemd/morfeu-api.service packaging/systemd/morfeu-backup.service \
-    packaging/systemd/morfeu-backup.timer "$P/usr/lib/systemd/system/"
+    packaging/systemd/morfeu-backup.timer packaging/systemd/morfeu-update.service \
+    packaging/systemd/morfeu-update.timer "$P/usr/lib/systemd/system/"
 install -m 0640 packaging/etc/morfeu.env "$P/etc/morfeu/morfeu.env"
+install -m 0600 packaging/etc/update.env "$P/etc/morfeu/update.env"
 install -m 0644 packaging/nftables/morfeu.nft "$P/etc/morfeu/nftables.nft"
 install -m 0644 packaging/nginx/morfeu.conf "$P/etc/nginx/sites-available/morfeu.conf"
 install -m 0644 packaging/snmp/MORFEU-MIB.txt "$P/usr/share/snmp/mibs/MORFEU-MIB.txt"

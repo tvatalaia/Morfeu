@@ -1,0 +1,11 @@
+# Atualização automática do Morfeu pelo GitHub. Disparada pelo morfeu-update.timer.
+# Roda como root: instala o pacote com o apt (que reinicia a API).
+[Unit]
+Description=Morfeu: confere e instala versão nova publicada no GitHub
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/sbin/morfeu-update
+TimeoutStartSec=30min

@@ -10,7 +10,10 @@ ROOT=$PWD
 OUT=${1:-$ROOT/target/deb}
 VERSION=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
 GIT=$(git rev-parse --short HEAD 2> /dev/null || echo local)
-FULL="$VERSION+$GIT"
+# número de commits antes do hash: as versões crescem e o dpkg (e a atualização
+# automática) sabe qual é a mais nova
+COUNT=$(git rev-list --count HEAD 2> /dev/null || echo 0)
+FULL="$VERSION+$COUNT.g$GIT"
 ARCH=$(dpkg --print-architecture)
 
 if [ -z "${MORFEU_DEB_SKIP_BUILD:-}" ]; then

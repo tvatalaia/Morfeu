@@ -8,6 +8,10 @@
 #   morfeuctl tls-instalar <cert> <chave>  instala o certificado da CA interna
 #   morfeuctl firewall aplicar|mostrar   regras do nftables do pacote
 #   morfeuctl emulacao ligar|desligar    modo emulação (notebook, treinamento)
+#   morfeuctl atualizar                  confere o GitHub e instala versão nova agora
+#   morfeuctl atualizacao token <TOKEN>  token só de leitura do GitHub (liga a automática)
+#   morfeuctl atualizacao ligar|desligar instala sozinho ou não
+#   morfeuctl atualizacao estado         última conferência e resultado
 set -euo pipefail
 
 ENV_FILE=${MORFEU_ENV_FILE:-/etc/morfeu/morfeu.env}
@@ -193,9 +197,59 @@ emulation() {
 
 # ---------------------------------------------------------------- estado
 
+UPDATE_ENV=${MORFEU_UPDATE_ENV:-/etc/morfeu/update.env}
+
+# grava NOME=valor no update.env (só root lê)
+set_update_var() {
+    local key=$1 value=$2
+    [ -f "$UPDATE_ENV" ] || install -m 0600 /dev/null "$UPDATE_ENV"
+    if grep -q "^$key=" "$UPDATE_ENV"; then
+        local tmp
+        tmp=$(mktemp)
+        awk -v k="$key" -v v="$value" -F= 'BEGIN{OFS="="} $1==k {print k, v; next} {print}' \
+            "$UPDATE_ENV" > "$tmp"
+        cat "$tmp" > "$UPDATE_ENV"
+        rm -f "$tmp"
+    else
+        echo "$key=$value" >> "$UPDATE_ENV"
+    fi
+    chown root:root "$UPDATE_ENV"
+    chmod 0600 "$UPDATE_ENV"
+}
+
+update_status() {
+    local f=$STATE/update-status.json
+    if [ -f "$f" ]; then
+        python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); print("%s  %s  instalada %s  publicada %s  %s" % (d["checked_at"], d["result"], d["installed"] or "-", d["latest"] or "-", d["message"]))' "$f"
+    else
+        echo "ainda não conferiu"
+    fi
+}
+
+update_cmd() {
+    need_root
+    case "${1:-estado}" in
+        token)
+            local tok=${2:-}
+            if [ -z "$tok" ]; then
+                read -r -s -p "Token do GitHub (só leitura): " tok
+                echo
+            fi
+            [ -n "$tok" ] || die "token vazio"
+            set_update_var MORFEU_UPDATE_TOKEN "$tok"
+            echo "Token salvo. Conferindo agora..."
+            /usr/sbin/morfeu-update || true
+            ;;
+        ligar) set_update_var MORFEU_UPDATE_ENABLED 1 && echo "Atualização automática ligada" ;;
+        desligar) set_update_var MORFEU_UPDATE_ENABLED 0 && echo "Atualização automática desligada" ;;
+        estado) update_status ;;
+        *) die "uso: morfeuctl atualizacao token <TOKEN>|ligar|desligar|estado" ;;
+    esac
+}
+
 status() {
     if has_systemd; then
-        for u in morfeu-api nginx morfeu-backup.timer; do
+        for u in morfeu-api nginx morfeu-backup.timer morfeu-update.timer; do
             printf '%-22s %s\n' "$u" "$(systemctl is-active "$u" 2> /dev/null || true)"
         done
     fi
@@ -207,6 +261,8 @@ status() {
     last=$(find "$BACKUP_DIR" -maxdepth 1 -name 'morfeu-*.db.gz' -printf '%f\n' 2> /dev/null | sort -r | head -1)
     printf '%-22s %s\n' "última cópia" "${last:-nenhuma}"
     printf '%-22s %s\n' "firewall" "$(nft list table inet morfeu > /dev/null 2>&1 && echo aplicado || echo 'não aplicado')"
+    printf '%-22s %s\n' "versão" "$(dpkg-query -W -f='${Version}' morfeu 2> /dev/null || echo '-')"
+    printf '%-22s %s\n' "atualização" "$(update_status)"
 }
 
 cmd=${1:-}
@@ -219,5 +275,7 @@ case "$cmd" in
     firewall) firewall "$@" ;;
     emulacao) emulation "$@" ;;
     estado | status) status ;;
-    *) sed -n '2,11p' "$0" | sed 's/^# \{0,1\}//'; [ -z "$cmd" ] || exit 1 ;;
+    atualizar) need_root && /usr/sbin/morfeu-update ;;
+    atualizacao) update_cmd "$@" ;;
+    *) sed -n '2,15p' "$0" | sed 's/^# \{0,1\}//'; [ -z "$cmd" ] || exit 1 ;;
 esac
