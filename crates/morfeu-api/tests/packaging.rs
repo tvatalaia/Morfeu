@@ -152,7 +152,10 @@ fn ambiente_do_pacote_bate_com_a_unidade_e_com_os_padroes() {
     }
     // os canais são unidades próprias e /run/morfeu não pode sumir quando a API para
     assert!(unit.contains("RuntimeDirectoryPreserve=yes"));
-    assert!(!unit.contains("RemoveIPC=yes"), "apagaria a memória compartilhada dos canais");
+    assert!(
+        !unit.contains("RemoveIPC=yes"),
+        "apagaria a memória compartilhada dos canais"
+    );
     assert_eq!(env_value(&env, "MORFEU_SUPERVISION"), "systemd");
     assert!(cfg.systemd, "produção: canais no systemd");
     // o nginx lê o HLS pelo grupo morfeu-hls, que o postinst cria
@@ -186,7 +189,10 @@ fn unidade_dos_canais_e_regra_do_polkit_batem_com_a_api() {
     ] {
         assert!(w.contains(k), "falta {k}");
     }
-    assert!(!w.contains("[Install]"), "o canal só sobe pela API, nunca sozinho no boot");
+    assert!(
+        !w.contains("[Install]"),
+        "o canal só sobe pela API, nunca sozinho no boot"
+    );
     let rule = file("packaging/polkit/50-morfeu.rules");
     assert!(rule.contains(r#"subject.user !== "morfeu""#));
     assert!(rule.contains(&format!(
