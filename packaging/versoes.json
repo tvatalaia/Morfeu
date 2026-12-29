@@ -1,5 +1,5 @@
 {
-  "_como_usar": "Uma entrada por versão publicada, a mais nova primeiro: título curto e as melhorias em linguagem de quem opera. Sem 'versao': o build-deb.sh descobre pela tag do GitHub que primeiro contém a entrada (ou usa a versão que está sendo gerada). A Home do painel mostra esta lista.",
+  "_como_usar": "Uma entrada por versão publicada, a mais nova primeiro: título curto e as melhorias em linguagem de quem opera. Sem 'versao': o build-deb.sh descobre pela tag do GitHub que primeiro contém a entrada (ou usa a versão que está sendo gerada). O menu Melhorias do painel mostra esta lista.",
   "versoes": [
     {
       "id": "2026-12-29-canais-fora-da-api",
@@ -10,7 +10,7 @@
         "Se um canal cair, o próprio sistema o religa (até 5 vezes em 10 minutos) mesmo com o painel fora do ar.",
         "Backup automático do banco e da configuração antes de cada atualização.",
         "Novo comando para voltar para a versão anterior: sudo morfeuctl reverter. A versão revertida é pulada e a próxima instala sozinha.",
-        "As versões e as melhorias de cada uma aparecem aqui no Mosaico."
+        "As versões e as melhorias de cada uma ficam no menu Melhorias."
       ]
     },
     {

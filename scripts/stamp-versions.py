@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Gera o versoes.json do pacote: a lista de versões com as melhorias (packaging/versoes.json)
+"""Gera o versoes.json do pacote (menu Melhorias): a lista de versões com as melhorias (packaging/versoes.json)
 e o número de cada uma.
 
 Uso: scripts/stamp-versions.py <versão sendo gerada> <saída>

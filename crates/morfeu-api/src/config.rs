@@ -64,7 +64,7 @@ pub struct Config {
     pub systemctl_bin: PathBuf,
     /// `journalctl` (motivo da queda de um canal).
     pub journalctl_bin: PathBuf,
-    /// Versões e melhorias (gerado pelo pacote; a Home do painel mostra).
+    /// Versões e melhorias (gerado pelo pacote; o menu Melhorias mostra).
     pub versions_file: PathBuf,
     /// Binário do worker.
     pub worker_bin: PathBuf,

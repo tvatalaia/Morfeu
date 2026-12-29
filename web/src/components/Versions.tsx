@@ -1,11 +1,13 @@
 /**
- * Versões na Home: o que mudou em cada versão, a instalada em destaque, e a última
- * conferência da atualização automática (com o backup feito antes de instalar).
+ * Versões (menu Melhorias, como no Chronos): o que mudou em cada versão, a instalada em
+ * destaque, e a última conferência da atualização automática (com o backup feito antes
+ * de instalar).
  */
 import { useQuery } from "@tanstack/react-query";
 import { get } from "../api/client";
 import type { components } from "../api/schema";
 import { fmtTime } from "./format";
+import "./versions.css";
 
 type Versions = components["schemas"]["Versions"];
 type Entry = components["schemas"]["VersionEntry"];
@@ -46,7 +48,7 @@ export function VersionsPanel() {
   return (
     <section className="versions" aria-labelledby="versions-title">
       <div className="versions-head">
-        <h2 id="versions-title">Versões</h2>
+        <h2 id="versions-title">Versão instalada</h2>
         <span className="versions-plate num" title="Versão instalada neste servidor">
           {installed}
         </span>

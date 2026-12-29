@@ -152,8 +152,8 @@ Instalar reinicia **só a API**. Os canais são unidades próprias do systemd
 (`morfeu-worker@<id>`, ADR-004) e **seguem no ar**; a API nova se reconecta a eles em
 segundos (o Mosaico mostra o canal "No ar" o tempo todo). O canal passa a usar o worker
 novo quando for parado e iniciado de novo no painel. O histórico fica em
-`journalctl -u morfeu-update`; a Home (Mosaico) mostra a versão instalada, as melhorias e
-o resultado da última conferência.
+`journalctl -u morfeu-update`; o menu **Melhorias** do painel mostra a versão instalada, as
+melhorias e o resultado da última conferência.
 
 ### 3.2 Manual
 
@@ -215,7 +215,7 @@ sudo apt purge morfeu      # tira também /etc/morfeu e /var/lib/morfeu (sem vol
 | `/var/lib/morfeu/db/morfeu.db` | Banco (canais, usuários, alarmes, auditoria) |
 | `/var/lib/morfeu/backup/` | Cópias diárias do banco |
 | `/var/lib/morfeu/backup/atualizacoes/` | Backup de antes de cada atualização (banco e `/etc/morfeu`) |
-| `/usr/share/morfeu/versoes.json` | Versões e melhorias mostradas na Home |
+| `/usr/share/morfeu/versoes.json` | Versões e melhorias mostradas no menu Melhorias |
 | `/var/lib/morfeu/hls/` | Segmentos HLS servidos pelo nginx em `/hls/` |
 | `/run/morfeu/channels/` | Configuração de cada canal no ar (fica quando a API para; some no reinício do servidor) |
 | `journalctl -u morfeu-api` | Log da API |

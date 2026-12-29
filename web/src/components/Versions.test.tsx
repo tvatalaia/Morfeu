@@ -32,7 +32,7 @@ const versions = {
   ],
 };
 
-describe("versões na Home", () => {
+describe("versões no menu Melhorias", () => {
   it("mostra a instalada com as melhorias, o backup e as anteriores recolhidas", async () => {
     mockApi((m, p) => (m === "GET" && p === "system/versions" ? { json: versions } : undefined));
     renderAt(<VersionsPanel />);

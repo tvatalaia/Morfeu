@@ -1,4 +1,4 @@
-//! Versões e melhorias na Home (pedido de 29/12/2026, como no Chronos).
+//! Versões e melhorias no menu Melhorias (pedido de 29/12/2026, como no Chronos).
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 mod common;
 
