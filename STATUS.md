@@ -12,6 +12,7 @@
 
 | Data | Decisão |
 |---|---|
+| 2026-12-29 | **Defeito achado no servidor e corrigido:** canal transcoder **entrelaçado** (1080i) caía ao conectar a entrada (`live_in: Internal data stream error`, código 4). O vídeo recebido (progressivo, ou entrelaçado "misto" do `avdec_h264`) não negociava com as caps entrelaçadas do canal. Agora passa pelo mesmo caminho do decoder (progressivo na taxa de campos → `interlace` TFF). Teste novo com SRT caller e fontes entrelaçada e progressiva |
 | 2026-12-26 | **Gate do re-mux H3 aprovado ("Sim") e correção da trava ao parar o canal autorizada:** EOS com prazo, sem segurar o encerramento |
 | 2026-12-26 | **Re-mux H3 entregue:** saída SRT no re-mux (mensagens de 6 pacotes), Morfeu Edge (`morfeu-worker edge`: SRT → UDP de 7 pacotes, contador TSP, `GET /status`), senha no cofre, vigia do Edge e alarmes `REMUX_*`, tela com o enlace, pacote `morfeu-edge` e guia NanoPi/MikroTik. Teste com 2% de perda no enlace: BTS inteiro no transmissor |
 | 2026-12-26 | **Gate do re-mux H2 aprovado ("Sim") e H3 autorizado:** saída SRT no re-mux e **Morfeu Edge** na retransmissora (recebe SRT, entrega UDP ao transmissor pela entrada BTS Ethernet; NanoPi R5S com Debian como aparelho de referência, também MikroTik com contêiner ou mini PC), estado da retransmissora no painel e alarmes |

@@ -219,3 +219,94 @@ fn transcoder_sem_entrada_fica_no_slate() {
     t.request_shutdown();
     assert_eq!(t.wait(), Exit::Stopped);
 }
+
+/// Processo filho que morre junto com o teste.
+struct Child(std::process::Child);
+
+impl Drop for Child {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+/// Achado no servidor (29/12/2026): canal transcoder **entrelaçado** com entrada SRT caller
+/// caía com `live_in: Internal data stream error` — o que chega (progressivo, ou entrelaçado
+/// "misto" do `avdec_h264`) não negociava com as caps entrelaçadas do canal. Agora entra no
+/// ar com fonte entrelaçada e com fonte progressiva, e a saída sai entrelaçada.
+#[test]
+fn transcoder_entrelacado_com_srt_caller_entra_no_ar() {
+    let _g = serial();
+    if !ffmpeg_ok() {
+        eprintln!("ffprobe ausente: teste pulado");
+        return;
+    }
+    for (name, interlaced) in [("entrelacada", true), ("progressiva", false)] {
+        let port = 9771u16;
+        let x264 = if interlaced { "interlaced=true " } else { "" };
+        let pipe = format!(
+            "videotestsrc is-live=true ! video/x-raw,width=720,height=480,framerate=30000/1001 \
+             ! x264enc {x264}tune=zerolatency speed-preset=ultrafast key-int-max=30 ! h264parse \
+             ! mpegtsmux name=m alignment=7 \
+             ! srtsink uri=srt://:{port}?mode=listener wait-for-connection=false latency=200 \
+             audiotestsrc is-live=true ! audio/x-raw,rate=48000,channels=2 ! avenc_aac ! aacparse ! m."
+        );
+        let _src = Child(
+            Proc::new("gst-launch-1.0")
+                .args(pipe.split_whitespace())
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null())
+                .spawn()
+                .unwrap(),
+        );
+        thread::sleep(Duration::from_millis(1500));
+        let (tr, out_port) = config(&format!("tc-i-{name}"), |v| {
+            v["spec"]["type"] = json!("transcoder");
+            v["spec"]["input"] = json!({"kind": "srt", "srt": {"mode": "caller",
+                "address": "127.0.0.1", "port": port, "latency_ms": 500}});
+            v["spec"]["config"]["video"]["width"] = json!(720);
+            v["spec"]["config"]["video"]["height"] = json!(480);
+            v["spec"]["config"]["video"]["scan"] = json!("interlaced");
+        });
+        let t = runtime::start(&tr).unwrap();
+        let mut ct = Ipc::connect(&t.socket);
+        assert!(
+            ct.wait_state(ChannelState::OnAir, 15.0),
+            "fonte {name}: transcoder entrelaçado não entrou no ar"
+        );
+        assert!(
+            ct.until(
+                8.0,
+                |m| matches!(&m.body, WorkerMessage::Event(Event::Metrics(x)) if x.input_present)
+            )
+            .is_some(),
+            "fonte {name}: sem entrada"
+        );
+        let ts = capture(out_port, 3.0).join().unwrap();
+        t.request_shutdown();
+        assert_eq!(t.wait(), Exit::Stopped, "fonte {name}");
+        let file = std::env::temp_dir().join(format!("tc-i-{name}-{}.ts", std::process::id()));
+        std::fs::write(&file, &ts).unwrap();
+        let out = Proc::new("ffprobe")
+            .args([
+                "-v",
+                "error",
+                "-select_streams",
+                "v:0",
+                "-show_entries",
+                "stream=width,height,field_order",
+                "-of",
+                "csv=p=0",
+            ])
+            .arg(&file)
+            .output()
+            .unwrap();
+        let _ = std::fs::remove_file(&file);
+        let info = String::from_utf8_lossy(&out.stdout);
+        assert!(info.starts_with("720,480,"), "fonte {name}: {info}");
+        assert!(
+            !info.contains("progressive"),
+            "fonte {name}: a saída tem de ser entrelaçada: {info}"
+        );
+    }
+}

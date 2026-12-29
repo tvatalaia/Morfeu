@@ -44,7 +44,49 @@ pub fn video_in(
     let rate = make("videorate", "live_rate")?;
     let out = make("capsfilter", "live_caps")?;
     out.set_property("caps", caps);
-    if v.scan == Scan::Progressive && v.deinterlace == Deinterlace::Adaptive {
+    if v.scan == Scan::Interlaced {
+        // Canal entrelaçado (1080i): o que chega pode ser progressivo ou entrelaçado "misto"
+        // (como o avdec_h264 marca o H.264 entrelaçado), e nem o videoconvert nem o
+        // videoscale transformam isso em quadros entrelaçados: a negociação falhava e o canal
+        // caía com "live_in: Internal data stream error". Mesmo caminho do decoder: tudo vira
+        // progressivo na taxa de campos e os campos voltam a formar quadros (TFF).
+        let deint = make("deinterlace", "live_deint")?;
+        deint.set_property_from_str("fields", "all");
+        let prog = make("capsfilter", "live_prog")?;
+        prog.set_property(
+            "caps",
+            gst::Caps::builder("video/x-raw")
+                .field("format", "I420")
+                .field("width", i32::try_from(v.width).unwrap_or(i32::MAX))
+                .field("height", i32::try_from(v.height).unwrap_or(i32::MAX))
+                .field(
+                    "framerate",
+                    gst::Fraction::new(
+                        i32::try_from(v.fps.num.saturating_mul(2)).unwrap_or(i32::MAX),
+                        i32::try_from(v.fps.den).unwrap_or(1),
+                    ),
+                )
+                .field("pixel-aspect-ratio", gst::Fraction::new(1, 1))
+                .field("interlace-mode", "progressive")
+                .build(),
+        );
+        let inter = make("interlace", "live_interlace")?;
+        inter.set_property("top-field-first", true);
+        inter.set_property_from_str("field-pattern", "1:1");
+        chain(
+            pipeline,
+            &[
+                src.upcast_ref(),
+                &conv,
+                &deint,
+                &scale,
+                &rate,
+                &prog,
+                &inter,
+                &out,
+            ],
+        )?;
+    } else if v.scan == Scan::Progressive && v.deinterlace == Deinterlace::Adaptive {
         // `auto`: só mexe no que chega entrelaçado
         let deint = make("deinterlace", "live_deint")?;
         deint.set_property_from_str("mode", "auto");
