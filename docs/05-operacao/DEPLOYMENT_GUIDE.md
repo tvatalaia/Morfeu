@@ -154,8 +154,9 @@ sudo morfeuctl backup
 sudo apt install ./morfeu_<versão-nova>_amd64.deb
 ```
 
-Os canais **continuam no ar** durante a atualização: só a API reinicia, e os processos de
-mídia seguem rodando (ADR-004). O banco é migrado sozinho na partida. Confira depois com
+A API reinicia. Enquanto o T5.14 não for feito, os canais são processos da API e **caem
+por alguns segundos**, voltando sozinhos os marcados para voltar ao ar. O banco é migrado
+sozinho na partida. Confira depois com
 `sudo morfeuctl estado` e `dpkg -l morfeu` (versão instalada).
 
 ## 4. Voltar uma versão

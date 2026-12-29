@@ -1,3 +1,5 @@
 [toolchain]
-channel = "stable"
+# versão fixa: um Rust novo traz lints novos do clippy e quebrava a CI sem mudança no
+# código (o 1.101 da CI acusou 21 assert!(x.is_empty())). Para subir, troque e rode o clippy.
+channel = "1.97.0"
 components = ["rustfmt", "clippy"]
