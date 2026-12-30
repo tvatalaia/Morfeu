@@ -100,7 +100,7 @@ const CHECKS: &[Check] = &[
         group: "SDI",
         title: "Placas DeckLink",
         description: "Se as placas Blackmagic estão no servidor, se o driver Desktop Video está carregado e quais portas o Morfeu enxerga (entrada ou saída).",
-        timeout_s: 25,
+        timeout_s: 20,
         kind: Kind::Builtin(|st| Box::pin(decklink(st))),
     },
     Check {
@@ -478,7 +478,7 @@ async fn decklink(st: &AppState) -> String {
     }
     let (out, code, _) = exec(
         &[st.cfg.worker_bin.display().to_string(), "decklink".into()],
-        Duration::from_secs(20),
+        Duration::from_secs(15),
     )
     .await;
     s.push_str("Portas que o Morfeu enxerga (GStreamer): ");
