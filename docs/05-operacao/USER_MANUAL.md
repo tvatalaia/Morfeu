@@ -36,7 +36,7 @@ A cor acompanha o estado, mas o texto sempre diz o que está acontecendo.
 
 | Parte | O que mostra |
 |---|---|
-| **Sinal** | Entrada, formato recebido, taxa, quadros por segundo, áudio e legenda; para SRT, RTT, banda, perdas e retransmissões |
+| **Sinal** | Entrada, formato recebido, taxa, quadros por segundo, áudio e legenda; para SRT, RTT, banda, perdas, retransmissões e as **quedas da conexão na última hora** (em âmbar acima de 5) |
 | **Saídas** | Cada destino com taxa e estado; SRT com as estatísticas da conexão |
 | **Condições de alarme agora** | O que está fora do normal neste momento |
 | **Eventos** | Histórico do canal: conexões, quedas, reinícios, breaks, alarmes |
@@ -85,6 +85,10 @@ Use os PIDs, o Service ID e as component tags que estão na tabela do mux: o Mor
 tabela, e a tabela nunca é alterada (ADR-007). Para levar a legenda, preencha "PID da legenda ABNT"
 (278 no HD, 530 no 1SEG) e "Component tag da legenda" (48 no HD, 135 no 1SEG), e ligue
 "Repassar closed caption 608/708". A legenda ABNT sai do closed caption que chega no SDI.
+
+Sinal que não tem legenda: marque **Este sinal não tem legenda (não alarmar legenda
+ausente)** na mesma aba. Com o canal no ar, vale na hora e fecha o alarme aberto, sem
+reiniciar o canal (não aparece "aplicar").
 
 Enquanto você digita, o painel confere cada valor com as regras do servidor. Um valor fora
 da faixa (por exemplo, 200000 kbit/s numa saída HD) fica marcado em vermelho com a

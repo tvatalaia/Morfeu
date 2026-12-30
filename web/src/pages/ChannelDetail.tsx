@@ -43,6 +43,13 @@ function describe(e: { type: string; data: Record<string, unknown> }): string {
   return parts.join(" — ");
 }
 
+/** Quedas da conexão SRT na última hora, em texto. */
+function drops(n: number | undefined): string {
+  const v = n ?? 0;
+  if (v === 0) return "nenhuma queda na última hora";
+  return v === 1 ? "1 queda na última hora" : `${v} quedas na última hora`;
+}
+
 export default function ChannelDetail() {
   const { id = "" } = useParams();
   const nav = useNavigate();
@@ -187,6 +194,10 @@ export default function ChannelDetail() {
                   retransmitidos {m.input_srt.retransmitted}, descartados {m.input_srt.dropped}
                   {m.input_peer ? `, de ${m.input_peer}` : ""}
                 </dd>
+                <dt>Quedas do SRT na última hora</dt>
+                <dd className={`num ${(m.input_srt.drops_1h ?? 0) > 5 ? "warn-text" : ""}`}>
+                  {drops(m.input_srt.drops_1h)}
+                </dd>
               </>
             )}
             <dt>Reinícios automáticos</dt>
@@ -226,7 +237,8 @@ export default function ChannelDetail() {
                         <div className="muted num">
                           RTT {om.srt.rtt_ms.toFixed(0)} ms · banda {fmtKbps(om.srt.bandwidth_kbps)}{" "}
                           · perda {om.srt.loss_pct.toFixed(2)}% · retransmitidos{" "}
-                          {om.srt.retransmitted} · descartados {om.srt.dropped}
+                          {om.srt.retransmitted} · descartados {om.srt.dropped} ·{" "}
+                          {drops(om.srt.drops_1h)}
                           {om.peer ? ` · ${om.peer}` : ""}
                         </div>
                       )}

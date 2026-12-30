@@ -2287,6 +2287,8 @@ export interface components {
                     loss_pct?: number;
                     retransmitted?: number;
                     dropped?: number;
+                    /** @description Quedas da conexão na última hora */
+                    drops_1h?: number;
                 };
             }[];
             alarms?: components["schemas"]["Alarm"][];

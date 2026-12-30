@@ -91,6 +91,12 @@ pub enum Command {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         auto_return: Option<bool>,
     },
+    /// Troca, a quente, o tempo sem closed caption para o alarme `CC_AUSENTE`
+    /// (0 = sinal sem legenda: não alarma e fecha o alarme aberto).
+    SetCaptionsAlarm {
+        /// Segundos (0 = desligado).
+        absence_alarm_s: u32,
+    },
     /// Encerra o pipeline de forma limpa.
     Shutdown,
     /// **Só em modo emulação:** simula a presença ou a perda da entrada (testes da troca para slate).
@@ -176,6 +182,9 @@ pub struct SrtStats {
     pub retransmitted: u64,
     /// Pacotes descartados (acumulado).
     pub dropped: u64,
+    /// Quedas da conexão na última hora.
+    #[serde(default)]
+    pub drops_1h: u32,
 }
 
 /// Métricas de uma saída.

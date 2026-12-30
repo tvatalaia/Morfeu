@@ -19,6 +19,8 @@ export interface SrtStats {
   loss_pct: number;
   retransmitted: number;
   dropped: number;
+  /** Quedas da conexão na última hora. */
+  drops_1h?: number;
 }
 
 export interface OutputMetrics {

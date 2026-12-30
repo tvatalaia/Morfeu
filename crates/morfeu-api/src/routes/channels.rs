@@ -504,6 +504,7 @@ mod double_option {
 }
 
 /// `PATCH /channels/{id}` (exige `If-Match`). No ar, a mudança só vale após `actions/apply`.
+#[allow(clippy::too_many_lines)]
 pub async fn patch(
     State(st): State<AppState>,
     p: Principal,
@@ -601,6 +602,7 @@ pub async fn patch(
         .ok_or_else(ApiError::not_found)?;
     tx.commit().await?;
     drop(guard);
+    let rec = hot_captions_alarm(&st, rec).await;
 
     st.manager.publish(LiveEvent::ConfigChanged {
         object_type: "channel",
@@ -756,6 +758,31 @@ pub async fn launch(
                 .with("limit", e.limit)
         })?;
     }
+    let wc = worker_config(st, rec).await?;
+    let applied = serde_json::to_string(&rec.spec).unwrap_or_default();
+    let db = st.db.clone();
+    let id = rec.id.clone();
+    st.manager
+        .start(
+            wc,
+            Box::new(move || {
+                let (db, id, applied) = (db.clone(), id.clone(), applied.clone());
+                tokio::spawn(async move {
+                    if let Err(e) = sqlx::query("UPDATE channel SET applied = ? WHERE id = ?").bind(&applied).bind(&id).execute(&db).await {
+                        tracing::warn!(channel_id = %id, error = %e, "não gravou a configuração aplicada");
+                    }
+                });
+            }),
+        )
+        .await;
+    Ok(())
+}
+
+/// Configuração do worker para o canal (a mesma da partida).
+async fn worker_config(
+    st: &AppState,
+    rec: &ChannelRecord,
+) -> Result<morfeu_proto::worker::WorkerConfig, ApiError> {
     let slate_image = match &rec.slate_id {
         Some(s) => {
             let file: Option<String> = sqlx::query_scalar("SELECT file FROM slate WHERE id = ?")
@@ -774,24 +801,56 @@ pub async fn launch(
             run_dir.display()
         )));
     }
-    let wc = build_wc(st, rec, run_dir, slate_image).await?;
-    let applied = serde_json::to_string(&rec.spec).unwrap_or_default();
-    let db = st.db.clone();
-    let id = rec.id.clone();
-    st.manager
-        .start(
-            wc,
-            Box::new(move || {
-                let (db, id, applied) = (db.clone(), id.clone(), applied.clone());
-                tokio::spawn(async move {
-                    if let Err(e) = sqlx::query("UPDATE channel SET applied = ? WHERE id = ?").bind(&applied).bind(&id).execute(&db).await {
-                        tracing::warn!(channel_id = %id, error = %e, "não gravou a configuração aplicada");
-                    }
-                });
-            }),
-        )
-        .await;
-    Ok(())
+    build_wc(st, rec, run_dir, slate_image).await
+}
+
+/// Com o canal no ar, o alarme de legenda ausente muda na hora, sem reiniciar (um sinal
+/// que não tem legenda não deve exigir derrubar o canal para calar o alarme). O resto da
+/// edição continua pedindo "aplicar".
+async fn hot_captions_alarm(st: &AppState, rec: ChannelRecord) -> ChannelRecord {
+    let want = rec.spec.config.captions.absence_alarm_s;
+    // mexe só no campo, no JSON gravado: o resto do "aplicado" fica igual byte a byte
+    let Some(mut applied) = rec
+        .applied
+        .as_deref()
+        .and_then(|a| serde_json::from_str::<Value>(a).ok())
+    else {
+        return rec;
+    };
+    let Some(field) = applied.pointer_mut("/config/captions/absence_alarm_s") else {
+        return rec;
+    };
+    if field.as_u64() == Some(u64::from(want)) || !st.manager.running().await.contains_key(&rec.id)
+    {
+        return rec;
+    }
+    let Ok(wc) = worker_config(st, &rec).await else {
+        return rec;
+    };
+    let cmd = morfeu_proto::ipc::Command::SetCaptionsAlarm {
+        absence_alarm_s: want,
+    };
+    if let Err(e) = st.manager.hot(&rec.id, cmd, wc).await {
+        tracing::warn!(channel_id = %rec.id, erro = ?e, "alarme de legenda não aplicado a quente");
+        return rec;
+    }
+    if let Some(f) = applied.pointer_mut("/config/captions/absence_alarm_s") {
+        *f = json!(want);
+    }
+    let text = serde_json::to_string(&applied).unwrap_or_default();
+    if sqlx::query("UPDATE channel SET applied = ? WHERE id = ?")
+        .bind(&text)
+        .bind(&rec.id)
+        .execute(&st.db)
+        .await
+        .is_err()
+    {
+        return rec;
+    }
+    ChannelRecord {
+        applied: Some(text),
+        ..rec
+    }
 }
 
 /// `POST /channels/{id}/actions/start` (idempotente).

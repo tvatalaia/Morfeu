@@ -338,3 +338,39 @@ describe("perfil ISDB-Tb (ADR-007)", () => {
     expect(screen.queryByLabelText("Component tag")).toBeNull();
   });
 });
+
+describe("sinal sem legenda", () => {
+  it("a caixa zera o alarme de legenda ausente e esconde o tempo", async () => {
+    const calls = mockApi((m, p) =>
+      m === "POST" && p === "channels"
+        ? { status: 201, json: { id: "ch_1" } }
+        : m === "POST" && p === "channels/validate"
+          ? { json: { ok: true, warnings: [], capacity_warning: null } }
+          : base(m, p),
+    );
+    renderAt(<ChannelEditor />, {
+      path: "/canais/novo",
+      route: "/canais/novo",
+      perms: ["channel.write"],
+    });
+    fireEvent.change(await screen.findByLabelText("Nome do canal"), {
+      target: { value: "PGM" },
+    });
+    fireEvent.mouseDown(screen.getByRole("tab", { name: /^TS/ }));
+    const box = await screen.findByLabelText(
+      "Este sinal não tem legenda (não alarmar legenda ausente)",
+    );
+    expect(box).not.toBeChecked();
+    expect(screen.getByLabelText("Alarme de legenda ausente após (s)")).toBeInTheDocument();
+    fireEvent.click(box);
+    expect(screen.queryByLabelText("Alarme de legenda ausente após (s)")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Criar canal" }));
+    await waitFor(() =>
+      expect(calls.some((c) => c.method === "POST" && c.path === "channels")).toBe(true),
+    );
+    const body = calls.find((c) => c.method === "POST" && c.path === "channels")!.body as {
+      config: { captions: { absence_alarm_s: number } };
+    };
+    expect(body.config.captions.absence_alarm_s).toBe(0);
+  });
+});

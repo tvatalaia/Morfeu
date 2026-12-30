@@ -36,6 +36,12 @@ use crate::shared::{lock, Shared};
 
 /// Uma tentativa que falha antes disso foi recusada pelo outro lado (A11).
 const FAST_REFUSAL: Duration = Duration::from_millis(1500);
+/// Conexão que fica de pé por este tempo zera a espera entre tentativas. Antes zerava a
+/// cada conexão: um enlace que caía poucos segundos depois de conectar era religado na
+/// hora, dezenas de vezes por minuto (visto no PGM em 29/12/2026).
+const STABLE_FOR: Duration = Duration::from_secs(30);
+/// Janela do contador de quedas mostrado no painel.
+const DROPS_WINDOW: Duration = Duration::from_secs(3600);
 /// Caller da entrada sem mandar dados por este tempo é considerado caído.
 const STALE_CALLER: Duration = Duration::from_secs(1);
 /// Intervalo mínimo entre dois registros da mesma recusa no log de eventos.
@@ -214,6 +220,29 @@ struct State {
     last_refusal: Option<(String, Instant)>,
     last_bytes: u64,
     data_at: Instant,
+    /// Desde quando a conexão atual está de pé.
+    connected_at: Option<Instant>,
+    /// Quedas na última hora.
+    drop_times: std::collections::VecDeque<Instant>,
+}
+
+/// Zera a espera entre tentativas depois de [`STABLE_FOR`] conectado e descarta as quedas
+/// com mais de 1 hora; devolve as quedas da última hora.
+fn housekeeping(st: &mut State, now: Instant) -> u32 {
+    if st
+        .connected_at
+        .is_some_and(|t| now.duration_since(t) >= STABLE_FOR)
+    {
+        st.failures = 0;
+    }
+    while st
+        .drop_times
+        .front()
+        .is_some_and(|&t| now.duration_since(t) >= DROPS_WINDOW)
+    {
+        st.drop_times.pop_front();
+    }
+    u32::try_from(st.drop_times.len()).unwrap_or(u32::MAX)
 }
 
 /// Uma ponta SRT do canal (entrada ou saída).
@@ -260,6 +289,8 @@ impl Link {
                 last_refusal: None,
                 last_bytes: 0,
                 data_at: now,
+                connected_at: None,
+                drop_times: std::collections::VecDeque::new(),
             }),
         })
     }
@@ -402,6 +433,8 @@ impl Link {
                 return;
             }
             st.connected = false;
+            st.connected_at = None;
+            st.drop_times.push_back(now);
             if let Some(c) = st.loss.reset() {
                 changes.push(("SRT_PERDA_ALTA", c, String::new()));
             }
@@ -470,7 +503,8 @@ impl Link {
         if connected && !st.connected {
             st.connected = true;
             st.ever = true;
-            st.failures = 0;
+            st.connected_at = Some(now);
+            // a espera só zera depois de STABLE_FOR conectado (ver abaixo)
             st.refusals = 0;
             if !self.mode_is_listener() {
                 events.push(("srt_connected", json!({"output_id": self.output_id})));
@@ -493,6 +527,7 @@ impl Link {
         if let Some(c) = st.flaps.tick(now_ms) {
             changes.push(("ENTRADA_INSTAVEL", c, String::new()));
         }
+        let drops_1h = housekeeping(&mut st, now);
 
         let mut stats = SrtStats::default();
         if connected {
@@ -519,10 +554,12 @@ impl Link {
                 loss_pct,
                 retransmitted: raw.retransmitted,
                 dropped: raw.dropped,
+                drops_1h,
             };
             st.prev = raw;
         } else {
             st.prev = Raw::default();
+            stats.drops_1h = drops_1h;
         }
 
         let out_state = if connected {
@@ -759,6 +796,40 @@ mod tests {
             max_overhead_pct: 25,
             allow_multiple_callers: false,
         }
+    }
+
+    #[test]
+    fn conexao_que_cai_logo_nao_zera_a_espera() {
+        let sh = Shared::new(true, 1);
+        let l = Link::new(None, SrtMode::Caller, false);
+        let t0 = Instant::now();
+        // três tentativas sem sucesso: 1, 2, 4 s
+        for want in [1, 2, 4] {
+            let w = l.session_ended(&sh, Duration::from_secs(3), t0);
+            assert_eq!(w, Duration::from_secs(want));
+        }
+        // conecta e cai 5 s depois: a espera continua crescendo (antes voltava a 1 s)
+        {
+            let mut st = lock(&l.st);
+            st.connected = true;
+            st.connected_at = Some(t0);
+            assert_eq!(housekeeping(&mut st, t0 + Duration::from_secs(5)), 0);
+        }
+        let w = l.session_ended(&sh, Duration::from_secs(5), t0 + Duration::from_secs(5));
+        assert_eq!(w, Duration::from_secs(8));
+        // conexão de pé por 30 s zera; a queda seguinte espera 1 s
+        {
+            let mut st = lock(&l.st);
+            st.connected = true;
+            st.connected_at = Some(t0 + Duration::from_secs(10));
+            assert_eq!(housekeeping(&mut st, t0 + Duration::from_secs(41)), 1);
+        }
+        let w = l.session_ended(&sh, Duration::from_secs(40), t0 + Duration::from_secs(41));
+        assert_eq!(w, Duration::from_secs(1));
+        // as quedas contam por 1 hora
+        let mut st = lock(&l.st);
+        assert_eq!(housekeeping(&mut st, t0 + Duration::from_secs(60)), 2);
+        assert_eq!(housekeeping(&mut st, t0 + Duration::from_secs(3700)), 0);
     }
 
     #[test]

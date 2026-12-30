@@ -38,3 +38,8 @@
     grid-template-columns: 1fr;
   }
 }
+
+/* quedas do SRT acima do limite do alarme de instabilidade (o número já diz) */
+.warn-text {
+  color: var(--amber);
+}

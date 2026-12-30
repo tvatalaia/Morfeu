@@ -1460,6 +1460,7 @@ components:
                   loss_pct: {type: number}
                   retransmitted: {type: integer}
                   dropped: {type: integer}
+                  drops_1h: {type: integer, description: Quedas da conexão na última hora}
         alarms:
           type: array
           items: {$ref: '#/components/schemas/Alarm'}

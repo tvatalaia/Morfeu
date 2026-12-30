@@ -112,6 +112,19 @@ fn read_loop(mut stream: UnixStream, sh: &Arc<Shared>) {
 fn handle(cmd: &Command, sh: &Arc<Shared>) -> Reply {
     match cmd {
         Command::Ping => Reply::Pong,
+        Command::SetCaptionsAlarm { absence_alarm_s } => {
+            let presence = lock(&sh.captions).clone();
+            match presence {
+                Some(p) => {
+                    p.set_alarm(*absence_alarm_s, sh);
+                    Reply::Ok
+                }
+                None => Reply::Error {
+                    code: "NOT_SUPPORTED".into(),
+                    message: "este canal não acompanha legenda".into(),
+                },
+            }
+        }
         Command::Shutdown => {
             sh.shutdown.store(true, Ordering::SeqCst);
             Reply::Ok

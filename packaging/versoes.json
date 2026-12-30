@@ -2,6 +2,16 @@
   "_como_usar": "Uma entrada por versão publicada, a mais nova primeiro: título curto e as melhorias em linguagem de quem opera. Sem 'versao': o build-deb.sh descobre pela tag do GitHub que primeiro contém a entrada (ou usa a versão que está sendo gerada). O menu Melhorias do painel mostra esta lista.",
   "versoes": [
     {
+      "id": "2026-12-29-legenda-e-srt",
+      "data": "2026-12-29",
+      "titulo": "Menos alarme à toa e SRT mais estável",
+      "melhorias": [
+        "Nova opção no canal: \"Este sinal não tem legenda\". Com o canal no ar, vale na hora e fecha o alarme de legenda ausente, sem reiniciar o canal.",
+        "A reconexão do SRT espera mais quando a conexão cai logo depois de conectar (1, 2, 4… até 30 s); antes voltava a tentar na hora, dezenas de vezes por minuto.",
+        "O detalhe do canal mostra quantas vezes o SRT caiu na última hora, na entrada e em cada saída SRT."
+      ]
+    },
+    {
       "id": "2026-12-29-canais-fora-da-api",
       "data": "2026-12-29",
       "titulo": "Atualizar sem derrubar o ar",

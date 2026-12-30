@@ -1623,3 +1623,70 @@ async fn websocket_limita_conexoes_por_usuario() {
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
 }
+
+/// Sinal sem legenda: zerar o alarme de legenda ausente com o canal no ar vale na hora,
+/// fecha o alarme aberto e não pede reinício (o PGM não precisa cair para isso).
+#[tokio::test]
+async fn alarme_de_legenda_desliga_no_ar_sem_reiniciar() {
+    let _g = serial().await;
+    let app = TestApp::new().await;
+    let admin = app.admin().await;
+    let mut body = channel("PGM", 0, port());
+    body["config"]["captions"] = json!({"passthrough_608_708": true, "absence_alarm_s": 1});
+    let id = create(&app, &admin, body).await;
+    action(&app, &admin, &id, "start", None).await.expect(200);
+    let pid = wait_state(&app, &admin, &id, "on_air", 10).await["pid"].clone();
+    tokio::time::sleep(Duration::from_millis(300)).await; // 'applied' é gravado após entrar no ar
+    app.st
+        .manager
+        .command(
+            &id,
+            morfeu_proto::ipc::Command::EmulateCaptions { present: false },
+        )
+        .await
+        .unwrap();
+    let has_cc = |s: &Value| {
+        s["alarms"]
+            .as_array()
+            .is_some_and(|a| a.iter().any(|x| x["code"] == "CC_AUSENTE"))
+    };
+    let end = Instant::now() + Duration::from_secs(10);
+    while !has_cc(&status(&app, &admin, &id).await) {
+        assert!(Instant::now() < end, "CC_AUSENTE não abriu");
+        tokio::time::sleep(Duration::from_millis(150)).await;
+    }
+
+    let path = format!("/api/v1/channels/{id}");
+    let mut cfg = app.get(&path, &admin).await.json["config"].clone();
+    cfg["captions"]["absence_alarm_s"] = json!(0);
+    let r = with_if_match(
+        &app,
+        &admin,
+        Method::PATCH,
+        &path,
+        Some(json!({"config": cfg})),
+        "\"1\"",
+    )
+    .await;
+    r.expect(200);
+    assert_eq!(r.json["restart_required"], false, "{}", r.text);
+    let end = Instant::now() + Duration::from_secs(5);
+    while has_cc(&status(&app, &admin, &id).await) {
+        assert!(Instant::now() < end, "CC_AUSENTE não fechou");
+        tokio::time::sleep(Duration::from_millis(150)).await;
+    }
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    let s = status(&app, &admin, &id).await;
+    assert!(!has_cc(&s), "o alarme voltou: {s}");
+    assert_eq!(s["pid"], pid, "o canal foi reiniciado");
+    assert_eq!(s["state"], "on_air");
+    action(
+        &app,
+        &admin,
+        &id,
+        "stop",
+        Some(json!({"confirm_name": "PGM"})),
+    )
+    .await
+    .expect(200);
+}

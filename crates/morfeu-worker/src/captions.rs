@@ -132,7 +132,8 @@ pub fn emulated_source(
 #[derive(Debug)]
 pub struct Presence {
     last: Mutex<Option<Instant>>,
-    alarm_after: Option<Duration>,
+    /// Segundos sem legenda para alarmar (0 = desligado); muda a quente.
+    alarm_after_s: std::sync::atomic::AtomicU32,
     started: Instant,
 }
 
@@ -142,9 +143,21 @@ impl Presence {
     pub fn new(absence_alarm_s: u32) -> Self {
         Self {
             last: Mutex::new(None),
-            alarm_after: (absence_alarm_s > 0)
-                .then(|| Duration::from_secs(u64::from(absence_alarm_s))),
+            alarm_after_s: std::sync::atomic::AtomicU32::new(absence_alarm_s),
             started: Instant::now(),
+        }
+    }
+
+    /// Troca o tempo do alarme com o canal no ar (0 desliga e fecha o alarme aberto).
+    pub fn set_alarm(&self, absence_alarm_s: u32, sh: &Shared) {
+        self.alarm_after_s.store(absence_alarm_s, Ordering::SeqCst);
+        if absence_alarm_s == 0 {
+            sh.alarm(
+                "CC_AUSENTE",
+                None,
+                morfeu_core::srt::AlarmChange::Cleared,
+                "",
+            );
         }
     }
 
@@ -162,9 +175,11 @@ impl Presence {
     /// Avaliação de 1 em 1 s: só com sinal ao vivo (no slate, legenda ausente é normal).
     pub fn tick(&self, sh: &Shared) {
         use morfeu_core::srt::AlarmChange;
-        let Some(after) = self.alarm_after else {
+        let secs = self.alarm_after_s.load(Ordering::SeqCst);
+        if secs == 0 {
             return;
-        };
+        }
+        let after = Duration::from_secs(u64::from(secs));
         if !sh.input_present.load(Ordering::SeqCst) {
             sh.alarm("CC_AUSENTE", None, AlarmChange::Cleared, "");
             return;

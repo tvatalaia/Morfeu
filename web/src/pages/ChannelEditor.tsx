@@ -840,15 +840,25 @@ export default function ChannelEditor() {
             label="Repassar closed caption 608/708"
           />
           <Check c={c} set={set} path="config.captions.webvtt" label="Legendas WebVTT no HLS" />
-          <Bound
-            c={c}
-            set={set}
-            err={err}
-            path="config.captions.absence_alarm_s"
-            label="Alarme de legenda ausente após (s)"
-            type="number"
-            hint="0 desliga o alarme."
-          />
+          <label className="check">
+            <input
+              type="checkbox"
+              checked={Number(getPath(c, "config.captions.absence_alarm_s") ?? 0) === 0}
+              onChange={(e) => set("config.captions.absence_alarm_s", e.target.checked ? 0 : 30)}
+            />
+            Este sinal não tem legenda (não alarmar legenda ausente)
+          </label>
+          {Number(getPath(c, "config.captions.absence_alarm_s") ?? 0) > 0 && (
+            <Bound
+              c={c}
+              set={set}
+              err={err}
+              path="config.captions.absence_alarm_s"
+              label="Alarme de legenda ausente após (s)"
+              type="number"
+              hint="Com o canal no ar, esta opção e o tempo valem na hora, sem reiniciar."
+            />
+          )}
         </>
       ),
     ),
