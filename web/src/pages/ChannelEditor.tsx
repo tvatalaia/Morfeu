@@ -424,7 +424,7 @@ export default function ChannelEditor() {
                       setPath(c, "type", t),
                       "input",
                       t === "encoder"
-                        ? { kind: "sdi", sdi_port_id: outPorts[0]?.[0] ?? "decklink:0:0" }
+                        ? { kind: "sdi", sdi_port_id: ports[0]?.[0] ?? "decklink:0:0" }
                         : { kind: "srt", srt: { mode: "listener", port: 9000, latency_ms: 800 } },
                     ),
                   );

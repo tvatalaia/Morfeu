@@ -458,3 +458,36 @@ describe("porta SDI de entrada no canal novo", () => {
     expect(body.input.sdi_port_id).toBe("decklink:1:0");
   });
 });
+
+describe("troca de tipo", () => {
+  it("voltar para encoder escolhe uma porta de entrada, não de saída", async () => {
+    const ports = [
+      {
+        id: "decklink:0:0",
+        model: "DeckLink Mini Monitor",
+        present: true,
+        used_by: null,
+        input: false,
+        output: true,
+      },
+      {
+        id: "decklink:1:0",
+        model: "DeckLink Mini Recorder",
+        present: true,
+        used_by: null,
+        input: true,
+        output: false,
+      },
+    ];
+    mockApi((m, p) => (p === "system/hardware" ? { json: { sdi_ports: ports } } : base(m, p)));
+    renderAt(<ChannelEditor />, {
+      path: "/canais/novo",
+      route: "/canais/novo",
+      perms: ["channel.write"],
+    });
+    const tipo = await screen.findByLabelText("Tipo");
+    fireEvent.change(tipo, { target: { value: "transcoder" } });
+    fireEvent.change(tipo, { target: { value: "encoder" } });
+    await waitFor(() => expect(screen.getByLabelText("Porta SDI")).toHaveValue("decklink:1:0"));
+  });
+});
