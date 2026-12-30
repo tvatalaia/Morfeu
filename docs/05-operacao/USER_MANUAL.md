@@ -193,7 +193,8 @@ ou em **Executar todas**; a saída aparece logo abaixo, como no terminal.
 
 - **Codificador de cada canal:** diz se cada canal no ar codifica na GPU (NVENC) ou no
   processador, e por quê (por exemplo, canal entrelaçado no automático).
-- **Placa de vídeo**, **Uso da GPU por 5 segundos** (coluna `enc` acima de 0 = codificação
+- **Placa NVIDIA e driver** (se há placa, se o driver está carregado e se o Morfeu enxerga
+  /dev/nvidia*), **Placa de vídeo**, **Uso da GPU por 5 segundos** (coluna `enc` acima de 0 = codificação
   na GPU) e **Sessões de codificação na GPU**.
 - **Processos do Morfeu**, **Carga**, **Memória**, **Disco**, **Kernel e reinício
   pendente**, **Canais no systemd** e **Interfaces de rede**.

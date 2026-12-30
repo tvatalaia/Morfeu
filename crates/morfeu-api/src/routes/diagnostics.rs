@@ -57,6 +57,14 @@ const CHECKS: &[Check] = &[
         kind: Kind::Builtin(|st| Box::pin(encoders(st))),
     },
     Check {
+        id: "gpu_hw",
+        group: "GPU",
+        title: "Placa NVIDIA e driver",
+        description: "Se há placa NVIDIA no servidor, se o driver está carregado e se o Morfeu enxerga os dispositivos /dev/nvidia*. Sem driver, todo canal codifica no processador.",
+        timeout_s: 5,
+        kind: Kind::Builtin(|_| Box::pin(gpu_hw())),
+    },
+    Check {
         id: "gpu",
         group: "GPU",
         title: "Placa de vídeo (nvidia-smi)",
@@ -332,6 +340,84 @@ async fn load(st: &AppState) -> String {
         parts.get(2).unwrap_or(&"?"),
         st.cfg.cpu_cores,
     )
+}
+
+/// Placa NVIDIA no barramento PCI (fabricante 0x10de), driver e dispositivos.
+async fn gpu_hw() -> String {
+    let mut cards = Vec::new();
+    if let Ok(mut dir) = tokio::fs::read_dir("/sys/bus/pci/devices").await {
+        while let Ok(Some(e)) = dir.next_entry().await {
+            let p = e.path();
+            let vendor = tokio::fs::read_to_string(p.join("vendor"))
+                .await
+                .unwrap_or_default();
+            let class = tokio::fs::read_to_string(p.join("class"))
+                .await
+                .unwrap_or_default();
+            // 0x03xxxx = vídeo
+            if vendor.trim() == "0x10de" && class.trim().starts_with("0x03") {
+                let device = tokio::fs::read_to_string(p.join("device"))
+                    .await
+                    .unwrap_or_default();
+                let driver = tokio::fs::read_link(p.join("driver"))
+                    .await
+                    .ok()
+                    .and_then(|d| d.file_name().map(|n| n.to_string_lossy().into_owned()))
+                    .unwrap_or_else(|| "nenhum".into());
+                cards.push(format!(
+                    "{} (id 10de:{}), driver do kernel: {driver}",
+                    e.file_name().to_string_lossy(),
+                    device.trim().trim_start_matches("0x")
+                ));
+            }
+        }
+    }
+    let version = tokio::fs::read_to_string("/proc/driver/nvidia/version")
+        .await
+        .ok()
+        .and_then(|v| v.lines().next().map(str::to_string));
+    let devs: Vec<String> = match tokio::fs::read_dir("/dev").await {
+        Ok(mut d) => {
+            let mut v = Vec::new();
+            while let Ok(Some(e)) = d.next_entry().await {
+                let n = e.file_name().to_string_lossy().into_owned();
+                if n.starts_with("nvidia") {
+                    v.push(n);
+                }
+            }
+            v.sort();
+            v
+        }
+        Err(_) => Vec::new(),
+    };
+    let mut s = String::new();
+    if cards.is_empty() {
+        s.push_str("Placa NVIDIA: nenhuma encontrada no barramento PCI.\n");
+    } else {
+        s.push_str("Placa NVIDIA:\n");
+        for c in &cards {
+            s.push_str("  ");
+            s.push_str(c);
+            s.push('\n');
+        }
+    }
+    match &version {
+        Some(v) => {
+            s.push_str("Driver NVIDIA carregado: ");
+            s.push_str(v.trim());
+            s.push('\n');
+        }
+        None => s.push_str(
+            "Driver NVIDIA carregado: não. Instale o driver (ex.: sudo ubuntu-drivers install --gpgpu) e reinicie o servidor.\n",
+        ),
+    }
+    if devs.is_empty() {
+        s.push_str("Dispositivos /dev/nvidia*: nenhum visível para o Morfeu.");
+    } else {
+        s.push_str("Dispositivos /dev/nvidia*: ");
+        s.push_str(&devs.join(", "));
+    }
+    s
 }
 
 async fn reboot() -> String {

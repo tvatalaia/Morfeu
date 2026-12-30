@@ -6,7 +6,7 @@
       "data": "2026-12-29",
       "titulo": "Diagnóstico do servidor pelo painel",
       "melhorias": [
-        "Novo menu Diagnóstico (administrador): verificações do servidor sem abrir o terminal, como nvidia-smi, uso da GPU por 5 segundos, sessões do NVENC, processos do Morfeu, carga, memória, disco, kernel e reinício pendente, canais no systemd e rede.",
+        "Novo menu Diagnóstico (administrador): verificações do servidor sem abrir o terminal, como placa NVIDIA e driver, nvidia-smi, uso da GPU por 5 segundos, sessões do NVENC, processos do Morfeu, carga, memória, disco, kernel e reinício pendente, canais no systemd e rede.",
         "\"Codificador de cada canal\" mostra se cada canal no ar codifica na GPU ou no processador, e por quê.",
         "Só leitura e só verificações da lista: o painel não roda comando livre. Cada execução fica na auditoria."
       ]
