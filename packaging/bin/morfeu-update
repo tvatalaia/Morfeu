@@ -149,6 +149,11 @@ pre_backup() {
     local from=${INSTALLED:-nenhuma} stamp dir
     stamp=$(date +%Y%m%d-%H%M%S)
     dir="$SAFE/$stamp-$from"
+    local n=1
+    while [ -e "$dir" ]; do
+        dir="$SAFE/$stamp-$from-$n"
+        n=$((n + 1))
+    done
     install -d -m 0700 "$SAFE" "$dir"
     if [ -f "$DB" ]; then
         sqlite3 "$DB" "VACUUM INTO '$dir/morfeu.db'" 2> "$dir/erro.txt" \
