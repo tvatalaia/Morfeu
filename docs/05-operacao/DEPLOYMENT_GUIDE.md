@@ -33,6 +33,21 @@ BlackmagicFirmwareUpdater status       # deve listar a DeckLink sem pedir atuali
 Se o `BlackmagicFirmwareUpdater` pedir atualização de firmware, atualize e reinicie antes
 de seguir.
 
+DeckLink, passo a passo (o driver é compilado pelo DKMS para o kernel em uso):
+
+```bash
+sudo apt install dkms linux-headers-$(uname -r) linux-headers-generic
+tar xf Blackmagic_Desktop_Video_Linux_*.tar.gz
+sudo apt install ./Blackmagic_Desktop_Video_Linux_*/deb/x86_64/desktopvideo_*_amd64.deb
+sudo BlackmagicFirmwareUpdater status   # atualizar com: sudo BlackmagicFirmwareUpdater update <n>
+sudo reboot
+ls /dev/blackmagic/                     # io0, io1… (uma por placa)
+```
+
+Depois, no painel: **Sistema → Portas SDI → Detectar placas** (ou reinicie o Morfeu) e
+confira em **Diagnóstico → Placas DeckLink**. Placas só de entrada (Mini Recorder) e só de
+saída (Mini Monitor) aparecem com a direção certa.
+
 ### 2.2 Pacote
 
 ```bash

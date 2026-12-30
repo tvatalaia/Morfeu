@@ -192,6 +192,8 @@ Menu **Diagnóstico** (só para quem ajusta o sistema): verificações do servid
 o terminal, agrupadas em GPU, Servidor, Canais e Rede. Clique em **Executar** numa delas
 ou em **Executar todas**; a saída aparece logo abaixo, como no terminal.
 
+- **Placas DeckLink:** se as placas Blackmagic estão no servidor, se o driver Desktop Video
+  está carregado e quais portas o Morfeu enxerga (entrada ou saída).
 - **Codificador de cada canal:** diz se cada canal no ar codifica na GPU (NVENC) ou no
   processador, e por quê (por exemplo, canal entrelaçado no automático).
 - **Placa NVIDIA e driver** (se há placa, se o driver está carregado e se o Morfeu enxerga
@@ -202,3 +204,14 @@ ou em **Executar todas**; a saída aparece logo abaixo, como no terminal.
 
 Nada aqui muda o servidor: são só leituras, de uma lista fixa (o painel não aceita comando
 digitado), com tempo máximo, e cada execução fica na **Auditoria**.
+
+## Portas SDI (placas DeckLink)
+
+Em **Sistema → Portas SDI** ficam as portas das placas DeckLink, com o modelo, a direção
+(**Entrada** para a Mini Recorder, **Saída** para a Mini Monitor) e o canal que usa cada
+uma. Depois de instalar placa ou driver, clique em **Detectar placas** (sem reiniciar o
+Morfeu). Se nenhuma aparecer, veja **Diagnóstico → Placas DeckLink**.
+
+No editor do canal, a lista da entrada SDI só mostra portas que recebem sinal e a da
+saída SDI só as que geram sinal. O áudio do canal com entrada SDI vem embutido no próprio
+SDI; cada faixa usa os pares escolhidos (par 1 = canais 1 e 2).

@@ -5,6 +5,7 @@
 //! argumentos ficam aqui no código. Roda como o usuário `morfeu`, dentro do isolamento da
 //! unidade da API, com tempo máximo e saída limitada. Cada execução vai para a auditoria.
 
+use std::fmt::Write as _;
 use std::path::Path;
 use std::process::Stdio;
 use std::time::{Duration, Instant};
@@ -93,6 +94,14 @@ const CHECKS: &[Check] = &[
                 "--format=csv",
             ])
         }),
+    },
+    Check {
+        id: "decklink",
+        group: "SDI",
+        title: "Placas DeckLink",
+        description: "Se as placas Blackmagic estão no servidor, se o driver Desktop Video está carregado e quais portas o Morfeu enxerga (entrada ou saída).",
+        timeout_s: 25,
+        kind: Kind::Builtin(|st| Box::pin(decklink(st))),
     },
     Check {
         id: "processos",
@@ -416,6 +425,90 @@ async fn gpu_hw() -> String {
     } else {
         s.push_str("Dispositivos /dev/nvidia*: ");
         s.push_str(&devs.join(", "));
+    }
+    s
+}
+
+/// Placas Blackmagic (fabricante PCI 0xbdbd), driver e o que o GStreamer enxerga.
+async fn decklink(st: &AppState) -> String {
+    let mut s = String::new();
+    let mut cards = 0;
+    if let Ok(mut dir) = tokio::fs::read_dir("/sys/bus/pci/devices").await {
+        while let Ok(Some(e)) = dir.next_entry().await {
+            let vendor = tokio::fs::read_to_string(e.path().join("vendor"))
+                .await
+                .unwrap_or_default();
+            if vendor.trim() == "0xbdbd" {
+                cards += 1;
+                let driver = tokio::fs::read_link(e.path().join("driver"))
+                    .await
+                    .ok()
+                    .and_then(|d| d.file_name().map(|n| n.to_string_lossy().into_owned()))
+                    .unwrap_or_else(|| "nenhum".into());
+                let _ = writeln!(
+                    s,
+                    "Placa Blackmagic em {}: driver do kernel {driver}",
+                    e.file_name().to_string_lossy()
+                );
+            }
+        }
+    }
+    if cards == 0 {
+        s.push_str("Placa Blackmagic: nenhuma encontrada no barramento PCI (placa encaixada? servidor desligado na instalação?).\n");
+    }
+    let module = ["blackmagic_io", "blackmagic"]
+        .iter()
+        .find(|m| Path::new(&format!("/sys/module/{m}")).exists());
+    if let Some(m) = module {
+        let _ = writeln!(s, "Driver Desktop Video carregado: sim ({m})");
+    } else {
+        s.push_str("Driver Desktop Video carregado: não. Instale o Desktop Video para Linux (site da Blackmagic) e reinicie.\n");
+    }
+    let mut devs = Vec::new();
+    if let Ok(mut d) = tokio::fs::read_dir("/dev/blackmagic").await {
+        while let Ok(Some(e)) = d.next_entry().await {
+            devs.push(e.file_name().to_string_lossy().into_owned());
+        }
+    }
+    devs.sort();
+    if devs.is_empty() {
+        s.push_str("Dispositivos /dev/blackmagic: nenhum visível para o Morfeu\n");
+    } else {
+        let _ = writeln!(s, "Dispositivos /dev/blackmagic: {}", devs.join(", "));
+    }
+    let (out, code, _) = exec(
+        &[st.cfg.worker_bin.display().to_string(), "decklink".into()],
+        Duration::from_secs(20),
+    )
+    .await;
+    s.push_str("Portas que o Morfeu enxerga (GStreamer): ");
+    match (code, serde_json::from_str::<Value>(out.trim())) {
+        (Some(0), Ok(v)) => {
+            let ports = v["ports"].as_array().cloned().unwrap_or_default();
+            if v["plugin"] == false {
+                s.push_str(
+                    "plugin decklink do GStreamer ausente (pacote gstreamer1.0-plugins-bad)",
+                );
+            } else if ports.is_empty() {
+                s.push_str("nenhuma");
+            } else {
+                for p in ports {
+                    let dir = match (p["input"] == true, p["output"] == true) {
+                        (true, true) => "entrada e saída",
+                        (true, false) => "entrada",
+                        (false, true) => "saída",
+                        _ => "?",
+                    };
+                    let _ = write!(
+                        s,
+                        "\n  decklink:{}:0  {}  ({dir})",
+                        p["device"],
+                        p["model"].as_str().unwrap_or("?")
+                    );
+                }
+            }
+        }
+        _ => s.push_str(out.trim()),
     }
     s
 }

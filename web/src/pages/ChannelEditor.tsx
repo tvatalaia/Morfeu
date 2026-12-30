@@ -267,9 +267,16 @@ export default function ChannelEditor() {
   const hw = useQuery({
     queryKey: ["hardware"],
     queryFn: () =>
-      get<{ sdi_ports: { id: string; used_by: string | null; present: boolean }[] }>(
-        "system/hardware",
-      ),
+      get<{
+        sdi_ports: {
+          id: string;
+          model: string;
+          used_by: string | null;
+          present: boolean;
+          input?: boolean;
+          output?: boolean;
+        }[];
+      }>("system/hardware"),
   });
   const presets = useQuery({
     queryKey: ["presets"],
@@ -309,10 +316,16 @@ export default function ChannelEditor() {
     setDraft(setPath(c, p, v));
   };
 
-  const ports: [string, string][] = (hw.data?.sdi_ports ?? []).map((p) => [
-    p.id,
-    `${p.id}${p.used_by ? ` (usada por ${p.used_by})` : ""}${p.present ? "" : " — ausente"}`,
-  ]);
+  // Mini Recorder só recebe e Mini Monitor só gera: cada lista mostra só as que servem
+  const portList = (dir: "input" | "output"): [string, string][] =>
+    (hw.data?.sdi_ports ?? [])
+      .filter((p) => p[dir] !== false)
+      .map((p) => [
+        p.id,
+        `${p.id} · ${p.model}${p.used_by ? ` (usada por ${p.used_by})` : ""}${p.present ? "" : " — ausente"}`,
+      ]);
+  const ports = portList("input");
+  const outPorts = portList("output");
   const ipInput = c.type !== "encoder";
   const inputKind = String(getPath(c, "input.kind"));
   const outputs = (c.outputs as Json[]) ?? [];
@@ -385,7 +398,7 @@ export default function ChannelEditor() {
                       setPath(c, "type", t),
                       "input",
                       t === "encoder"
-                        ? { kind: "sdi", sdi_port_id: ports[0]?.[0] ?? "decklink:0:0" }
+                        ? { kind: "sdi", sdi_port_id: outPorts[0]?.[0] ?? "decklink:0:0" }
                         : { kind: "srt", srt: { mode: "listener", port: 9000, latency_ms: 800 } },
                     ),
                   );
@@ -879,7 +892,7 @@ export default function ChannelEditor() {
     tab(
       "saidas",
       `Saídas (${outputs.length})`,
-      <OutputsEditor c={c} set={set} err={err} ports={ports} />,
+      <OutputsEditor c={c} set={set} err={err} ports={outPorts} />,
     ),
   ];
 

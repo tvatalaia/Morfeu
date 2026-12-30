@@ -12,6 +12,7 @@
 pub mod bts_srt;
 pub mod captions;
 pub mod csa;
+pub mod decklink;
 pub mod decoder;
 pub mod disk;
 pub mod edge;
@@ -59,7 +60,9 @@ pub const REQUIRED_EMULATION: &[&str] = &[
 /// Elementos necessários em produção. A ausência gera aviso, não erro, até o marco M15.
 pub const REQUIRED_PRODUCTION: &[&str] = &[
     "decklinkvideosrc",
+    "decklinkaudiosrc",
     "decklinkvideosink",
+    "decklinkaudiosink",
     "nvh264enc",
     "fdkaacenc",
 ];

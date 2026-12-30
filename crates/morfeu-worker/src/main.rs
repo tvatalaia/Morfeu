@@ -2,6 +2,7 @@
 //!
 //! - `morfeu-worker --version`
 //! - `morfeu-worker check` — lista os elementos GStreamer exigidos.
+//! - `morfeu-worker decklink` — placas DeckLink encontradas, em JSON (a API usa).
 //! - `morfeu-worker run <config.json>` — põe o canal no ar (usado pelo systemd).
 //! - `morfeu-worker mpts <config.json>` — junta canais num MPTS (US-2.5).
 //! - `morfeu-worker remux <config.json>` — re-mux de BTS para retransmissora (ADR-009).
@@ -25,6 +26,16 @@ fn main() -> ExitCode {
             ExitCode::SUCCESS
         }
         Some("check") => check(),
+        Some("decklink") => match morfeu_worker::decklink::probe() {
+            Ok(p) => {
+                println!("{}", serde_json::to_string(&p).unwrap_or_default());
+                ExitCode::SUCCESS
+            }
+            Err(e) => {
+                eprintln!("morfeu-worker decklink: {e}");
+                ExitCode::from(5)
+            }
+        },
         Some("run") => match args.get(2) {
             Some(path) => run(path),
             None => usage(),
@@ -47,7 +58,7 @@ fn main() -> ExitCode {
 
 fn usage() -> ExitCode {
     eprintln!(
-        "uso: morfeu-worker [--version | check | run <config.json> | mpts <config.json> | remux <config.json> | edge <config.json>]"
+        "uso: morfeu-worker [--version | check | decklink | run <config.json> | mpts <config.json> | remux <config.json> | edge <config.json>]"
     );
     ExitCode::from(2)
 }

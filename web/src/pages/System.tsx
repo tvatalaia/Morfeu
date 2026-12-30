@@ -2,8 +2,9 @@
  * Saúde do servidor (US-10.5): leitura atual, 24 h por minuto, GPU, rede, capacidade
  * e portas SDI.
  */
-import { useQuery } from "@tanstack/react-query";
-import { get } from "../api/client";
+import { useState } from "react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { errorText, get, post } from "../api/client";
 import { Sparkline } from "../components/ui";
 import { useAuth } from "../auth/context";
 import Network from "./Network";
@@ -74,6 +75,22 @@ function History({ metric, label, unit }: { metric: string; label: string; unit:
 const pct = (v: number | null | undefined) =>
   v === null || v === undefined ? "—" : `${v.toFixed(0)}%`;
 
+interface SdiPort {
+  id: string;
+  model: string;
+  present: boolean;
+  used_by: string | null;
+  input?: boolean;
+  output?: boolean;
+}
+
+/** Entrada (Mini Recorder), saída (Mini Monitor) ou as duas. */
+function direction(p: SdiPort): string {
+  const i = p.input !== false;
+  const o = p.output !== false;
+  return i && o ? "Entrada e saída" : i ? "Entrada" : "Saída";
+}
+
 export default function System() {
   const { can } = useAuth();
   const h = useQuery({
@@ -93,11 +110,34 @@ export default function System() {
   });
   const hw = useQuery({
     queryKey: ["hardware"],
-    queryFn: () =>
-      get<{ sdi_ports: { id: string; model: string; present: boolean; used_by: string | null }[] }>(
-        "system/hardware",
-      ),
+    queryFn: () => get<{ sdi_ports: SdiPort[] }>("system/hardware"),
   });
+  const qc = useQueryClient();
+  const [probe, setProbe] = useState<{ busy: boolean; msg?: string; error?: boolean }>({
+    busy: false,
+  });
+  const detect = async () => {
+    setProbe({ busy: true });
+    try {
+      const r = await post<{
+        sdi_ports: SdiPort[];
+        probe: { found: number; plugin: boolean; error: string | null };
+      }>("system/hardware/detect");
+      qc.setQueryData(["hardware"], r);
+      const { found, error } = r.probe;
+      setProbe({
+        busy: false,
+        error: Boolean(error) || found === 0,
+        msg: error
+          ? `Detecção não concluída: ${error}`
+          : found === 0
+            ? "Nenhuma placa encontrada. Confira o driver no menu Diagnóstico → Placas DeckLink."
+            : `${found} ${found === 1 ? "porta encontrada" : "portas encontradas"}.`,
+      });
+    } catch (e) {
+      setProbe({ busy: false, error: true, msg: errorText(e) });
+    }
+  };
   const s = h.data;
   const nets = Object.entries(s?.net ?? {});
   return (
@@ -183,9 +223,24 @@ export default function System() {
         ))}
       </div>
       {can("channel.write") && <Network />}
-      <h2>Portas SDI</h2>
+      <div className="section-head">
+        <h2>Portas SDI</h2>
+        {can("system.configure") && (
+          <button className="btn" onClick={() => void detect()} disabled={probe.busy}>
+            {probe.busy ? "Detectando…" : "Detectar placas"}
+          </button>
+        )}
+      </div>
+      {probe.msg && (
+        <div className={`notice ${probe.error ? "error" : "info"}`} role="status">
+          {probe.msg}
+        </div>
+      )}
       {hw.data?.sdi_ports.length === 0 && (
-        <p className="muted">Nenhuma placa DeckLink encontrada.</p>
+        <p className="muted">
+          Nenhuma placa DeckLink encontrada. Depois de instalar a placa e o driver, clique em
+          Detectar placas.
+        </p>
       )}
       <table className="grid">
         <tbody>
@@ -193,6 +248,7 @@ export default function System() {
             <tr key={p.id}>
               <th>{p.id}</th>
               <td>{p.model}</td>
+              <td>{direction(p)}</td>
               <td>
                 {!p.present ? (
                   <strong>Ausente</strong>

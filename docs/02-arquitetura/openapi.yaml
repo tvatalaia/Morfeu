@@ -845,6 +845,27 @@ paths:
             application/json:
               schema: {$ref: '#/components/schemas/HealthSnapshot'}
 
+  /system/hardware/detect:
+    post:
+      tags: [system]
+      summary: Procura de novo as placas DeckLink (depois de instalar placa ou driver)
+      description: Mesmo formato de /system/hardware, mais o resultado da detecção em probe. Cada porta traz input/output (Mini Recorder só entrada, Mini Monitor só saída). Exige system.configure.
+      responses:
+        '200':
+          description: Portas atualizadas
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  sdi_ports: {type: array, items: {type: object}}
+                  probe:
+                    type: object
+                    properties:
+                      plugin: {type: boolean}
+                      found: {type: integer}
+                      error: {type: string, nullable: true}
+
   /system/versions:
     get:
       tags: [system]

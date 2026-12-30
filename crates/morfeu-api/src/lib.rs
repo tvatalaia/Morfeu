@@ -260,6 +260,7 @@ fn lote_e_routes() -> Router<AppState> {
         )
         .route("/system/capacity", get(system::capacity))
         .route("/system/versions", get(system::versions))
+        .route("/system/hardware/detect", post(system::detect))
         .route("/system/diagnostics", get(routes::diagnostics::list))
         .route(
             "/system/diagnostics/{id}/run",

@@ -379,9 +379,110 @@ fn audio_tracks(
     } else {
         None
     };
+    // encoder com entrada SDI de verdade: o áudio embutido da DeckLink, uma fonte só
+    // para todas as faixas (cada faixa escolhe os pares dela)
+    let sdi_audio = if !transcoder && !cfg.emulation {
+        Some(sdi_audio_in(cfg, pipeline)?)
+    } else {
+        None
+    };
     for (i, t) in cfg.spec.config.audio.iter().enumerate() {
-        audio_track(cfg, pipeline, mux, i, t, sh, rx_audio.as_ref())?;
+        let from = match (&sdi_audio, &rx_audio) {
+            (Some(sdi), _) => AudioIn::Sdi(sdi),
+            (None, Some(tee)) => AudioIn::Received(tee),
+            (None, None) => AudioIn::Generated,
+        };
+        audio_track(cfg, pipeline, mux, i, t, sh, &from)?;
     }
+    Ok(())
+}
+
+/// De onde vem o áudio de uma faixa.
+enum AudioIn<'a> {
+    /// Emulação: tom de teste.
+    Generated,
+    /// Transcoder: o áudio recebido.
+    Received(&'a gst::Element),
+    /// Encoder: o áudio embutido no SDI.
+    Sdi(&'a SdiAudio),
+}
+
+/// Áudio embutido no SDI (DeckLink): `decklinkaudiosrc` → `tee`.
+struct SdiAudio {
+    tee: gst::Element,
+    /// Canais pedidos à placa (8 ou 16).
+    channels: u32,
+}
+
+/// Quantos canais pedir à placa para caber o maior par usado (8 ou 16; pares 1 a 8).
+fn sdi_channels(audio: &[AudioTrack]) -> u32 {
+    let max_pair = audio
+        .iter()
+        .flat_map(|t| t.pairs.iter().copied())
+        .max()
+        .unwrap_or(1);
+    if max_pair <= 4 {
+        8
+    } else {
+        16
+    }
+}
+
+/// Matriz do `audioconvert` que tira os pares escolhidos (1 = canais 1 e 2) dos
+/// `total` canais da placa: uma linha por canal de saída, uma coluna por canal de entrada.
+fn pair_matrix(pairs: &[u8], total: u32) -> Vec<Vec<f32>> {
+    let mut rows = Vec::new();
+    for &p in pairs {
+        for side in 0..2u32 {
+            let src = (u32::from(p.max(1)) - 1) * 2 + side;
+            rows.push(
+                (0..total)
+                    .map(|c| if c == src { 1.0 } else { 0.0 })
+                    .collect(),
+            );
+        }
+    }
+    rows
+}
+
+fn sdi_audio_in(cfg: &WorkerConfig, pipeline: &gst::Pipeline) -> Result<SdiAudio, BuildError> {
+    let Input::Sdi { sdi_port_id } = &cfg.spec.input else {
+        return Err(BuildError::Unsupported("encoder exige entrada SDI".into()));
+    };
+    let (device, _) = parse_sdi_port(sdi_port_id)?;
+    let channels = sdi_channels(&cfg.spec.config.audio);
+    // ⚠️ caminho de produção: validado só no servidor (T4.10)
+    let src = make("decklinkaudiosrc", "sdi_audio_src")?;
+    src.set_property("device-number", device);
+    src.set_property_from_str("connection", "embedded");
+    src.set_property_from_str("channels", &channels.to_string());
+    let conv = make("audioconvert", "sdi_audio_conv")?;
+    let tee = make("tee", "sdi_audio_tee")?;
+    tee.set_property("allow-not-linked", true);
+    chain(pipeline, &[&src, &conv, &tee])?;
+    Ok(SdiAudio { tee, channels })
+}
+
+/// Liga uma faixa aos pares dela no áudio do SDI.
+fn sdi_audio_track_source(
+    pipeline: &gst::Pipeline,
+    sdi: &SdiAudio,
+    pairs: &[u8],
+    live_caps: &gst::Element,
+    n: &dyn Fn(&str) -> String,
+) -> Result<(), BuildError> {
+    let q = make("queue", &n("sdiq"))?;
+    let pick = make("audioconvert", &n("pairs"))?;
+    let matrix = gst::Array::new(
+        pair_matrix(pairs, sdi.channels)
+            .into_iter()
+            .map(|row| gst::Array::new(row).to_send_value()),
+    );
+    pick.set_property("mix-matrix", &matrix);
+    let res = make("audioresample", &n("sdires"))?;
+    pipeline.add_many([&q, &pick, &res])?;
+    sdi.tee.link(&q)?;
+    gst::Element::link_many([&q, &pick, &res, live_caps])?;
     Ok(())
 }
 
@@ -712,7 +813,7 @@ fn audio_track(
     i: usize,
     t: &AudioTrack,
     sh: &Arc<Shared>,
-    received: Option<&gst::Element>,
+    from: &AudioIn<'_>,
 ) -> Result<(), BuildError> {
     let channels = i32::try_from(t.pairs.len() * 2).unwrap_or(2);
     let caps = audio_caps(channels);
@@ -721,10 +822,13 @@ fn audio_track(
     // fonte ao vivo
     let live_caps = make("capsfilter", &n("caps"))?;
     live_caps.set_property("caps", &caps);
-    if let Some(tee) = received {
+    if let AudioIn::Received(tee) = from {
         // transcoder: todas as faixas partem do áudio recebido (o 1º do programa)
         pipeline.add(&live_caps)?;
         crate::transcoder::audio_track_source(pipeline, tee, &live_caps, &n)?;
+    } else if let AudioIn::Sdi(sdi) = from {
+        pipeline.add(&live_caps)?;
+        sdi_audio_track_source(pipeline, sdi, &t.pairs, &live_caps, &n)?;
     } else if cfg.emulation {
         let src = make("audiotestsrc", &n("src"))?;
         src.set_property("is-live", true);
@@ -748,7 +852,7 @@ fn audio_track(
         }
     } else {
         return Err(BuildError::Unsupported(
-            "áudio embutido da DeckLink entra no T4.10 (servidor)".into(),
+            "sem fonte de áudio para o canal".into(),
         ));
     }
     let sh_a = Arc::clone(sh);
@@ -903,6 +1007,88 @@ pub(crate) fn thumbnail_branch(
         &[&q, &rate, &scale, &caps, &jpeg, sink.upcast_ref()],
     )?;
     link(vtee, &q)
+}
+
+#[cfg(test)]
+mod sdi_audio_tests {
+    use super::{pair_matrix, sdi_channels};
+    use morfeu_proto::config::AudioTrack;
+
+    fn track(pairs: &[u8]) -> AudioTrack {
+        serde_json::from_value(
+            serde_json::json!({"pairs": pairs, "codec": "aac_lc", "pid": 258, "lang": "por"}),
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn matriz_de_pares_negocia_e_roda_no_gstreamer() {
+        use gst::prelude::*;
+        use gstreamer as gst;
+        gst::init().unwrap();
+        let p = gst::Pipeline::new();
+        let src = gst::ElementFactory::make("audiotestsrc")
+            .property("num-buffers", 20i32)
+            .build()
+            .unwrap();
+        let caps8 = gst::ElementFactory::make("capsfilter")
+            .property(
+                "caps",
+                gst::Caps::builder("audio/x-raw")
+                    .field("format", "S16LE")
+                    .field("layout", "interleaved")
+                    .field("rate", 48_000i32)
+                    .field("channels", 8i32)
+                    .field("channel-mask", gst::Bitmask::new(0))
+                    .build(),
+            )
+            .build()
+            .unwrap();
+        let tee = gst::ElementFactory::make("tee").build().unwrap();
+        p.add_many([&src, &caps8, &tee]).unwrap();
+        gst::Element::link_many([&src, &caps8, &tee]).unwrap();
+        let sdi = super::SdiAudio { tee, channels: 8 };
+        for (i, pairs) in [vec![1u8], vec![2, 3]].iter().enumerate() {
+            let caps = gst::ElementFactory::make("capsfilter")
+                .property(
+                    "caps",
+                    super::audio_caps(i32::try_from(pairs.len() * 2).unwrap()),
+                )
+                .build()
+                .unwrap();
+            let sink = gst::ElementFactory::make("fakesink").build().unwrap();
+            p.add_many([&caps, &sink]).unwrap();
+            caps.link(&sink).unwrap();
+            let n = |s: &str| format!("t{i}_{s}");
+            super::sdi_audio_track_source(&p, &sdi, pairs, &caps, &n).unwrap();
+        }
+        p.set_state(gst::State::Playing).unwrap();
+        let bus = p.bus().unwrap();
+        let msg = bus
+            .timed_pop_filtered(
+                gst::ClockTime::from_seconds(10),
+                &[gst::MessageType::Eos, gst::MessageType::Error],
+            )
+            .expect("sem fim");
+        p.set_state(gst::State::Null).unwrap();
+        assert_eq!(msg.type_(), gst::MessageType::Eos, "{msg:?}");
+    }
+
+    #[test]
+    fn pares_viram_canais_da_placa() {
+        assert_eq!(sdi_channels(&[track(&[1]), track(&[2])]), 8);
+        assert_eq!(sdi_channels(&[track(&[1]), track(&[5])]), 16);
+        // par 2 = canais 3 e 4 (índices 2 e 3) de 8
+        let m = pair_matrix(&[2], 8);
+        assert_eq!(m.len(), 2);
+        assert_eq!(m[0], vec![0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0]);
+        assert_eq!(m[1], vec![0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0]);
+        // dois pares (1 e 3) viram 4 canais na faixa
+        let m = pair_matrix(&[1, 3], 8);
+        assert_eq!(m.len(), 4);
+        assert!((m[2][4] - 1.0).abs() < f32::EPSILON);
+        assert!((m[3][5] - 1.0).abs() < f32::EPSILON);
+    }
 }
 
 #[cfg(test)]

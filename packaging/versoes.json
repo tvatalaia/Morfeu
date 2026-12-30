@@ -2,6 +2,18 @@
   "_como_usar": "Uma entrada por versão publicada, a mais nova primeiro: título curto e as melhorias em linguagem de quem opera. Sem 'versao': o build-deb.sh descobre pela tag do GitHub que primeiro contém a entrada (ou usa a versão que está sendo gerada). O menu Melhorias do painel mostra esta lista.",
   "versoes": [
     {
+      "id": "2026-12-30-decklink",
+      "data": "2026-12-30",
+      "titulo": "Placas DeckLink reconhecidas",
+      "melhorias": [
+        "O Morfeu passa a procurar as placas DeckLink de verdade no servidor (antes só no modo de emulação). A Mini Recorder aparece como entrada SDI e a Mini Monitor como saída SDI.",
+        "Botão \"Detectar placas\" em Sistema → Portas SDI, para procurar de novo depois de instalar placa ou driver, sem reiniciar o Morfeu.",
+        "O editor do canal só oferece na entrada as portas que recebem sinal e na saída as que geram sinal; ao salvar, recusa porta na direção errada com o motivo.",
+        "Áudio embutido no SDI: o canal com entrada SDI passa a pegar o áudio da placa, com cada faixa usando os pares escolhidos.",
+        "Nova verificação no Diagnóstico: \"Placas DeckLink\" (placa no servidor, driver Desktop Video e portas que o Morfeu enxerga)."
+      ]
+    },
+    {
       "id": "2026-12-29-uso-do-processador",
       "data": "2026-12-29",
       "titulo": "Canal mais leve sem GPU",

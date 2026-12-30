@@ -92,20 +92,35 @@ fn sdi_ports(spec: &ChannelSpec) -> Vec<(String, String)> {
 
 /// Confere que as portas SDI existem (quando há portas detectadas).
 async fn check_sdi_exist(st: &AppState, spec: &ChannelSpec) -> Result<(), ApiError> {
-    let known: Vec<String> = sqlx::query_scalar("SELECT id FROM sdi_port")
-        .fetch_all(&st.db)
-        .await?;
+    let known: Vec<(String, String, i64, i64)> =
+        sqlx::query_as("SELECT id, model, can_input, can_output FROM sdi_port")
+            .fetch_all(&st.db)
+            .await?;
     if known.is_empty() {
-        return Ok(()); // detecção ainda não rodou (produção antes do T5.14)
+        return Ok(()); // detecção ainda não rodou
     }
     let errors: Vec<FieldError> = sdi_ports(spec)
         .into_iter()
-        .filter(|(_, p)| !known.contains(p))
-        .map(|(f, p)| FieldError {
-            field: f,
-            code: "NOT_FOUND".into(),
-            message: format!("Porta SDI {p} não existe neste servidor"),
-            ..FieldError::default()
+        .filter_map(|(f, p)| {
+            let input = f.starts_with("input.");
+            let err = |code: &str, message: String| FieldError {
+                field: f.clone(),
+                code: code.into(),
+                message,
+                ..FieldError::default()
+            };
+            match known.iter().find(|k| k.0 == p) {
+                None => Some(err("NOT_FOUND", format!("Porta SDI {p} não existe neste servidor"))),
+                Some((_, model, ci, _)) if input && *ci == 0 => Some(err(
+                    "WRONG_DIRECTION",
+                    format!("A porta {p} ({model}) só tem saída SDI; a entrada precisa de uma placa que recebe sinal"),
+                )),
+                Some((_, model, _, co)) if !input && *co == 0 => Some(err(
+                    "WRONG_DIRECTION",
+                    format!("A porta {p} ({model}) só tem entrada SDI; a saída precisa de uma placa que gera sinal"),
+                )),
+                Some(_) => None,
+            }
         })
         .collect();
     if errors.is_empty() {
@@ -1038,9 +1053,9 @@ pub const EMULATED_SDI_PORTS: u8 = 4;
 ///
 /// # Errors
 /// Erro do banco.
-pub async fn detect_hardware(st: &AppState) -> Result<(), ApiError> {
+pub async fn detect_hardware(st: &AppState) -> Result<HardwareProbe, ApiError> {
     if !st.cfg.emulation {
-        return Ok(());
+        return detect_decklink(st).await;
     }
     let now = st.now_iso();
     for port in 0..EMULATED_SDI_PORTS {
@@ -1055,7 +1070,103 @@ pub async fn detect_hardware(st: &AppState) -> Result<(), ApiError> {
         .execute(&st.db)
         .await?;
     }
-    Ok(())
+    Ok(HardwareProbe {
+        plugin: true,
+        found: usize::from(EMULATED_SDI_PORTS),
+        error: None,
+    })
+}
+
+/// Resultado da detecção das placas.
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct HardwareProbe {
+    /// Plugin `decklink` do GStreamer instalado.
+    pub plugin: bool,
+    /// Portas encontradas.
+    pub found: usize,
+    /// Por que a detecção não rodou.
+    pub error: Option<String>,
+}
+
+#[derive(serde::Deserialize)]
+struct ProbePort {
+    device: i32,
+    model: String,
+    input: bool,
+    output: bool,
+}
+
+#[derive(serde::Deserialize)]
+struct ProbeOut {
+    plugin: bool,
+    ports: Vec<ProbePort>,
+}
+
+/// Produção: pergunta ao `morfeu-worker decklink` quais placas o GStreamer enxerga e
+/// atualiza `sdi_port` (porta que sumiu fica `present = 0`, com o canal que a usa).
+async fn detect_decklink(st: &AppState) -> Result<HardwareProbe, ApiError> {
+    let out = tokio::time::timeout(
+        std::time::Duration::from_secs(20),
+        tokio::process::Command::new(&st.cfg.worker_bin)
+            .arg("decklink")
+            .stdin(std::process::Stdio::null())
+            .kill_on_drop(true)
+            .output(),
+    )
+    .await;
+    let parsed: Result<ProbeOut, String> = match out {
+        Err(_) => Err("a detecção das placas não respondeu em 20 s".into()),
+        Ok(Err(e)) => Err(format!("não executou {}: {e}", st.cfg.worker_bin.display())),
+        Ok(Ok(o)) if !o.status.success() => {
+            Err(String::from_utf8_lossy(&o.stderr).trim().to_string())
+        }
+        Ok(Ok(o)) => {
+            serde_json::from_slice(&o.stdout).map_err(|e| format!("resposta inválida: {e}"))
+        }
+    };
+    let p = match parsed {
+        Ok(p) => p,
+        Err(e) => {
+            tracing::warn!(erro = %e, "detecção das placas DeckLink falhou");
+            return Ok(HardwareProbe {
+                plugin: false,
+                found: 0,
+                error: Some(e),
+            });
+        }
+    };
+    let now = st.now_iso();
+    let _g = st.write_lock.lock().await;
+    let mut tx = st.db.begin().await?;
+    sqlx::query("UPDATE sdi_port SET present = 0")
+        .execute(&mut *tx)
+        .await?;
+    for port in &p.ports {
+        sqlx::query(
+            "INSERT INTO sdi_port (id, device_index, port_index, model, present, last_seen_at, can_input, can_output)
+             VALUES (?, ?, 0, ?, 1, ?, ?, ?)
+             ON CONFLICT (id) DO UPDATE SET model = excluded.model, present = 1,
+               last_seen_at = excluded.last_seen_at, can_input = excluded.can_input,
+               can_output = excluded.can_output",
+        )
+        .bind(format!("decklink:{}:0", port.device))
+        .bind(i64::from(port.device))
+        .bind(&port.model)
+        .bind(&now)
+        .bind(i64::from(port.input))
+        .bind(i64::from(port.output))
+        .execute(&mut *tx)
+        .await?;
+    }
+    tx.commit().await?;
+    if p.ports.is_empty() {
+        tracing::warn!(plugin = p.plugin, "nenhuma placa DeckLink encontrada");
+    }
+    Ok(HardwareProbe {
+        plugin: p.plugin,
+        found: p.ports.len(),
+        error: (!p.plugin).then(|| "plugin decklink do GStreamer ausente".to_string()),
+    })
 }
 
 /// Retoma os canais que estavam no ar com `autostart` (US-10.3, User Flow 7).

@@ -136,3 +136,12 @@ tr.off td {
   margin-top: 12px;
   flex-wrap: wrap;
 }
+
+/* título de seção com ação ao lado (Portas SDI → Detectar placas) */
+.section-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}

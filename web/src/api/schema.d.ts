@@ -1673,6 +1673,52 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/system/hardware/detect": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Procura de novo as placas DeckLink (depois de instalar placa ou driver)
+         * @description Mesmo formato de /system/hardware, mais o resultado da detecção em probe. Cada porta traz input/output (Mini Recorder só entrada, Mini Monitor só saída). Exige system.configure.
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Portas atualizadas */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            sdi_ports?: Record<string, never>[];
+                            probe?: {
+                                plugin?: boolean;
+                                found?: number;
+                                error?: string | null;
+                            };
+                        };
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/system/versions": {
         parameters: {
             query?: never;

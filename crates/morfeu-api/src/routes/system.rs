@@ -14,10 +14,11 @@ use crate::state::AppState;
 /// `GET /system/hardware`.
 pub async fn hardware(State(st): State<AppState>, p: Principal) -> ApiResult<Json<Value>> {
     p.require(Permission::ChannelRead)?;
-    let ports: Vec<(String, String, i64)> =
-        sqlx::query_as("SELECT id, model, present FROM sdi_port ORDER BY id")
-            .fetch_all(&st.db)
-            .await?;
+    let ports: Vec<(String, String, i64, i64, i64)> = sqlx::query_as(
+        "SELECT id, model, present, can_input, can_output FROM sdi_port ORDER BY id",
+    )
+    .fetch_all(&st.db)
+    .await?;
     let mut conn = st.db.acquire().await?;
     let all = channels::load_all(&mut conn).await?;
     let used: Vec<(String, String)> = all
@@ -34,9 +35,10 @@ pub async fn hardware(State(st): State<AppState>, p: Principal) -> ApiResult<Jso
         .collect();
     let ports: Vec<Value> = ports
         .into_iter()
-        .map(|(id, model, present)| {
+        .map(|(id, model, present, ci, co)| {
             let channel = used.iter().find(|(p, _)| *p == id).map(|(_, n)| n.clone());
-            json!({"id": id, "model": model, "present": present != 0, "used_by": channel})
+            json!({"id": id, "model": model, "present": present != 0, "used_by": channel,
+                   "input": ci != 0, "output": co != 0})
         })
         .collect();
     Ok(Json(json!({
@@ -307,4 +309,15 @@ pub async fn versions(State(st): State<AppState>, p: Principal) -> ApiResult<Jso
         "items": items,
         "update": update,
     })))
+}
+
+/// `POST /system/hardware/detect`: procura de novo as placas DeckLink (depois de instalar
+/// placa ou driver), sem reiniciar o Morfeu.
+pub async fn detect(State(st): State<AppState>, p: Principal) -> ApiResult<Json<Value>> {
+    p.require(Permission::SystemConfigure)?;
+    let probe = crate::routes::channels::detect_hardware(&st).await?;
+    let hw = hardware(State(st), p).await?;
+    let mut v = hw.0;
+    v["probe"] = serde_json::to_value(probe).unwrap_or(Value::Null);
+    Ok(Json(v))
 }
