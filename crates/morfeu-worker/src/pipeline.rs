@@ -146,6 +146,21 @@ fn hardware(emulation: bool) -> Hardware {
     }
 }
 
+/// Codificador de vídeo que este canal usa (`nvenc`, `x264`, `x265`); `None` no decoder.
+pub(crate) fn encoder_in_use(cfg: &WorkerConfig) -> Option<String> {
+    if cfg.spec.channel_type == ChannelType::Decoder {
+        return None;
+    }
+    Some(
+        match resolve_encoder(&cfg.spec.config.video, &hardware(cfg.emulation)) {
+            Encoder::Nvenc => "nvenc",
+            Encoder::X264 => "x264",
+            Encoder::X265 => "x265",
+        }
+        .to_string(),
+    )
+}
+
 /// Monta o pipeline do canal.
 ///
 /// # Errors

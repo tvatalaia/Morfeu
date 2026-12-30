@@ -20,6 +20,7 @@ const Mpts = lazy(() => import("./pages/Mpts"));
 const RemuxPage = lazy(() => import("./pages/Remux"));
 const System = lazy(() => import("./pages/System"));
 const Melhorias = lazy(() => import("./pages/Melhorias"));
+const Diagnostico = lazy(() => import("./pages/Diagnostico"));
 const Users = lazy(() => import("./pages/Admin").then((m) => ({ default: m.Users })));
 const Tokens = lazy(() => import("./pages/Admin").then((m) => ({ default: m.Tokens })));
 const Audit = lazy(() => import("./pages/Admin").then((m) => ({ default: m.Audit })));
@@ -54,6 +55,7 @@ function Gate() {
         <Route path="tokens" element={<Tokens />} />
         <Route path="auditoria" element={<Audit />} />
         <Route path="melhorias" element={<Melhorias />} />
+        <Route path="diagnostico" element={<Diagnostico />} />
         <Route path="*" element={<NotFound />} />
       </Route>
     </Routes>

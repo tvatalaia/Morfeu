@@ -1709,6 +1709,96 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/system/diagnostics": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Verificações fixas do menu Diagnóstico (só leitura; exige system.configure) */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Verificações */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            items: components["schemas"]["DiagnosticCheck"][];
+                        };
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/system/diagnostics/{id}/run": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Executa uma verificação da lista (o comando fica no servidor; vai para a auditoria) */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Resultado */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["DiagnosticResult"];
+                    };
+                };
+                /** @description Verificação inexistente */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Outras verificações rodando (BUSY) */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/system/health/history": {
         parameters: {
             query?: never;
@@ -1952,6 +2042,25 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        DiagnosticCheck: {
+            /** @example gpu_uso */
+            id: string;
+            /** @example GPU */
+            group: string;
+            title: string;
+            description: string;
+            timeout_s: number;
+        };
+        DiagnosticResult: {
+            id: string;
+            /** Format: date-time */
+            ran_at: string;
+            duration_ms: number;
+            /** @description null = não executou ou passou do tempo */
+            exit_code?: number | null;
+            output: string;
+            truncated: boolean;
+        };
         Versions: {
             /** @example 0.1.0+90.g1a2b3c4 */
             installed: string;

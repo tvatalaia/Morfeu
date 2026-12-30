@@ -22,6 +22,7 @@ const NAV: { to: string; label: string; perm?: string }[] = [
   { to: "/usuarios", label: "Usuários", perm: "user.manage" },
   { to: "/tokens", label: "Tokens", perm: "token.manage" },
   { to: "/auditoria", label: "Auditoria", perm: "audit.read" },
+  { to: "/diagnostico", label: "Diagnóstico", perm: "system.configure" },
   { to: "/melhorias", label: "Melhorias" },
 ];
 

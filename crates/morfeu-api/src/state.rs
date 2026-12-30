@@ -45,6 +45,8 @@ pub struct AppState {
     pub remuxes: Arc<crate::mpts::Remuxes>,
     /// Vigia dos re-mux: o Morfeu Edge de cada retransmissora (H3).
     pub edges: Arc<crate::remux_monitor::Edges>,
+    /// Verificações do menu Diagnóstico rodando ao mesmo tempo (no máximo 2).
+    pub diagnostics: Arc<tokio::sync::Semaphore>,
     /// Respostas por `Idempotency-Key` (breaks SCTE-35).
     pub idempotency: Arc<crate::routes::splices::IdempotencyStore>,
 }

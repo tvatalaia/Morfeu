@@ -9,6 +9,7 @@ pub mod audit;
 pub mod auth;
 pub mod channels;
 pub mod config;
+pub mod diagnostics;
 pub mod metrics;
 pub mod muxes;
 pub mod notifications;

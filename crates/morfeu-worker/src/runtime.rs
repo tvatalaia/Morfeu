@@ -278,6 +278,7 @@ fn record_level(el: &gst::message::Element, sh: &Shared) {
 fn metrics_thread(cfg: &WorkerConfig, sh: &Arc<Shared>) -> JoinHandle<()> {
     let sh = Arc::clone(sh);
     let ip_input = !matches!(cfg.spec.input, morfeu_proto::io::Input::Sdi { .. });
+    let video_encoder = crate::pipeline::encoder_in_use(cfg);
     std::thread::spawn(move || {
         let mut last_frames = 0u64;
         let mut last_in = 0u64;
@@ -372,6 +373,7 @@ fn metrics_thread(cfg: &WorkerConfig, sh: &Arc<Shared>) -> JoinHandle<()> {
                 captions_present: captions.as_ref().is_some_and(|p| p.present()),
                 audio_peak_dbfs: lock(&sh.audio_peaks).clone(),
                 outputs,
+                video_encoder: video_encoder.clone(),
             };
             sh.broadcast(None, &WorkerMessage::Event(Event::Metrics(m)));
         }

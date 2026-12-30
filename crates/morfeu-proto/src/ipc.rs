@@ -234,6 +234,10 @@ pub struct Metrics {
     /// Métricas por saída (chave = id da saída).
     #[serde(default)]
     pub outputs: BTreeMap<String, OutputMetrics>,
+    /// Codificador de vídeo em uso: `nvenc` (GPU), `x264` ou `x265` (processador).
+    /// Ausente no decoder.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub video_encoder: Option<String>,
 }
 
 /// Eventos do worker para a API.
@@ -415,6 +419,7 @@ mod tests {
             captions_present: true,
             audio_peak_dbfs: vec![-18.0, -20.5],
             outputs: BTreeMap::new(),
+            video_encoder: Some("nvenc".into()),
         };
         m.outputs.insert(
             "o1".into(),

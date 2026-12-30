@@ -1,0 +1,67 @@
+/* Menu Diagnóstico: cada verificação é uma faixa do painel com a saída do terminal. */
+.diag-group {
+  margin-top: 18px;
+  max-width: 72rem;
+}
+.diag-group > h2 {
+  font-size: var(--t-lg);
+  color: var(--ink-dim);
+  margin-bottom: 6px;
+}
+.diag-check {
+  background: var(--panel);
+  border: 1px solid var(--seam);
+  padding: 12px 14px;
+  margin-bottom: 8px;
+}
+.diag-check-head {
+  display: flex;
+  gap: 12px;
+  align-items: flex-start;
+  justify-content: space-between;
+}
+.diag-check-head h3 {
+  font-size: var(--t-md);
+}
+.diag-check-head p {
+  margin: 2px 0 0;
+  font-size: var(--t-sm);
+  max-width: 68ch;
+}
+.diag-check-head .btn {
+  flex-shrink: 0;
+}
+.diag-meta {
+  margin: 10px 0 4px;
+  font-size: var(--t-xs);
+  color: var(--ink-dim);
+}
+.diag-meta.is-failed {
+  color: var(--amber);
+}
+.diag-output {
+  margin: 0;
+  padding: 10px 12px;
+  background: #0d1116;
+  border: 1px solid var(--seam);
+  color: var(--ink);
+  font-family: ui-monospace, "DejaVu Sans Mono", monospace;
+  font-size: var(--t-xs);
+  line-height: 1.45;
+  white-space: pre;
+  overflow-x: auto;
+  max-height: 28rem;
+  overflow-y: auto;
+}
+.diag-output:focus-visible {
+  outline: 2px solid var(--scope);
+  outline-offset: 2px;
+}
+@media (max-width: 600px) {
+  .diag-check-head {
+    flex-direction: column;
+  }
+  .diag-check-head .btn {
+    width: 100%;
+  }
+}

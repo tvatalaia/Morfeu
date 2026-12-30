@@ -184,3 +184,19 @@ cada versão e o resultado da última conferência da atualização automática,
 do backup feito antes de instalar. As versões mais antigas ficam em **Versões
 anteriores**. A atualização não derruba os canais: só o Morfeu reinicia e os canais
 seguem no ar.
+
+## Diagnóstico
+
+Menu **Diagnóstico** (só para quem ajusta o sistema): verificações do servidor sem abrir
+o terminal, agrupadas em GPU, Servidor, Canais e Rede. Clique em **Executar** numa delas
+ou em **Executar todas**; a saída aparece logo abaixo, como no terminal.
+
+- **Codificador de cada canal:** diz se cada canal no ar codifica na GPU (NVENC) ou no
+  processador, e por quê (por exemplo, canal entrelaçado no automático).
+- **Placa de vídeo**, **Uso da GPU por 5 segundos** (coluna `enc` acima de 0 = codificação
+  na GPU) e **Sessões de codificação na GPU**.
+- **Processos do Morfeu**, **Carga**, **Memória**, **Disco**, **Kernel e reinício
+  pendente**, **Canais no systemd** e **Interfaces de rede**.
+
+Nada aqui muda o servidor: são só leituras, de uma lista fixa (o painel não aceita comando
+digitado), com tempo máximo, e cada execução fica na **Auditoria**.

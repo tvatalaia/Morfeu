@@ -2,6 +2,16 @@
   "_como_usar": "Uma entrada por versão publicada, a mais nova primeiro: título curto e as melhorias em linguagem de quem opera. Sem 'versao': o build-deb.sh descobre pela tag do GitHub que primeiro contém a entrada (ou usa a versão que está sendo gerada). O menu Melhorias do painel mostra esta lista.",
   "versoes": [
     {
+      "id": "2026-12-29-diagnostico",
+      "data": "2026-12-29",
+      "titulo": "Diagnóstico do servidor pelo painel",
+      "melhorias": [
+        "Novo menu Diagnóstico (administrador): verificações do servidor sem abrir o terminal, como nvidia-smi, uso da GPU por 5 segundos, sessões do NVENC, processos do Morfeu, carga, memória, disco, kernel e reinício pendente, canais no systemd e rede.",
+        "\"Codificador de cada canal\" mostra se cada canal no ar codifica na GPU ou no processador, e por quê.",
+        "Só leitura e só verificações da lista: o painel não roda comando livre. Cada execução fica na auditoria."
+      ]
+    },
+    {
       "id": "2026-12-29-legenda-e-srt",
       "data": "2026-12-29",
       "titulo": "Menos alarme à toa e SRT mais estável",

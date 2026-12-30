@@ -111,6 +111,7 @@ pub async fn build_state(cfg: Config, clock: Arc<dyn Clock>) -> anyhow::Result<A
         muxes,
         remuxes,
         edges: Arc::default(),
+        diagnostics: Arc::new(tokio::sync::Semaphore::new(2)),
         alarms,
         notifier,
         health,
@@ -259,6 +260,11 @@ fn lote_e_routes() -> Router<AppState> {
         )
         .route("/system/capacity", get(system::capacity))
         .route("/system/versions", get(system::versions))
+        .route("/system/diagnostics", get(routes::diagnostics::list))
+        .route(
+            "/system/diagnostics/{id}/run",
+            post(routes::diagnostics::run),
+        )
 }
 
 /// Monta o roteador.

@@ -856,6 +856,38 @@ paths:
             application/json:
               schema: {$ref: '#/components/schemas/Versions'}
 
+  /system/diagnostics:
+    get:
+      tags: [system]
+      summary: Verificações fixas do menu Diagnóstico (só leitura; exige system.configure)
+      responses:
+        '200':
+          description: Verificações
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items: {$ref: '#/components/schemas/DiagnosticCheck'}
+
+  /system/diagnostics/{id}/run:
+    post:
+      tags: [system]
+      summary: Executa uma verificação da lista (o comando fica no servidor; vai para a auditoria)
+      parameters:
+        - {name: id, in: path, required: true, schema: {type: string}}
+      responses:
+        '200':
+          description: Resultado
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/DiagnosticResult'}
+        '404': {description: Verificação inexistente}
+        '409': {description: Outras verificações rodando (BUSY)}
+
   /system/health/history:
     get:
       tags: [system]
@@ -1046,6 +1078,25 @@ components:
           schema: {$ref: '#/components/schemas/Problem'}
 
   schemas:
+    DiagnosticCheck:
+      type: object
+      required: [id, group, title, description, timeout_s]
+      properties:
+        id: {type: string, example: gpu_uso}
+        group: {type: string, example: GPU}
+        title: {type: string}
+        description: {type: string}
+        timeout_s: {type: integer}
+    DiagnosticResult:
+      type: object
+      required: [id, ran_at, duration_ms, output, truncated]
+      properties:
+        id: {type: string}
+        ran_at: {type: string, format: date-time}
+        duration_ms: {type: integer}
+        exit_code: {type: integer, nullable: true, description: null = não executou ou passou do tempo}
+        output: {type: string}
+        truncated: {type: boolean}
     Versions:
       type: object
       required: [installed, items, update]
