@@ -2,6 +2,16 @@
   "_como_usar": "Uma entrada por versão publicada, a mais nova primeiro: título curto e as melhorias em linguagem de quem opera. Sem 'versao': o build-deb.sh descobre pela tag do GitHub que primeiro contém a entrada (ou usa a versão que está sendo gerada). O menu Melhorias do painel mostra esta lista.",
   "versoes": [
     {
+      "id": "2026-12-30-decklink-correcao",
+      "data": "2026-12-30",
+      "titulo": "Correção: placas DeckLink não apareciam",
+      "melhorias": [
+        "As placas apareciam no Diagnóstico, mas não em Portas SDI. Causa: o GStreamer do servidor (1.28) informa o número da placa num formato que o Morfeu não lia. Corrigido.",
+        "O Morfeu passa a abrir cada placa pelo identificador permanente dela, e não pela ordem em que o sistema a encontra. Assim a placa certa é usada mesmo que a ordem mude.",
+        "Os dispositivos da Blackmagic (/dev/blackmagic/dv0, io0) foram liberados no isolamento do Morfeu e dos canais."
+      ]
+    },
+    {
       "id": "2026-12-30-decklink",
       "data": "2026-12-30",
       "titulo": "Placas DeckLink reconhecidas",

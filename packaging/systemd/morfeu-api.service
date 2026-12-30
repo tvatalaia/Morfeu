@@ -64,7 +64,10 @@ SystemCallErrorNumber=EPERM
 RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
 # Dispositivos: só os da captura/saída SDI e da GPU, além dos básicos
 DevicePolicy=closed
-DeviceAllow=char-blackmagic rw
+# os nós /dev/blackmagic/{dv0,io0…} são dispositivos "misc" (major 10, menor
+# dinâmico): char-blackmagic* não os cobre. As permissões do arquivo continuam valendo.
+DeviceAllow=char-blackmagic* rw
+DeviceAllow=char-misc rw
 DeviceAllow=char-nvidia-frontend rw
 DeviceAllow=char-nvidia-uvm rw
 DeviceAllow=char-nvidia-caps rw

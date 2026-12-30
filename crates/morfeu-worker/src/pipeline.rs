@@ -449,11 +449,10 @@ fn sdi_audio_in(cfg: &WorkerConfig, pipeline: &gst::Pipeline) -> Result<SdiAudio
     let Input::Sdi { sdi_port_id } = &cfg.spec.input else {
         return Err(BuildError::Unsupported("encoder exige entrada SDI".into()));
     };
-    let (device, _) = parse_sdi_port(sdi_port_id)?;
     let channels = sdi_channels(&cfg.spec.config.audio);
     // ⚠️ caminho de produção: validado só no servidor (T4.10)
     let src = make("decklinkaudiosrc", "sdi_audio_src")?;
-    src.set_property("device-number", device);
+    select_decklink(&src, cfg, sdi_port_id)?;
     src.set_property_from_str("connection", "embedded");
     src.set_property_from_str("channels", &channels.to_string());
     let conv = make("audioconvert", "sdi_audio_conv")?;
@@ -610,10 +609,9 @@ fn live_video_source(
     let Input::Sdi { sdi_port_id } = &cfg.spec.input else {
         return Err(BuildError::Unsupported("encoder exige entrada SDI".into()));
     };
-    let (device, _port) = parse_sdi_port(sdi_port_id)?;
     // ⚠️ caminho de produção: validado só no servidor (T4.10)
     let src = make("decklinkvideosrc", "live_src")?;
-    src.set_property("device-number", device);
+    select_decklink(&src, cfg, sdi_port_id)?;
     src.set_property_from_str("connection", "sdi");
     src.set_property_from_str("mode", "auto");
     // CEA-608/708 da VANC vira GstVideoCaptionMeta, que o x264enc grava como SEI A/53
@@ -622,6 +620,21 @@ fn live_video_source(
     let scale = make("videoscale", "live_scale")?;
     chain(pipeline, &[&src, &conv, &scale, &filter])?;
     Ok(filter)
+}
+
+/// Aponta um elemento DeckLink para a placa da porta: pelo `persistent-id` quando a
+/// detecção o gravou (não muda se a ordem das placas mudar), senão pelo número.
+pub(crate) fn select_decklink(
+    e: &gst::Element,
+    cfg: &WorkerConfig,
+    port: &str,
+) -> Result<(), BuildError> {
+    let (device, _) = parse_sdi_port(port)?;
+    e.set_property("device-number", device);
+    if let Some(pid) = cfg.sdi_persistent.get(port) {
+        e.set_property("persistent-id", *pid);
+    }
+    Ok(())
 }
 
 pub(crate) fn parse_sdi_port(id: &str) -> Result<(i32, i32), BuildError> {

@@ -449,5 +449,6 @@ pub async fn worker_config(
         slate_image,
         run_dir,
         hls_dir: None,
+        sdi_persistent: BTreeMap::new(),
     })
 }

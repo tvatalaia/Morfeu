@@ -24,7 +24,7 @@ use morfeu_proto::config::Rational;
 use morfeu_proto::io::{HlsSettings, Output, OutputKind};
 use morfeu_proto::worker::WorkerConfig;
 
-use crate::pipeline::{i32_of, parse_sdi_port, BuildError};
+use crate::pipeline::{i32_of, BuildError};
 use crate::shared::{lock, Shared};
 use crate::srt::{spawn_sender, Link};
 
@@ -702,16 +702,15 @@ impl Outputs {
             (v, a)
         } else {
             // ⚠️ caminho de produção: validado só no servidor (T7.6)
-            let (device, _) = parse_sdi_port(port)?;
             let v = mk("decklinkvideosink", &format!("sdi_{n}"))?;
-            v.set_property("device-number", device);
+            crate::pipeline::select_decklink(&v, &self.cfg, port)?;
             v.set_property_from_str("mode", "auto");
             if self.cfg.spec.config.captions.passthrough_608_708 {
                 // CEA-708 na VANC, linha 9 (SMPTE RP 2016 para HD); validado só no servidor (T10.5)
                 v.set_property("cc-line", 9i32);
             }
             let a = mk("decklinkaudiosink", &format!("sdia_{n}"))?;
-            a.set_property("device-number", device);
+            crate::pipeline::select_decklink(&a, &self.cfg, port)?;
             (v, a)
         };
         bin.add_many([&vq, &vsink, &aq, &asink])?;

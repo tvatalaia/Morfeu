@@ -750,6 +750,12 @@ pub(crate) async fn build_wc(
         .await?
     };
     wc.hls_dir = Some(st.cfg.data_dir.join("hls").join(&rec.id));
+    let ids: Vec<(String, i64)> =
+        sqlx::query_as("SELECT id, persistent_id FROM sdi_port WHERE persistent_id IS NOT NULL")
+            .fetch_all(&st.db)
+            .await?;
+    let used: Vec<String> = sdi_ports(&rec.spec).into_iter().map(|(_, p)| p).collect();
+    wc.sdi_persistent = ids.into_iter().filter(|(p, _)| used.contains(p)).collect();
     Ok(wc)
 }
 
@@ -1094,6 +1100,8 @@ struct ProbePort {
     model: String,
     input: bool,
     output: bool,
+    #[serde(default)]
+    persistent_id: Option<i64>,
 }
 
 #[derive(serde::Deserialize)]
@@ -1143,11 +1151,11 @@ async fn detect_decklink(st: &AppState) -> Result<HardwareProbe, ApiError> {
         .await?;
     for port in &p.ports {
         sqlx::query(
-            "INSERT INTO sdi_port (id, device_index, port_index, model, present, last_seen_at, can_input, can_output)
-             VALUES (?, ?, 0, ?, 1, ?, ?, ?)
+            "INSERT INTO sdi_port (id, device_index, port_index, model, present, last_seen_at, can_input, can_output, persistent_id)
+             VALUES (?, ?, 0, ?, 1, ?, ?, ?, ?)
              ON CONFLICT (id) DO UPDATE SET model = excluded.model, present = 1,
                last_seen_at = excluded.last_seen_at, can_input = excluded.can_input,
-               can_output = excluded.can_output",
+               can_output = excluded.can_output, persistent_id = excluded.persistent_id",
         )
         .bind(format!("decklink:{}:0", port.device))
         .bind(i64::from(port.device))
@@ -1155,6 +1163,7 @@ async fn detect_decklink(st: &AppState) -> Result<HardwareProbe, ApiError> {
         .bind(&now)
         .bind(i64::from(port.input))
         .bind(i64::from(port.output))
+        .bind(port.persistent_id)
         .execute(&mut *tx)
         .await?;
     }

@@ -39,6 +39,11 @@ pub struct WorkerConfig {
     /// Diretório HLS do canal (`/var/lib/morfeu/hls/<canal>`); padrão: `<run_dir>/hls`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub hls_dir: Option<PathBuf>,
+    /// Identificador permanente de cada porta SDI usada (`decklink:<n>:<p>` →
+    /// `persistent-id` do GStreamer). Com ele o worker abre a placa certa mesmo se a ordem
+    /// das placas mudar; sem ele, usa o número da placa.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub sdi_persistent: BTreeMap<String, i64>,
 }
 
 impl WorkerConfig {

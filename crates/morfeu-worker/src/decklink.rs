@@ -20,6 +20,9 @@ pub struct Port {
     pub input: bool,
     /// Gera vídeo (saída SDI).
     pub output: bool,
+    /// `persistent-id` do GStreamer (não muda se a ordem das placas mudar).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub persistent_id: Option<i64>,
 }
 
 /// Resultado da detecção.
@@ -33,9 +36,9 @@ pub struct Probe {
 
 /// Junta os dispositivos (um por direção) numa porta por `device-number`.
 #[must_use]
-pub fn merge(found: &[(i32, String, bool)]) -> Vec<Port> {
+pub fn merge(found: &[(i32, String, bool, Option<i64>)]) -> Vec<Port> {
     let mut ports: Vec<Port> = Vec::new();
-    for (device, name, is_src) in found {
+    for (device, name, is_src, pid) in found {
         let p = if let Some(p) = ports.iter_mut().find(|p| p.device == *device) {
             p
         } else {
@@ -44,9 +47,13 @@ pub fn merge(found: &[(i32, String, bool)]) -> Vec<Port> {
                 model: name.clone(),
                 input: false,
                 output: false,
+                persistent_id: None,
             });
             ports.last_mut().unwrap_or_else(|| unreachable!())
         };
+        if p.persistent_id.is_none() {
+            p.persistent_id = *pid;
+        }
         if *is_src {
             p.input = true;
         } else {
@@ -55,6 +62,27 @@ pub fn merge(found: &[(i32, String, bool)]) -> Vec<Port> {
     }
     ports.sort_by_key(|p| p.device);
     ports
+}
+
+/// `device-number` de um dispositivo DeckLink: nas propriedades (o GStreamer 1.28 do
+/// servidor manda como `guint`; versões antigas, `gint`) ou, se não vierem, no elemento
+/// que o dispositivo cria. `None` para o que não é DeckLink (câmeras USB, v4l2…).
+fn device_number(d: &gst::Device) -> Option<i32> {
+    if let Some(p) = d.properties() {
+        if let Ok(n) = p.get::<u32>("device-number") {
+            return i32::try_from(n).ok();
+        }
+        if let Ok(n) = p.get::<i32>("device-number") {
+            return Some(n);
+        }
+    }
+    let e = d.create_element(None).ok()?;
+    let factory = e.factory()?;
+    if !factory.name().starts_with("decklink") {
+        return None;
+    }
+    e.find_property("device-number")?;
+    Some(e.property::<i32>("device-number"))
 }
 
 /// Procura as placas.
@@ -79,16 +107,14 @@ pub fn probe() -> Result<Probe, String> {
         .map_err(|e| format!("monitor de dispositivos: {e}"))?;
     let mut found = Vec::new();
     for d in monitor.devices() {
-        let Some(props) = d.properties() else {
-            continue;
-        };
-        // só o provedor da DeckLink tem `device-number` (o resto: câmeras, v4l2…)
-        let Ok(device) = props.get::<i32>("device-number") else {
-            continue;
-        };
-        let class = d.device_class();
-        let is_src = class.contains("Source");
-        found.push((device, d.display_name().to_string(), is_src));
+        if let Some(device) = device_number(&d) {
+            let is_src = d.device_class().contains("Source");
+            let pid = d
+                .properties()
+                .and_then(|p| p.get::<i64>("persistent-id").ok())
+                .filter(|v| *v >= 0);
+            found.push((device, d.display_name().to_string(), is_src, pid));
+        }
     }
     monitor.stop();
     Ok(Probe {
@@ -104,32 +130,35 @@ mod tests {
     #[test]
     fn recorder_e_monitor_viram_entrada_e_saida() {
         let ports = merge(&[
-            (1, "DeckLink Mini Monitor".into(), false),
-            (0, "DeckLink Mini Recorder".into(), true),
-            (2, "DeckLink Duo".into(), true),
-            (2, "DeckLink Duo".into(), false),
+            (0, "DeckLink Mini Monitor".into(), false, None),
+            (
+                1,
+                "DeckLink Mini Recorder".into(),
+                true,
+                Some(2_595_873_822),
+            ),
+            (2, "DeckLink Duo".into(), true, None),
+            (2, "DeckLink Duo".into(), false, Some(7)),
         ]);
+        let p = |device, model: &str, input, output, persistent_id| Port {
+            device,
+            model: model.into(),
+            input,
+            output,
+            persistent_id,
+        };
         assert_eq!(
             ports,
             vec![
-                Port {
-                    device: 0,
-                    model: "DeckLink Mini Recorder".into(),
-                    input: true,
-                    output: false
-                },
-                Port {
-                    device: 1,
-                    model: "DeckLink Mini Monitor".into(),
-                    input: false,
-                    output: true
-                },
-                Port {
-                    device: 2,
-                    model: "DeckLink Duo".into(),
-                    input: true,
-                    output: true
-                },
+                p(0, "DeckLink Mini Monitor", false, true, None),
+                p(
+                    1,
+                    "DeckLink Mini Recorder",
+                    true,
+                    false,
+                    Some(2_595_873_822)
+                ),
+                p(2, "DeckLink Duo", true, true, Some(7)),
             ]
         );
     }

@@ -14,8 +14,8 @@ use crate::state::AppState;
 /// `GET /system/hardware`.
 pub async fn hardware(State(st): State<AppState>, p: Principal) -> ApiResult<Json<Value>> {
     p.require(Permission::ChannelRead)?;
-    let ports: Vec<(String, String, i64, i64, i64)> = sqlx::query_as(
-        "SELECT id, model, present, can_input, can_output FROM sdi_port ORDER BY id",
+    let ports: Vec<(String, String, i64, i64, i64, Option<i64>)> = sqlx::query_as(
+        "SELECT id, model, present, can_input, can_output, persistent_id FROM sdi_port ORDER BY id",
     )
     .fetch_all(&st.db)
     .await?;
@@ -35,10 +35,10 @@ pub async fn hardware(State(st): State<AppState>, p: Principal) -> ApiResult<Jso
         .collect();
     let ports: Vec<Value> = ports
         .into_iter()
-        .map(|(id, model, present, ci, co)| {
+        .map(|(id, model, present, ci, co, pid)| {
             let channel = used.iter().find(|(p, _)| *p == id).map(|(_, n)| n.clone());
             json!({"id": id, "model": model, "present": present != 0, "used_by": channel,
-                   "input": ci != 0, "output": co != 0})
+                   "input": ci != 0, "output": co != 0, "persistent_id": pid})
         })
         .collect();
     Ok(Json(json!({

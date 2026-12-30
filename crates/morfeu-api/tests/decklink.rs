@@ -44,7 +44,8 @@ async fn recorder_vira_entrada_e_monitor_vira_saida() {
     std::fs::write(
         &answer,
         json!({"plugin": true, "ports": [
-            {"device": 0, "model": "DeckLink Mini Recorder", "input": true, "output": false},
+            {"device": 0, "model": "DeckLink Mini Recorder", "input": true, "output": false,
+             "persistent_id": 2_595_873_822_i64},
             {"device": 1, "model": "DeckLink Mini Monitor", "input": false, "output": true}]})
         .to_string(),
     )
@@ -82,6 +83,8 @@ async fn recorder_vira_entrada_e_monitor_vira_saida() {
         (ports[1]["input"].clone(), ports[1]["output"].clone()),
         (json!(false), json!(true))
     );
+    assert_eq!(ports[0]["persistent_id"], 2_595_873_822_i64);
+    assert!(ports[1]["persistent_id"].is_null());
 
     // entrada pelo Monitor e saída pelo Recorder: recusado com o motivo
     let r = app
