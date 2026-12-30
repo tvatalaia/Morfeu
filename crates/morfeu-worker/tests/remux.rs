@@ -18,12 +18,19 @@ use morfeu_proto::io::UdpSettings;
 use morfeu_proto::remux::{NitPatch, RemuxConfig, REMUX_CONFIG_VERSION};
 use morfeu_proto::secret::SecretField;
 
+/// Porta livre para a entrada do worker, fora da faixa efêmera (32768+): com a porta 0,
+/// o sistema podia entregar a mesma porta ao socket de outro teste rodando junto, logo
+/// depois de soltá-la (na CI, pacotes em dobro e "Address already in use").
 fn free_port() -> u16 {
-    UdpSocket::bind("127.0.0.1:0")
-        .unwrap()
-        .local_addr()
-        .unwrap()
-        .port()
+    use std::sync::atomic::{AtomicU16, Ordering};
+    static NEXT: AtomicU16 = AtomicU16::new(0);
+    let base = 20_000 + u16::try_from(std::process::id() % 400).unwrap() * 30;
+    loop {
+        let p = base + NEXT.fetch_add(1, Ordering::SeqCst) % 30;
+        if UdpSocket::bind(("127.0.0.1", p)).is_ok() {
+            return p;
+        }
+    }
 }
 
 fn udp(address: &str, port: u16) -> UdpSettings {
