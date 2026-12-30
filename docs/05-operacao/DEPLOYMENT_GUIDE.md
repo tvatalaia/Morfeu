@@ -46,7 +46,7 @@ ls /dev/blackmagic/                     # io0, io1… (uma por placa)
 
 Depois, no painel: **Sistema → Portas SDI → Detectar placas** (ou reinicie o Morfeu) e
 confira em **Diagnóstico → Placas DeckLink**. Placas só de entrada (Mini Recorder) e só de
-saída (Mini Monitor) aparecem com a direção certa.
+saída (Mini Monitor) aparecem com a direção certa. O registro completo da instalação no servidor, com os problemas e o que verificar, está em `DECKLINK_SETUP.md`.
 
 ### 2.2 Pacote
 

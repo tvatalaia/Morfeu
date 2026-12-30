@@ -491,3 +491,75 @@ describe("troca de tipo", () => {
     await waitFor(() => expect(screen.getByLabelText("Porta SDI")).toHaveValue("decklink:1:0"));
   });
 });
+
+describe("saída SDI", () => {
+  const ports = [
+    {
+      id: "decklink:0:0",
+      model: "DeckLink Mini Monitor",
+      present: true,
+      used_by: null,
+      input: false,
+      output: true,
+    },
+    {
+      id: "decklink:1:0",
+      model: "DeckLink Mini Recorder",
+      present: true,
+      used_by: null,
+      input: true,
+      output: false,
+    },
+  ];
+
+  it("transcoder não oferece SDI e explica que é no decoder", async () => {
+    mockApi((m, p) => (p === "system/hardware" ? { json: { sdi_ports: ports } } : base(m, p)));
+    renderAt(<ChannelEditor />, {
+      path: "/canais/novo",
+      route: "/canais/novo",
+      perms: ["channel.write"],
+    });
+    fireEvent.change(await screen.findByLabelText("Tipo"), { target: { value: "transcoder" } });
+    fireEvent.mouseDown(screen.getByRole("tab", { name: /^Saídas/ }));
+    const kind = await screen.findByLabelText("Tipo da nova saída");
+    expect([...(kind as HTMLSelectElement).options].map((o) => o.value)).not.toContain("sdi");
+    expect(screen.getByText(/Saída SDI só existe no canal/)).toBeInTheDocument();
+  });
+
+  it("decoder: a saída SDI nova usa a Mini Monitor e o erro do tipo aparece", async () => {
+    mockApi((m, p) =>
+      p === "system/hardware"
+        ? { json: { sdi_ports: ports } }
+        : m === "POST" && p === "channels/validate"
+          ? {
+              status: 422,
+              json: {
+                code: "VALIDATION_FAILED",
+                errors: [
+                  {
+                    field: "outputs[0].kind",
+                    code: "INCOMPATIBLE",
+                    message: "Só canais decoder têm saída SDI",
+                  },
+                ],
+              },
+            }
+          : base(m, p),
+    );
+    renderAt(<ChannelEditor />, {
+      path: "/canais/novo",
+      route: "/canais/novo",
+      perms: ["channel.write"],
+    });
+    fireEvent.change(await screen.findByLabelText("Tipo"), { target: { value: "decoder" } });
+    fireEvent.mouseDown(screen.getByRole("tab", { name: /^Saídas/ }));
+    fireEvent.change(await screen.findByLabelText("Tipo da nova saída"), {
+      target: { value: "sdi" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Adicionar saída" }));
+    expect(await screen.findByLabelText("Porta SDI")).toHaveValue("decklink:0:0");
+    expect((await screen.findAllByText("Só canais decoder têm saída SDI")).length).toBeGreaterThan(
+      0,
+    );
+  });
+});

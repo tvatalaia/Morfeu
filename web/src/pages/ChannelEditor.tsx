@@ -1312,6 +1312,12 @@ function OutputsEditor({
             {err?.fieldMessage(base) && !err.errors.some((e) => e.field.startsWith(base + ".")) && (
               <p className="error">{err.fieldMessage(base)}</p>
             )}
+            {/* erro do tipo da saída (ex.: SDI fora do decoder) não tem campo próprio */}
+            {err?.fieldMessage(`${base}.kind`) && (
+              <p className="error" role="alert">
+                {err.fieldMessage(`${base}.kind`)}
+              </p>
+            )}
             <button
               className="btn ghost"
               onClick={() =>
@@ -1336,15 +1342,26 @@ function OutputsEditor({
           <option value="rtp">RTP</option>
           <option value="srt">SRT</option>
           <option value="hls">HLS (Íris)</option>
-          <option value="sdi">SDI</option>
+          {c.type === "decoder" && <option value="sdi">SDI</option>}
         </select>
         <button
           className="btn"
-          onClick={() => set("outputs", [...outputs, structuredClone(NEW_OUTPUT[kind])])}
+          onClick={() => {
+            const o = structuredClone(NEW_OUTPUT[kind]);
+            // saída SDI nova: a primeira porta que gera sinal (Mini Monitor), não um número fixo
+            if (o.kind === "sdi" && ports[0]) (o.sdi as Json).sdi_port_id = ports[0][0];
+            set("outputs", [...outputs, o]);
+          }}
         >
           Adicionar saída
         </button>
       </div>
+      {c.type !== "decoder" && (
+        <p className="muted">
+          Saída SDI só existe no canal <strong>Decoder (rede → SDI)</strong>: para levar um sinal
+          que chega por SRT até a placa, crie um canal Decoder com essa entrada e a saída SDI.
+        </p>
+      )}
     </>
   );
 }

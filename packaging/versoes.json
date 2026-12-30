@@ -2,6 +2,17 @@
   "_como_usar": "Uma entrada por versão publicada, a mais nova primeiro: título curto e as melhorias em linguagem de quem opera. Sem 'versao': o build-deb.sh descobre pela tag do GitHub que primeiro contém a entrada (ou usa a versão que está sendo gerada). O menu Melhorias do painel mostra esta lista.",
   "versoes": [
     {
+      "id": "2026-12-30-saida-sdi",
+      "data": "2026-12-30",
+      "titulo": "Saída SDI mais clara no editor",
+      "melhorias": [
+        "A opção de saída SDI só aparece no canal Decoder (rede → SDI), o único que gera SDI. Nos outros tipos, o editor explica que é preciso um canal Decoder.",
+        "O erro do tipo da saída, que antes só aparecia como \"Saídas (1 erro)\", agora aparece na própria saída.",
+        "A saída SDI nova vem com a porta da placa que gera sinal (Mini Monitor), e não com uma porta fixa que podia não existir.",
+        "Guia da instalação das placas DeckLink: docs/05-operacao/DECKLINK_SETUP.md."
+      ]
+    },
+    {
       "id": "2026-12-30-porta-de-entrada",
       "data": "2026-12-30",
       "titulo": "Correção: canal novo com a porta SDI errada",
