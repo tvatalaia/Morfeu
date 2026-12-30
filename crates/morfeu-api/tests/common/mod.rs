@@ -88,10 +88,23 @@ impl TestApp {
         cfg.worker_bin = worker_bin();
         f(&mut cfg);
         let clock = Arc::new(TestClock::new());
+        let t0 = std::time::Instant::now();
         let st = morfeu_api::build_state(cfg, clock.clone()).await.unwrap();
-        morfeu_api::routes::channels::detect_hardware(&st)
-            .await
-            .unwrap();
+        let built = t0.elapsed();
+        // falha intermitente na CI (500 aqui depois de ~64 s): mostra o erro do banco e
+        // quanto tempo cada passo levou
+        if let Err(e) = sqlx::query("SELECT 1").execute(&st.db).await {
+            panic!(
+                "banco indisponível logo depois de montar o estado ({built:?} para montar, {:?} no total): {e}",
+                t0.elapsed()
+            );
+        }
+        if let Err(e) = morfeu_api::routes::channels::detect_hardware(&st).await {
+            panic!(
+                "detect_hardware falhou ({built:?} para montar, {:?} no total): {e:?}",
+                t0.elapsed()
+            );
+        }
         let router = morfeu_api::router(st.clone());
         Self { st, clock, router }
     }
