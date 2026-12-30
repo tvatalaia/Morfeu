@@ -77,6 +77,7 @@ Mosaico → **Novo canal**, ou no canal → **Editar**. O editor tem cinco abas:
 | **Geral e entrada** | Nome, protegido, iniciar com o servidor, entrada (SDI, SRT, UDP, RTP) |
 | **Vídeo** | Codec, resolução, quadros, taxa, GOP |
 | **Áudio** | Faixas: par SDI, codec (AAC-LC padrão), taxa, idioma, PID |
+| **Vídeo: Uso do processador (sem GPU)** | Normal, Economia ou Mínimo. Só vale quando o canal codifica no processador (servidor sem GPU, ou canal entrelaçado no automático); quanto mais leve, menos processador e um pouco menos de qualidade na mesma taxa. Entra ao reiniciar o canal. Compare antes e depois no **Diagnóstico → Processos do Morfeu** |
 | **TS, SCTE e legenda** | PIDs, Service ID, taxa do multiplex, SCTE-35, closed caption e o **perfil ISDB-Tb** (para alimentar o mux Hitachi): component tags, PID do PCR e legenda ABNT |
 | **Saídas** | Destinos: UDP, RTP, SRT, HLS (Íris), SDI |
 

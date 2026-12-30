@@ -374,3 +374,35 @@ describe("sinal sem legenda", () => {
     expect(body.config.captions.absence_alarm_s).toBe(0);
   });
 });
+
+describe("uso do processador", () => {
+  it("o canal sai com o uso escolhido", async () => {
+    const calls = mockApi((m, p) =>
+      m === "POST" && p === "channels"
+        ? { status: 201, json: { id: "ch_1" } }
+        : m === "POST" && p === "channels/validate"
+          ? { json: { ok: true, warnings: [], capacity_warning: null } }
+          : base(m, p),
+    );
+    renderAt(<ChannelEditor />, {
+      path: "/canais/novo",
+      route: "/canais/novo",
+      perms: ["channel.write"],
+    });
+    fireEvent.change(await screen.findByLabelText("Nome do canal"), {
+      target: { value: "PGM" },
+    });
+    fireEvent.mouseDown(screen.getByRole("tab", { name: /^Vídeo/ }));
+    const sel = await screen.findByLabelText("Uso do processador (sem GPU)");
+    expect(sel).toHaveValue("normal");
+    fireEvent.change(sel, { target: { value: "economico" } });
+    fireEvent.click(screen.getByRole("button", { name: "Criar canal" }));
+    await waitFor(() =>
+      expect(calls.some((c) => c.method === "POST" && c.path === "channels")).toBe(true),
+    );
+    const body = calls.find((c) => c.method === "POST" && c.path === "channels")!.body as {
+      config: { video: { cpu_usage: string } };
+    };
+    expect(body.config.video.cpu_usage).toBe("economico");
+  });
+});

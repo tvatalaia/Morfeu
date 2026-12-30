@@ -159,7 +159,7 @@ pub fn resolve_encoder(v: &VideoConfig, hw: &Hardware) -> Encoder {
     }
 }
 
-fn encode_load(e: Encoder, mpx: f64, m: &CostModel) -> Load {
+fn encode_load(e: Encoder, mpx: f64, m: &CostModel, cpu: f64) -> Load {
     match e {
         Encoder::Nvenc => Load {
             cpu_cores: m.nvenc_session_cores,
@@ -167,11 +167,11 @@ fn encode_load(e: Encoder, mpx: f64, m: &CostModel) -> Load {
             nvdec_sessions: 0,
         },
         Encoder::X264 => Load {
-            cpu_cores: mpx * m.x264_cores_per_mpx,
+            cpu_cores: mpx * m.x264_cores_per_mpx * cpu,
             ..Load::default()
         },
         Encoder::X265 => Load {
-            cpu_cores: mpx * m.x265_cores_per_mpx,
+            cpu_cores: mpx * m.x265_cores_per_mpx * cpu,
             ..Load::default()
         },
     }
@@ -209,7 +209,13 @@ pub fn estimate(spec: &ChannelSpec, hw: &Hardware, m: &CostModel) -> Load {
 
     // codificação principal: encoder e transcoder sempre; decoder só se tiver saída IP
     if spec.channel_type != ChannelType::Decoder || has_ip_output {
-        load = load + encode_load(resolve_encoder(v, hw), mpx_per_s(v), m);
+        load = load
+            + encode_load(
+                resolve_encoder(v, hw),
+                mpx_per_s(v),
+                m,
+                v.cpu_usage.cost_factor(),
+            );
         load.cpu_cores += m.audio_track_cores
             * f64::from(u8::try_from(spec.config.audio.len()).unwrap_or(u8::MAX));
     }
@@ -229,7 +235,7 @@ pub fn estimate(spec: &ChannelSpec, hw: &Hardware, m: &CostModel) -> Load {
                     } else {
                         resolve_encoder(&rv, hw)
                     };
-                    load = load + encode_load(e, mpx_per_s(&rv), m);
+                    load = load + encode_load(e, mpx_per_s(&rv), m, rv.cpu_usage.cost_factor());
                 }
             }
             OutputKind::Sdi { .. } => load.cpu_cores += m.sdi_output_cores,

@@ -18,6 +18,7 @@ export const DEFAULT_CHANNEL: Json = {
       fps: "30000/1001",
       bitrate_kbps: 12000,
       gop_frames: 30,
+      cpu_usage: "normal",
     },
     audio: [{ pairs: [1], codec: "aac_lc", bitrate_kbps: 192, lang: "por", pid: 258 }],
     ts: { service_id: 1, pmt_pid: 256, pcr_pid: 257, video_pid: 257, mux_rate_kbps: 15000 },

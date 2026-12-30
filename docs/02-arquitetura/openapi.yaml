@@ -1229,6 +1229,11 @@ components:
         gop_frames: {type: integer, minimum: 1, maximum: 300}
         b_frames: {type: integer, minimum: 0, maximum: 4}
         latency_mode: {type: string, enum: [low, quality]}
+        cpu_usage:
+          type: string
+          enum: [normal, economico, minimo]
+          default: normal
+          description: Uso do processador pela codificação sem GPU (x264/x265; sem efeito no NVENC). normal = veryfast, economico = superfast, minimo = ultrafast
 
     AudioTrack:
       type: object

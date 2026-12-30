@@ -632,15 +632,22 @@ fn video_encoder(
     Ok((enc, parser))
 }
 
+/// `speed-preset` do x264/x265: o escolhido no canal; em emulação nunca mais pesado que
+/// `superfast` (notebook).
+fn cpu_preset(v: &VideoConfig, emulation: bool) -> &'static str {
+    use morfeu_proto::config::CpuUsage;
+    match (emulation, v.cpu_usage) {
+        (true, CpuUsage::Normal) => "superfast",
+        (_, u) => u.preset(),
+    }
+}
+
 fn x264(v: &VideoConfig, emulation: bool) -> Result<gst::Element, BuildError> {
     let e = make("x264enc", "venc")?;
     e.set_property("bitrate", v.bitrate_kbps);
     e.set_property("key-int-max", v.gop_frames);
     e.set_property("bframes", v.b_frames);
-    e.set_property_from_str(
-        "speed-preset",
-        if emulation { "superfast" } else { "veryfast" },
-    );
+    e.set_property_from_str("speed-preset", cpu_preset(v, emulation));
     let low = v.latency_mode == LatencyMode::Low;
     if low {
         e.set_property_from_str("tune", "zerolatency");
@@ -662,10 +669,7 @@ fn x265(v: &VideoConfig, emulation: bool) -> Result<gst::Element, BuildError> {
     let e = make("x265enc", "venc")?;
     e.set_property("bitrate", v.bitrate_kbps);
     e.set_property("key-int-max", i32_of(v.gop_frames));
-    e.set_property_from_str(
-        "speed-preset",
-        if emulation { "superfast" } else { "veryfast" },
-    );
+    e.set_property_from_str("speed-preset", cpu_preset(v, emulation));
     if v.latency_mode == LatencyMode::Low {
         e.set_property_from_str("tune", "zerolatency");
     }
@@ -899,4 +903,32 @@ pub(crate) fn thumbnail_branch(
         &[&q, &rate, &scale, &caps, &jpeg, sink.upcast_ref()],
     )?;
     link(vtee, &q)
+}
+
+#[cfg(test)]
+mod cpu_tests {
+    use super::cpu_preset;
+    use morfeu_proto::config::{CpuUsage, VideoConfig};
+
+    fn v(u: CpuUsage) -> VideoConfig {
+        let mut v: VideoConfig = serde_json::from_value(serde_json::json!({
+            "codec": "h264", "profile": "high", "width": 1920, "height": 1080,
+            "fps": "30000/1001", "bitrate_kbps": 15000, "gop_frames": 30
+        }))
+        .unwrap();
+        v.cpu_usage = u;
+        v
+    }
+
+    #[test]
+    fn uso_do_processador_vira_o_preset_do_x264() {
+        assert_eq!(cpu_preset(&v(CpuUsage::Normal), false), "veryfast");
+        assert_eq!(cpu_preset(&v(CpuUsage::Economico), false), "superfast");
+        assert_eq!(cpu_preset(&v(CpuUsage::Minimo), false), "ultrafast");
+        // emulação: nunca mais pesado que superfast
+        assert_eq!(cpu_preset(&v(CpuUsage::Normal), true), "superfast");
+        assert_eq!(cpu_preset(&v(CpuUsage::Minimo), true), "ultrafast");
+        // canal antigo, sem o campo: padrão
+        assert_eq!(v(CpuUsage::default()).cpu_usage, CpuUsage::Normal);
+    }
 }

@@ -2,6 +2,15 @@
   "_como_usar": "Uma entrada por versão publicada, a mais nova primeiro: título curto e as melhorias em linguagem de quem opera. Sem 'versao': o build-deb.sh descobre pela tag do GitHub que primeiro contém a entrada (ou usa a versão que está sendo gerada). O menu Melhorias do painel mostra esta lista.",
   "versoes": [
     {
+      "id": "2026-12-29-uso-do-processador",
+      "data": "2026-12-29",
+      "titulo": "Canal mais leve sem GPU",
+      "melhorias": [
+        "Nova opção no canal, na aba Vídeo: \"Uso do processador (sem GPU)\". Normal (melhor imagem), Economia (20% a 40% menos processador) ou Mínimo (cerca de 60% menos). Vale quando o canal codifica no processador e entra ao reiniciar o canal.",
+        "A estimativa de capacidade passa a considerar essa escolha."
+      ]
+    },
+    {
       "id": "2026-12-29-diagnostico",
       "data": "2026-12-29",
       "titulo": "Diagnóstico do servidor pelo painel",

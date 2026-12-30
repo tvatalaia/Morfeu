@@ -2173,6 +2173,12 @@ export interface components {
             b_frames?: number;
             /** @enum {string} */
             latency_mode?: "low" | "quality";
+            /**
+             * @description Uso do processador pela codificação sem GPU (x264/x265; sem efeito no NVENC). normal = veryfast, economico = superfast, minimo = ultrafast
+             * @default normal
+             * @enum {string}
+             */
+            cpu_usage: "normal" | "economico" | "minimo";
         };
         AudioTrack: {
             pairs: number[];

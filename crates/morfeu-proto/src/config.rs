@@ -216,6 +216,46 @@ pub struct VideoConfig {
     /// Desentrelaçamento da entrada recebida (canal transcoder, US-12.1).
     #[serde(default)]
     pub deinterlace: Deinterlace,
+    /// Quanto do processador a codificação pode usar quando não há GPU (x264/x265).
+    #[serde(default)]
+    pub cpu_usage: CpuUsage,
+}
+
+/// Uso do processador pela codificação x264/x265 (sem efeito no NVENC). Quanto mais
+/// leve, menos processador e um pouco menos de qualidade na mesma taxa.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CpuUsage {
+    /// Padrão (`veryfast`).
+    #[default]
+    Normal,
+    /// Economia (`superfast`): de 20% a 40% menos processador, conforme a imagem.
+    Economico,
+    /// Mínimo (`ultrafast`): cerca de 60% menos; perda de qualidade visível em cena com
+    /// muito movimento.
+    Minimo,
+}
+
+impl CpuUsage {
+    /// `speed-preset` do x264/x265.
+    #[must_use]
+    pub fn preset(self) -> &'static str {
+        match self {
+            Self::Normal => "veryfast",
+            Self::Economico => "superfast",
+            Self::Minimo => "ultrafast",
+        }
+    }
+
+    /// Fração do custo do `veryfast` (estimativa de capacidade).
+    #[must_use]
+    pub fn cost_factor(self) -> f64 {
+        match self {
+            Self::Normal => 1.0,
+            Self::Economico => 0.7,
+            Self::Minimo => 0.4,
+        }
+    }
 }
 
 /// Desentrelaçamento da entrada no transcoder.

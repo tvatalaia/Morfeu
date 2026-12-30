@@ -572,6 +572,20 @@ export default function ChannelEditor() {
             label="GOP (quadros)"
             type="number"
           />
+          <Bound
+            c={c}
+            set={set}
+            err={err}
+            path="config.video.cpu_usage"
+            label="Uso do processador (sem GPU)"
+            type="select"
+            options={[
+              ["normal", "Normal (melhor imagem)"],
+              ["economico", "Economia (20% a 40% menos)"],
+              ["minimo", "Mínimo (cerca de 60% menos)"],
+            ]}
+            hint="Vale quando o canal codifica no processador. Na GPU (NVENC) não muda nada. Reinicie o canal para aplicar."
+          />
           {c.type === "transcoder" && (
             <Bound
               c={c}

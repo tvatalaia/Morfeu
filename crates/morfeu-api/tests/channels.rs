@@ -1690,3 +1690,23 @@ async fn alarme_de_legenda_desliga_no_ar_sem_reiniciar() {
     .await
     .expect(200);
 }
+
+/// Uso do processador por canal (sem GPU): gravado, devolvido e validado.
+#[tokio::test]
+async fn uso_do_processador_gravado_e_validado() {
+    let app = TestApp::new().await;
+    let admin = app.admin().await;
+    let mut body = channel("PGM", 0, port());
+    body["config"]["video"]["cpu_usage"] = json!("economico");
+    let id = create(&app, &admin, body.clone()).await;
+    let r = app.get(&format!("/api/v1/channels/{id}"), &admin).await;
+    assert_eq!(r.json["config"]["video"]["cpu_usage"], "economico");
+    body["name"] = json!("Outro");
+    body["config"]["video"]["cpu_usage"] = json!("turbo");
+    let r = app.post("/api/v1/channels", body, &admin).await;
+    assert_eq!(r.status.as_u16(), 422, "{}", r.text);
+    // canal antigo sem o campo: normal
+    let id2 = create(&app, &admin, channel("Antigo", 1, port())).await;
+    let r = app.get(&format!("/api/v1/channels/{id2}"), &admin).await;
+    assert_eq!(r.json["config"]["video"]["cpu_usage"], "normal");
+}
