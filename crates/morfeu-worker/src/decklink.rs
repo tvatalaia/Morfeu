@@ -113,7 +113,13 @@ pub fn probe() -> Result<Probe, String> {
                 .properties()
                 .and_then(|p| p.get::<i64>("persistent-id").ok())
                 .filter(|v| *v >= 0);
-            found.push((device, d.display_name().to_string(), is_src, pid));
+            // "DeckLink Mini Recorder", sem o "(Video Capture)" do nome de exibição
+            let model = d
+                .properties()
+                .and_then(|p| p.get::<String>("model-name").ok())
+                .filter(|m| !m.is_empty())
+                .unwrap_or_else(|| d.display_name().to_string());
+            found.push((device, model, is_src, pid));
         }
     }
     monitor.stop();

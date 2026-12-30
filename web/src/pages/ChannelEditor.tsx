@@ -70,6 +70,14 @@ function Bound({
             value={String(v ?? "")}
             onChange={(e) => set(path, e.target.value)}
           >
+            {/* valor que não está na lista (porta que não serve, por exemplo): aparece
+                como está, para a pessoa ver e escolher outra, em vez de a lista mostrar a
+                primeira opção enquanto o formulário guarda outra */}
+            {!options!.some(([val]) => val === String(v ?? "")) && (
+              <option value={String(v ?? "")} disabled>
+                {v ? `${String(v)} (não disponível aqui)` : "Escolha…"}
+              </option>
+            )}
             {options!.map(([val, txt]) => (
               <option key={val} value={val}>
                 {txt}
@@ -254,6 +262,21 @@ function ImportFromMux({ c, onApply }: { c: Json; onApply: (c: Json) => void }) 
   );
 }
 
+/** No canal novo de encoder, troca a porta de entrada que não recebe sinal pela primeira
+ * que recebe (Mini Recorder no lugar de uma Mini Monitor). */
+function withInputPort(
+  c: Json | null,
+  editing: boolean,
+  ports: { id: string; present: boolean; input?: boolean }[] | undefined,
+): Json | null {
+  if (editing || !c || !ports || c.type !== "encoder" || getPath(c, "input.kind") !== "sdi")
+    return c;
+  const cur = String(getPath(c, "input.sdi_port_id") ?? "");
+  if (ports.some((p) => p.id === cur && p.input !== false)) return c;
+  const first = ports.find((p) => p.input !== false && p.present)?.id;
+  return first ? setPath(c, "input.sdi_port_id", first) : c;
+}
+
 export default function ChannelEditor() {
   const { id } = useParams();
   const editing = Boolean(id);
@@ -306,7 +329,10 @@ export default function ChannelEditor() {
     const { name, type, protected: p, autostart, input, config, outputs } = existing.data;
     return { name, type, protected: p, autostart, input, config, outputs };
   }, [editing, existing.data]);
-  const c = draft ?? base;
+  // canal novo: a porta padrão (decklink:0:0) pode ser uma placa só de saída (Mini
+  // Monitor); vale a primeira porta que recebe sinal (calculado, sem estado extra: a
+  // próxima edição já leva a porta certa para o rascunho)
+  const c = withInputPort(draft ?? base, editing, hw.data?.sdi_ports);
   // valida enquanto a pessoa digita, com as mesmas regras do servidor (US-2.1)
   const liveErr = useLiveValidation(draft === null ? null : c, editing ? id : undefined, !presetId);
   const err = saveErr ?? liveErr;

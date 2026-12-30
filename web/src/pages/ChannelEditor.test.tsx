@@ -406,3 +406,55 @@ describe("uso do processador", () => {
     expect(body.config.video.cpu_usage).toBe("economico");
   });
 });
+
+describe("porta SDI de entrada no canal novo", () => {
+  it("com Mini Monitor em 0 e Mini Recorder em 1, entra a Recorder", async () => {
+    const ports = [
+      {
+        id: "decklink:0:0",
+        model: "DeckLink Mini Monitor",
+        present: true,
+        used_by: null,
+        input: false,
+        output: true,
+      },
+      {
+        id: "decklink:1:0",
+        model: "DeckLink Mini Recorder",
+        present: true,
+        used_by: null,
+        input: true,
+        output: false,
+      },
+    ];
+    const calls = mockApi((m, p) =>
+      p === "system/hardware"
+        ? { json: { sdi_ports: ports } }
+        : m === "POST" && p === "channels"
+          ? { status: 201, json: { id: "ch_1" } }
+          : m === "POST" && p === "channels/validate"
+            ? { json: { ok: true, warnings: [], capacity_warning: null } }
+            : base(m, p),
+    );
+    renderAt(<ChannelEditor />, {
+      path: "/canais/novo",
+      route: "/canais/novo",
+      perms: ["channel.write"],
+    });
+    const sel = await screen.findByLabelText("Porta SDI");
+    await waitFor(() => expect(sel).toHaveValue("decklink:1:0"));
+    // a lista da entrada não oferece a Monitor
+    expect(screen.queryByRole("option", { name: /Mini Monitor/ })).toBeNull();
+    fireEvent.change(screen.getByLabelText("Nome do canal"), {
+      target: { value: "SDI CAM TESTE" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Criar canal" }));
+    await waitFor(() =>
+      expect(calls.some((c) => c.method === "POST" && c.path === "channels")).toBe(true),
+    );
+    const body = calls.find((c) => c.method === "POST" && c.path === "channels")!.body as {
+      input: { sdi_port_id: string };
+    };
+    expect(body.input.sdi_port_id).toBe("decklink:1:0");
+  });
+});

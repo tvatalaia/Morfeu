@@ -2,6 +2,16 @@
   "_como_usar": "Uma entrada por versão publicada, a mais nova primeiro: título curto e as melhorias em linguagem de quem opera. Sem 'versao': o build-deb.sh descobre pela tag do GitHub que primeiro contém a entrada (ou usa a versão que está sendo gerada). O menu Melhorias do painel mostra esta lista.",
   "versoes": [
     {
+      "id": "2026-12-30-porta-de-entrada",
+      "data": "2026-12-30",
+      "titulo": "Correção: canal novo com a porta SDI errada",
+      "melhorias": [
+        "No canal novo, a lista mostrava a Mini Recorder, mas o formulário guardava a porta padrão (a da Mini Monitor), e o salvar recusava. Agora o canal novo já entra com a primeira porta que recebe sinal.",
+        "Quando um valor guardado não está na lista (porta que não serve, por exemplo), a lista mostra o valor com o aviso \"não disponível aqui\", em vez de exibir outra opção.",
+        "O nome da placa aparece sem o complemento \"(Video Capture)\" / \"(Video Output)\"."
+      ]
+    },
+    {
       "id": "2026-12-30-decklink-correcao",
       "data": "2026-12-30",
       "titulo": "Correção: placas DeckLink não apareciam",
