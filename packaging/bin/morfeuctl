@@ -255,6 +255,7 @@ update_cmd() {
 
 CALIOPE=${MORFEU_CALIOPE_DIR:-/opt/morfeu/caliope}
 CALIOPE_DATA="$STATE/caliope"
+CALIOPE_SCRIPT=${MORFEU_CALIOPE_SCRIPT:-/usr/lib/morfeu/caliope-asr.py}
 
 # valor de uma chave do morfeu.env (vazio se não houver)
 env_value() { sed -n "s/^$1=//p" "$ENV_FILE" 2> /dev/null | tail -1; }
@@ -281,16 +282,22 @@ caliope_model() {
     echo "$m"
 }
 
-# baixa o modelo para a pasta do Morfeu (o canal roda sem internet)
+# baixa o modelo para a pasta do Morfeu (o canal roda sem internet) e confere se carrega.
+# Com MORFEU_HF_TOKEN no morfeu.env, usa a conta do Hugging Face (evita o erro 429).
 caliope_download() {
-    local model=$1 device=cpu compute=int8
+    local model=$1 device=cpu compute=int8 token
     if has_nvidia; then device=cuda compute=float16; fi
+    token=$(env_value MORFEU_HF_TOKEN)
     install -d -o morfeu -g morfeu -m 0750 "$CALIOPE_DATA" "$CALIOPE_DATA/modelos" "$CALIOPE_DATA/hf"
     echo "baixando o modelo $model (pode levar alguns minutos)..."
-    runuser -u morfeu -- env HF_HOME="$CALIOPE_DATA/hf" "$CALIOPE/bin/python" -c "
+    runuser -u morfeu -- env HF_HOME="$CALIOPE_DATA/hf" HF_TOKEN="$token" \
+        "$CALIOPE/bin/python" "$CALIOPE_SCRIPT" --download --model "$model" \
+        --models-dir "$CALIOPE_DATA/modelos" || die "não consegui baixar o modelo $model"
+    echo "conferindo se o modelo carrega..."
+    runuser -u morfeu -- env HF_HOME="$CALIOPE_DATA/hf" HF_HUB_OFFLINE=1 "$CALIOPE/bin/python" -c "
 from faster_whisper import WhisperModel
-WhisperModel('$model', device='$device', compute_type='$compute', download_root='$CALIOPE_DATA/modelos')
-print('modelo pronto')" || die "não consegui baixar o modelo $model"
+WhisperModel('$CALIOPE_DATA/modelos/$model', device='$device', compute_type='$compute')
+print('modelo pronto')" || die "o modelo $model foi baixado mas não carregou"
 }
 
 caliope_cmd() {

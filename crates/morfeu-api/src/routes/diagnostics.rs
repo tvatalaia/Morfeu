@@ -576,7 +576,7 @@ async fn caliope(st: &AppState) -> String {
     if let Ok(mut rd) = tokio::fs::read_dir(&dir).await {
         while let Ok(Some(e)) = rd.next_entry().await {
             let n = e.file_name().to_string_lossy().into_owned();
-            if n.ends_with(&format!("-{model}")) {
+            if n == model || n.ends_with(&format!("-{model}")) {
                 found = true;
             }
         }

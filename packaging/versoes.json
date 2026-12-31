@@ -2,6 +2,16 @@
   "_como_usar": "Uma entrada por versão publicada, a mais nova primeiro: título curto e as melhorias em linguagem de quem opera. Sem 'versao': o build-deb.sh descobre pela tag do GitHub que primeiro contém a entrada (ou usa a versão que está sendo gerada). O menu Melhorias do painel mostra esta lista.",
   "versoes": [
     {
+      "id": "2026-12-31-legenda-download",
+      "data": "2026-12-31",
+      "titulo": "Correção: modelo da legenda automática não baixava (erro 429)",
+      "melhorias": [
+        "O sudo morfeuctl legenda instalar baixa o modelo arquivo por arquivo, sem a consulta ao Hugging Face que estava sendo bloqueada por excesso de pedidos (429). Se o site ainda pedir calma, ele espera e tenta de novo sozinho.",
+        "Depois de baixar, o instalador confere se o modelo carrega.",
+        "Opcional: um token de leitura do Hugging Face em MORFEU_HF_TOKEN (/etc/morfeu/morfeu.env) aumenta o limite de downloads."
+      ]
+    },
+    {
       "id": "2026-12-30-legenda-automatica",
       "data": "2026-12-30",
       "titulo": "Legenda automática (Calíope)",

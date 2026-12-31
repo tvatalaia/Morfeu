@@ -93,6 +93,74 @@ def reader(q: queue.Queue, stop: threading.Event) -> None:
     q.put(None)
 
 
+# Arquivos de um modelo do faster-whisper; um dos vocabulários basta.
+MODEL_FILES = ["config.json", "model.bin", "tokenizer.json"]
+OPTIONAL_FILES = ["preprocessor_config.json"]
+VOCAB_FILES = ["vocabulary.txt", "vocabulary.json"]
+
+
+def local_model(models_dir: str | None, name: str) -> str | None:
+    """Pasta do modelo baixado pelo `--download`, se estiver completa."""
+    if not models_dir:
+        return None
+    d = os.path.join(models_dir, name)
+    ok = all(os.path.isfile(os.path.join(d, f)) for f in MODEL_FILES) and any(
+        os.path.isfile(os.path.join(d, f)) for f in VOCAB_FILES
+    )
+    return d if ok else None
+
+
+def download(name: str, models_dir: str) -> int:
+    """Baixa arquivo por arquivo (não usa a listagem da API do Hugging Face, que limita
+    pedidos sem conta com o erro 429) e espera e tenta de novo quando o site pede calma.
+    Com HF_TOKEN no ambiente, usa a conta (limite bem maior)."""
+    from huggingface_hub import hf_hub_download
+    from huggingface_hub.errors import EntryNotFoundError, HfHubHTTPError
+
+    try:
+        from faster_whisper.utils import _MODELS
+    except ImportError:
+        _MODELS = {}
+    repo = _MODELS.get(name, name if "/" in name else f"Systran/faster-whisper-{name}")
+    dest = os.path.join(models_dir, name)
+    os.makedirs(dest, exist_ok=True)
+    token = os.environ.get("HF_TOKEN") or None
+
+    def fetch(fname: str) -> bool:
+        waits = [30, 60, 120, 240, 300]
+        while True:
+            try:
+                hf_hub_download(repo, fname, local_dir=dest, token=token)
+                return True
+            except EntryNotFoundError:
+                return False
+            except HfHubHTTPError as e:
+                code = getattr(getattr(e, "response", None), "status_code", None)
+                if code == 404:
+                    return False
+                if code == 429 and waits:
+                    w = waits.pop(0)
+                    print(f"o Hugging Face pediu para esperar (429); nova tentativa em {w} s...",
+                          flush=True)
+                    time.sleep(w)
+                    continue
+                raise
+
+    print(f"baixando {repo} para {dest}", flush=True)
+    for f in MODEL_FILES:
+        print(f"  {f}...", flush=True)
+        if not fetch(f):
+            print(f"arquivo {f} não existe em {repo}", file=sys.stderr)
+            return 1
+    for f in OPTIONAL_FILES:
+        fetch(f)
+    if not any(fetch(f) for f in VOCAB_FILES):
+        print(f"{repo} não tem arquivo de vocabulário", file=sys.stderr)
+        return 1
+    print("modelo baixado", flush=True)
+    return 0
+
+
 def main() -> None:
     ap = argparse.ArgumentParser(description="Motor da legenda automática do Morfeu")
     ap.add_argument("--model", default="medium")
@@ -108,7 +176,15 @@ def main() -> None:
     ap.add_argument("--silence", type=float, default=-45.0, help="silêncio abaixo de (dBFS)")
     ap.add_argument("--max-delay", type=float, default=6.0,
                     help="atraso máximo do áudio na fila antes de descartar (s)")
+    ap.add_argument("--download", action="store_true",
+                    help="só baixa o modelo para --models-dir e sai (morfeuctl legenda instalar)")
     a = ap.parse_args()
+
+    if a.download:
+        if not a.models_dir:
+            print("--download precisa de --models-dir", file=sys.stderr)
+            sys.exit(2)
+        sys.exit(download(a.model, a.models_dir))
 
     try:
         from faster_whisper import WhisperModel
@@ -117,7 +193,8 @@ def main() -> None:
         sys.exit(3)
     compute = a.compute or ("float16" if a.device == "cuda" else "int8")
     t = time.time()
-    model = WhisperModel(a.model, device=a.device, compute_type=compute,
+    path = local_model(a.models_dir, a.model) or a.model
+    model = WhisperModel(path, device=a.device, compute_type=compute,
                          cpu_threads=a.threads, download_root=a.models_dir)
     emit(type="log", message=f"modelo {a.model} ({a.device}, {compute}) pronto em {time.time() - t:.1f} s")
     vocab = Vocab(a.vocab)
