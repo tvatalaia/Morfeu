@@ -44,6 +44,24 @@ pub struct WorkerConfig {
     /// das placas mudar; sem ele, usa o número da placa.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub sdi_persistent: BTreeMap<String, i64>,
+    /// Motor da legenda automática (quando `captions.auto` está ligado e instalado).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub auto_captions: Option<AutoCaptionsEngine>,
+}
+
+/// Como o worker roda o reconhecimento de fala (Calíope).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AutoCaptionsEngine {
+    /// Programa (o Python do ambiente do Calíope, ou um motor de teste).
+    pub program: PathBuf,
+    /// Argumentos (script, modelo, aparelho, vocabulário…).
+    #[serde(default)]
+    pub args: Vec<String>,
+    /// Modelo, para mostrar no painel.
+    pub model: String,
+    /// Variáveis de ambiente do motor.
+    #[serde(default)]
+    pub env: Vec<(String, String)>,
 }
 
 impl WorkerConfig {

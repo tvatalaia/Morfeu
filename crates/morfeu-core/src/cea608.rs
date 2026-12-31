@@ -26,6 +26,148 @@ pub fn cc_data_triplet(pair: [u8; 2]) -> [u8; 3] {
     [0xFC, parity(pair[0]), parity(pair[1])]
 }
 
+/// Como um caractere vira CEA-608: byte do conjunto básico, par especial (0x11) ou
+/// estendido (0x12/0x13, que apaga o básico mandado antes como reserva).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Glyph {
+    Basic(u8),
+    Special(u8),
+    Extended(u8, u8, u8),
+}
+
+fn glyph(c: char) -> Option<Glyph> {
+    use Glyph::{Basic, Extended, Special};
+    Some(match c {
+        // trocas do conjunto básico (tabela 50)
+        'á' => Basic(0x2A),
+        'é' => Basic(0x5C),
+        'í' => Basic(0x5E),
+        'ó' => Basic(0x5F),
+        'ú' => Basic(0x60),
+        'ç' => Basic(0x7B),
+        'Ñ' => Basic(0x7D),
+        'ñ' => Basic(0x7E),
+        // posições do ASCII que mostram outra coisa no 608
+        '*' | '\\' | '^' | '_' | '`' | '{' | '|' | '}' | '~' => Basic(b' '),
+        c if c.is_ascii() && !c.is_ascii_control() => Basic(c as u8),
+        // especiais
+        '°' => Special(0x31),
+        '♪' => Special(0x37),
+        'à' => Special(0x38),
+        'è' => Special(0x3A),
+        'â' => Special(0x3B),
+        'ê' => Special(0x3C),
+        'î' => Special(0x3D),
+        'ô' => Special(0x3E),
+        'û' => Special(0x3F),
+        // estendidos (com a letra sem acento antes, para quem não os mostra)
+        'Á' => Extended(b'A', 0x12, 0x20),
+        'É' => Extended(b'E', 0x12, 0x21),
+        'Ó' => Extended(b'O', 0x12, 0x22),
+        'Ú' => Extended(b'U', 0x12, 0x23),
+        'Ü' => Extended(b'U', 0x12, 0x24),
+        'ü' => Extended(b'u', 0x12, 0x25),
+        'À' => Extended(b'A', 0x12, 0x30),
+        'Â' => Extended(b'A', 0x12, 0x31),
+        'Ç' => Extended(b'C', 0x12, 0x32),
+        'È' => Extended(b'E', 0x12, 0x33),
+        'Ê' => Extended(b'E', 0x12, 0x34),
+        'Î' => Extended(b'I', 0x12, 0x37),
+        'Ô' => Extended(b'O', 0x12, 0x3A),
+        'Ù' => Extended(b'U', 0x12, 0x3B),
+        'ù' => Extended(b'u', 0x12, 0x3C),
+        'Û' => Extended(b'U', 0x12, 0x3D),
+        'Ã' => Extended(b'A', 0x13, 0x20),
+        'ã' => Extended(b'a', 0x13, 0x21),
+        'Í' => Extended(b'I', 0x13, 0x22),
+        'Ì' => Extended(b'I', 0x13, 0x23),
+        'ì' => Extended(b'i', 0x13, 0x24),
+        'Ò' => Extended(b'O', 0x13, 0x25),
+        'ò' => Extended(b'o', 0x13, 0x26),
+        'Õ' => Extended(b'O', 0x13, 0x27),
+        'õ' => Extended(b'o', 0x13, 0x28),
+        _ => return None,
+    })
+}
+
+/// Texto em pares CEA-608 do CC1, com os acentos do português: o básico vai dois por
+/// par; especiais e estendidos vão dobrados, como os códigos de controle.
+/// Caractere sem representação vira espaço.
+#[must_use]
+pub fn encode_text(text: &str) -> Vec<[u8; 2]> {
+    let mut out = Vec::new();
+    let mut pending: Option<u8> = None;
+    let flush = |out: &mut Vec<[u8; 2]>, pending: &mut Option<u8>| {
+        if let Some(b) = pending.take() {
+            out.push([b, 0x00]);
+        }
+    };
+    for c in text.chars() {
+        match glyph(c).unwrap_or(Glyph::Basic(b' ')) {
+            Glyph::Basic(b) => match pending.take() {
+                Some(p) => out.push([p, b]),
+                None => pending = Some(b),
+            },
+            Glyph::Special(b) => {
+                flush(&mut out, &mut pending);
+                out.extend([[0x11, b], [0x11, b]]);
+            }
+            Glyph::Extended(base, b1, b2) => {
+                match pending.take() {
+                    Some(p) => out.push([p, base]),
+                    None => out.push([base, 0x00]),
+                }
+                out.extend([[b1, b2], [b1, b2]]);
+            }
+        }
+    }
+    flush(&mut out, &mut pending);
+    out
+}
+
+/// Uma linha em *roll-up* de `rows` linhas (2 a 4): modo, retorno de carro, posição na
+/// última linha e o texto.
+#[must_use]
+pub fn rollup_text(rows: u8, text: &str) -> Vec<[u8; 2]> {
+    let ru = [0x14, 0x23 + rows.clamp(2, 4)];
+    let mut out = vec![ru, ru, CR, CR, PAC_ROW15, PAC_ROW15];
+    out.extend(encode_text(text));
+    out
+}
+
+/// Quebra o texto em linhas de até `width` colunas (32 no CEA-608), sem cortar palavra
+/// (uma palavra maior que a linha é cortada).
+#[must_use]
+pub fn wrap(text: &str, width: usize) -> Vec<String> {
+    let mut lines: Vec<String> = Vec::new();
+    let mut cur = String::new();
+    for word in text.split_whitespace() {
+        let mut w: Vec<char> = word.chars().collect();
+        while w.len() > width {
+            if !cur.is_empty() {
+                lines.push(std::mem::take(&mut cur));
+            }
+            lines.push(w.drain(..width).collect());
+        }
+        let w: String = w.into_iter().collect();
+        if w.is_empty() {
+            continue;
+        }
+        let need = cur.chars().count() + usize::from(!cur.is_empty()) + w.chars().count();
+        if need > width && !cur.is_empty() {
+            lines.push(std::mem::take(&mut cur));
+        }
+        if !cur.is_empty() {
+            cur.push(' ');
+        }
+        cur.push_str(&w);
+    }
+    if !cur.is_empty() {
+        lines.push(cur);
+    }
+    lines
+}
+
 /// Par nulo (preenchimento de quadro sem legenda).
 pub const NULL_PAIR: [u8; 2] = [0x00, 0x00];
 
@@ -81,6 +223,8 @@ fn special_char(b: u8) -> Option<char> {
 }
 
 /// Estendidos (0x12/0x13 + 0x20–0x3F): só os que aparecem em português e espanhol.
+/// Posições da tabela da norma (CEA-608-E, conjuntos espanhol/francês e
+/// português/alemão). Até 30/12/2026 Ô, Ò, ò, Õ e õ estavam uma posição fora.
 fn extended_char(b1: u8, b2: u8) -> Option<char> {
     let c = match (b1 & 0x17, b2) {
         (0x12, 0x20) => 'Á',
@@ -96,14 +240,19 @@ fn extended_char(b1: u8, b2: u8) -> Option<char> {
         (0x12, 0x33) => 'È',
         (0x12, 0x34) => 'Ê',
         (0x12, 0x37) => 'Î',
-        (0x12, 0x3C) => 'Ô',
+        (0x12, 0x3A) => 'Ô',
+        (0x12, 0x3B) => 'Ù',
+        (0x12, 0x3C) => 'ù',
+        (0x12, 0x3D) => 'Û',
         (0x13, 0x20) => 'Ã',
         (0x13, 0x21) => 'ã',
         (0x13, 0x22) => 'Í',
-        (0x13, 0x24) => 'Ò',
-        (0x13, 0x25) => 'ò',
-        (0x13, 0x26) => 'Õ',
-        (0x13, 0x27) => 'õ',
+        (0x13, 0x23) => 'Ì',
+        (0x13, 0x24) => 'ì',
+        (0x13, 0x25) => 'Ò',
+        (0x13, 0x26) => 'ò',
+        (0x13, 0x27) => 'Õ',
+        (0x13, 0x28) => 'õ',
         _ => return None,
     };
     Some(c)
@@ -351,5 +500,33 @@ mod tests {
         ];
         // só o primeiro é campo 1 válido (0xFD = campo 2; 0xFA/0xF8 = inválido)
         assert_eq!(field1_pairs(&cc), [[0x94, 0x25]]);
+    }
+
+    #[test]
+    fn texto_com_acentos_ida_e_volta() {
+        let frase = "Ação em São Paulo: ônibus à noite, pé, açaí, ÓTIMO, CÔRTE, Ônix e õ";
+        let mut d = Decoder::default();
+        let mut last = String::new();
+        for p in rollup_text(3, frase) {
+            if let Some(s) = d.feed(p) {
+                last = s;
+            }
+        }
+        assert_eq!(last, frase);
+    }
+
+    #[test]
+    fn quebra_em_linhas_de_32() {
+        let l = wrap(
+            "O governo de Sergipe anunciou nesta terça-feira um novo pacote de obras",
+            32,
+        );
+        assert!(l.iter().all(|x| x.chars().count() <= 32), "{l:?}");
+        assert_eq!(
+            l.join(" "),
+            "O governo de Sergipe anunciou nesta terça-feira um novo pacote de obras"
+        );
+        assert_eq!(wrap("", 32), Vec::<String>::new());
+        assert_eq!(wrap(&"a".repeat(40), 32).len(), 2);
     }
 }

@@ -7,7 +7,13 @@ import { useEffect, useMemo, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { del, errorText, get, post } from "../api/client";
-import { TYPE_LABEL, type Channel, type ChannelEvent, type Live } from "../api/types";
+import {
+  TYPE_LABEL,
+  type AutoCaptionStats,
+  type Channel,
+  type ChannelEvent,
+  type Live,
+} from "../api/types";
 import { useAuth } from "../auth/context";
 import { useLiveStore } from "../components/liveStore";
 import { Confirm, ConfirmByName, ErrorNotice, Meter, Tally, TextField } from "../components/ui";
@@ -204,6 +210,8 @@ export default function ChannelDetail() {
             <dd className="num">{live.restarts}</dd>
           </dl>
         </section>
+
+        {m?.auto_captions && <AutoCaptionsPanel a={m.auto_captions} />}
 
         {scte && can("channel.splice") && <BreakPanel id={id} live={live} onChange={refresh} />}
 
@@ -467,5 +475,50 @@ function SaveAsPreset({ id }: { id: string }) {
         <p className="muted">Senhas e chaves nunca entram em presets.</p>
       </Confirm>
     </>
+  );
+}
+
+const AUTOCAP_STATE: Record<string, string> = {
+  iniciando: "Carregando o modelo",
+  ouvindo: "Ouvindo",
+  parada: "Parada",
+  nao_instalada: "Não instalada",
+};
+
+/** Legenda automática (Calíope): estado, atraso, se o processador acompanha e as últimas linhas. */
+export function AutoCaptionsPanel({ a }: { a: AutoCaptionStats }) {
+  const ok = a.state === "ouvindo";
+  const slow = ok && a.rtf > 0.9;
+  return (
+    <section className="section" aria-label="Legenda automática">
+      <h2>Legenda automática</h2>
+      <dl className="facts">
+        <dt>Estado</dt>
+        <dd className={ok ? "" : "warn-text"}>
+          {AUTOCAP_STATE[a.state] ?? a.state}
+          {a.reason ? ` — ${a.reason}` : ""}
+        </dd>
+        <dt>Modelo</dt>
+        <dd className="num">{a.model || "—"}</dd>
+        <dt>Atraso da legenda</dt>
+        <dd className="num">{a.latency_ms ? `${(a.latency_ms / 1000).toFixed(1)} s` : "—"}</dd>
+        <dt>Carga do reconhecimento</dt>
+        <dd className={`num ${slow ? "warn-text" : ""}`}>
+          {a.rtf ? `${Math.round(a.rtf * 100)}% do tempo real` : "—"}
+          {slow ? " (no limite: use um modelo menor ou a GPU)" : ""}
+        </dd>
+        <dt>Áudio descartado</dt>
+        <dd className={`num ${a.dropped_s > 0 ? "warn-text" : ""}`}>
+          {a.dropped_s > 0 ? `${a.dropped_s.toFixed(1)} s para não atrasar` : "Nenhum"}
+        </dd>
+      </dl>
+      {a.lines.length > 0 && (
+        <ol className="autocap-lines" aria-label="Últimas linhas">
+          {a.lines.map((l, i) => (
+            <li key={i}>{l}</li>
+          ))}
+        </ol>
+      )}
+    </section>
   );
 }

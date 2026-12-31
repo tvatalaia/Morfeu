@@ -877,6 +877,37 @@ paths:
             application/json:
               schema: {$ref: '#/components/schemas/Versions'}
 
+  /system/captions:
+    get:
+      tags: [system]
+      summary: Legenda automática (Calíope) — instalação, modelo, GPU e vocabulário
+      responses:
+        '200':
+          description: Estado do Calíope
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/CaptionsEngine'}
+
+  /system/captions/vocabulary:
+    put:
+      tags: [system]
+      summary: Termos e correções da legenda automática (vale na hora nos canais no ar)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/CaptionsVocabulary'}
+      responses:
+        '200':
+          description: Vocabulário gravado
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [vocabulary]
+                properties:
+                  vocabulary: {$ref: '#/components/schemas/CaptionsVocabulary'}
+
   /system/diagnostics:
     get:
       tags: [system]
@@ -1118,6 +1149,44 @@ components:
         exit_code: {type: integer, nullable: true, description: null = não executou ou passou do tempo}
         output: {type: string}
         truncated: {type: boolean}
+    CaptionsVocabulary:
+      type: object
+      properties:
+        terms:
+          type: array
+          items: {type: string}
+          description: Nomes que o reconhecimento deve conhecer (até 200)
+        fixes:
+          type: array
+          description: Correções no texto pronto, [errado, certo] (até 200)
+          items:
+            type: array
+            minItems: 2
+            maxItems: 2
+            items: {type: string}
+
+    CaptionsEngine:
+      type: object
+      required: [installed, model, device, gpu, vocabulary]
+      properties:
+        installed: {type: boolean, description: Ambiente do Calíope e motor presentes}
+        model: {type: string, description: 'Modelo em uso (auto: GPU large-v3-turbo, processador medium)'}
+        device: {type: string, enum: [cpu, cuda]}
+        gpu: {type: boolean}
+        vocabulary: {$ref: '#/components/schemas/CaptionsVocabulary'}
+
+    AutoCaptionStats:
+      type: object
+      required: [state, model, latency_ms, rtf, dropped_s]
+      properties:
+        state: {type: string, enum: [iniciando, ouvindo, parada, nao_instalada]}
+        model: {type: string}
+        latency_ms: {type: integer, description: Fim da fala → texto pronto}
+        rtf: {type: number, description: Processamento ÷ duração do áudio (acima de 1 não acompanha)}
+        lines: {type: array, items: {type: string}, description: Últimas linhas (até 4)}
+        dropped_s: {type: number, description: Áudio descartado para não atrasar (s)}
+        reason: {type: string}
+
     Versions:
       type: object
       required: [installed, items, update]
@@ -1333,6 +1402,13 @@ components:
             passthrough_608_708: {type: boolean}
             webvtt: {type: boolean}
             absence_alarm_s: {type: integer, minimum: 0, maximum: 3600}
+            auto:
+              type: string
+              enum: [off, when_missing, always]
+              default: 'off'
+              description: >-
+                Legenda automática (Calíope, reconhecimento de fala no servidor):
+                desligada, só quando o sinal chegar sem legenda, ou sempre (troca a do sinal).
         input_loss:
           type: object
           properties:

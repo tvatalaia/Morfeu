@@ -321,3 +321,66 @@ pub async fn detect(State(st): State<AppState>, p: Principal) -> ApiResult<Json<
     v["probe"] = serde_json::to_value(probe).unwrap_or(Value::Null);
     Ok(Json(v))
 }
+
+/// `GET /system/captions`: legenda automática instalada, modelo e vocabulário.
+pub async fn captions(State(st): State<AppState>, p: Principal) -> ApiResult<Json<Value>> {
+    p.require(Permission::ChannelRead)?;
+    let (model, device) = crate::caliope::model_and_device(&st.cfg);
+    let vocab = crate::caliope::load(&st).await?;
+    Ok(Json(json!({
+        "installed": crate::caliope::installed(&st.cfg),
+        "model": model,
+        "device": device,
+        "gpu": crate::caliope::has_nvidia(),
+        "vocabulary": vocab,
+    })))
+}
+
+/// `PUT /system/captions/vocabulary`: termos e correções da legenda automática. Vale na
+/// hora nos canais no ar (o motor relê o arquivo).
+pub async fn put_vocabulary(
+    State(st): State<AppState>,
+    p: Principal,
+    Json(body): Json<crate::caliope::Vocabulary>,
+) -> ApiResult<Json<Value>> {
+    p.require(Permission::SystemConfigure)?;
+    let v = crate::caliope::normalize(body);
+    let now = st.now_iso();
+    {
+        let _g = st.write_lock.lock().await;
+        let mut tx = st.db.begin().await?;
+        let before = sqlx::query_as::<_, (String, String)>(
+            "SELECT terms, fixes FROM caliope_vocab WHERE id = 1",
+        )
+        .fetch_optional(&mut *tx)
+        .await?;
+        sqlx::query(
+            "INSERT INTO caliope_vocab (id, terms, fixes, updated_at) VALUES (1, ?, ?, ?)
+             ON CONFLICT (id) DO UPDATE SET terms = excluded.terms, fixes = excluded.fixes,
+               updated_at = excluded.updated_at",
+        )
+        .bind(serde_json::to_string(&v.terms).unwrap_or_default())
+        .bind(serde_json::to_string(&v.fixes).unwrap_or_default())
+        .bind(&now)
+        .execute(&mut *tx)
+        .await?;
+        crate::audit::record(
+            &mut tx,
+            &now,
+            &p.actor(),
+            crate::audit::Entry {
+                action: "captions.vocabulary",
+                object_type: None,
+                object_id: None,
+                before: before.map(|(t, f)| json!({"terms": t, "fixes": f})),
+                after: Some(json!({"terms": v.terms.len(), "fixes": v.fixes.len()})),
+            },
+        )
+        .await?;
+        tx.commit().await?;
+    }
+    if let Err(e) = crate::caliope::write_file(&st.cfg, &v) {
+        tracing::warn!(erro = %e, "vocabulário da legenda não gravado em disco");
+    }
+    Ok(Json(json!({ "vocabulary": v })))
+}

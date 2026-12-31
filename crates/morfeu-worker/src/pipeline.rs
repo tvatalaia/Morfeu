@@ -183,6 +183,8 @@ pub fn build(cfg: &WorkerConfig, sh: &Arc<Shared>) -> Result<Built, BuildError> 
     } else {
         live_video_source(cfg, &pipeline, &caps, sh)?
     };
+    // legenda automática (Calíope): entra no vídeo ao vivo, antes da troca para o congelado
+    crate::autocap::install(cfg, &live_out, sh)?;
     let (vswitch, freeze_src) = video_sources(cfg, &pipeline, &live_out, &caps, sh)?;
 
     // ---------------------------------------------------------------- vídeo: tee → codificador + miniatura
@@ -394,6 +396,7 @@ fn audio_tracks(
         };
         audio_track(cfg, pipeline, mux, i, t, sh, &from)?;
     }
+    crate::autocap::tap_audio(pipeline, sh)?;
     Ok(())
 }
 
@@ -498,7 +501,11 @@ pub(crate) fn video_sources(
     vswitch.set_property("immediate-fallback", true);
     pipeline.add(&vswitch)?;
 
-    install_live_probe(live_out, sh, cfg.spec.config.captions.passthrough_608_708);
+    // com a legenda automática ligada, a legenda dos quadros (a do sinal ou a gerada,
+    // conforme o modo) segue para o codificador
+    let keep_cc = cfg.spec.config.captions.passthrough_608_708
+        || cfg.spec.config.captions.auto != morfeu_proto::config::AutoCaptions::Off;
+    install_live_probe(live_out, sh, keep_cc);
     connect_switch(pipeline, live_out, &vswitch, 0, "vq_live")?;
 
     let freeze_src = gst_app::AppSrc::builder()

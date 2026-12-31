@@ -2,6 +2,19 @@
   "_como_usar": "Uma entrada por versão publicada, a mais nova primeiro: título curto e as melhorias em linguagem de quem opera. Sem 'versao': o build-deb.sh descobre pela tag do GitHub que primeiro contém a entrada (ou usa a versão que está sendo gerada). O menu Melhorias do painel mostra esta lista.",
   "versoes": [
     {
+      "id": "2026-12-30-legenda-automatica",
+      "data": "2026-12-30",
+      "titulo": "Legenda automática (Calíope)",
+      "melhorias": [
+        "Nova opção no canal: Legenda automática (Editar → TS, SCTE e legenda). Gera o closed caption pelo áudio, no próprio servidor: desligada, só quando o sinal chegar sem legenda, ou sempre.",
+        "A legenda sai em CEA-608 com acentos (3 linhas rolando), no vídeo, na legenda ABNT e no WebVTT.",
+        "Detalhe do canal: quadro Legenda automática com estado, atraso, carga do reconhecimento e as últimas linhas.",
+        "Sistema → Legenda automática: nomes da emissora e correções, valendo na hora.",
+        "Diagnóstico → Calíope: instalação, modelo e situação de cada canal. Se o motor parar, abre o alarme LEGENDA_AUTO_PARADA e ele volta sozinho, sem tirar o canal do ar.",
+        "Instalação no servidor: sudo morfeuctl legenda instalar. Sem GPU usa o modelo medium; com a placa NVIDIA passa ao large-v3-turbo."
+      ]
+    },
+    {
       "id": "2026-12-30-saida-sdi",
       "data": "2026-12-30",
       "titulo": "Saída SDI mais clara no editor",

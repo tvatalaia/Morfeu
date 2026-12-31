@@ -57,7 +57,7 @@ export interface RequestOptions {
 
 /** Faz a chamada; 204 devolve `undefined`. */
 export async function api<T = unknown>(
-  method: "GET" | "POST" | "PATCH" | "DELETE",
+  method: "GET" | "POST" | "PUT" | "PATCH" | "DELETE",
   path: string,
   opts: RequestOptions = {},
 ): Promise<T> {
@@ -90,6 +90,7 @@ export async function api<T = unknown>(
 export const get = <T>(path: string, signal?: AbortSignal) => api<T>("GET", path, { signal });
 export const post = <T>(path: string, body?: unknown, opts: RequestOptions = {}) =>
   api<T>("POST", path, { ...opts, body: body ?? {} });
+export const put = <T>(path: string, body: unknown) => api<T>("PUT", path, { body });
 export const patch = <T>(path: string, body: unknown, ifMatch: number) =>
   api<T>("PATCH", path, { body, ifMatch });
 export const del = (path: string, ifMatch?: number) => api<void>("DELETE", path, { ifMatch });

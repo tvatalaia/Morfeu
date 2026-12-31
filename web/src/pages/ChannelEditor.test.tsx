@@ -563,3 +563,35 @@ describe("saída SDI", () => {
     );
   });
 });
+
+describe("legenda automática", () => {
+  it("começa desligada e o canal sai com o modo escolhido", async () => {
+    const calls = mockApi((m, p) =>
+      m === "POST" && p === "channels"
+        ? { status: 201, json: { id: "ch_1" } }
+        : m === "POST" && p === "channels/validate"
+          ? { json: { ok: true, warnings: [], capacity_warning: null } }
+          : base(m, p),
+    );
+    renderAt(<ChannelEditor />, {
+      path: "/canais/novo",
+      route: "/canais/novo",
+      perms: ["channel.write"],
+    });
+    fireEvent.change(await screen.findByLabelText("Nome do canal"), {
+      target: { value: "PGM" },
+    });
+    fireEvent.mouseDown(screen.getByRole("tab", { name: /^TS, SCTE e legenda/ }));
+    const sel = await screen.findByLabelText("Legenda automática (reconhecimento de fala)");
+    expect(sel).toHaveValue("off");
+    fireEvent.change(sel, { target: { value: "when_missing" } });
+    fireEvent.click(screen.getByRole("button", { name: "Criar canal" }));
+    await waitFor(() =>
+      expect(calls.some((c) => c.method === "POST" && c.path === "channels")).toBe(true),
+    );
+    const body = calls.find((c) => c.method === "POST" && c.path === "channels")!.body as {
+      config: { captions: { auto: string } };
+    };
+    expect(body.config.captions.auto).toBe("when_missing");
+  });
+});

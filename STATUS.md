@@ -73,6 +73,7 @@
 - [ ] Engenharia/Anatel: a retransmissora usa o mesmo Network ID da geradora ou um próprio? (Service IDs)
 - [ ] Lote G (ADR-008): MPTS com tabela de PIDs, tabelas editáveis e importação do backup da Hitachi; **aguardando aprovação do gate**
 - [ ] Engenharia: o ISMUX-004 só tem entradas DVB-ASI. Para o Morfeu alimentá-lo é preciso um conversor IP→ASI ou placa com saída ASI no servidor; confirmar como os encoders de hoje entram nele
+- [ ] Legenda automática: instalar o Calíope no servidor (`sudo morfeuctl legenda instalar`), ligar num canal de teste e anotar atraso, carga (% do tempo real) e CPU; com a GPU, conferir que o modelo passa a `large-v3-turbo`
 - [ ] Revisar as redes de administração e de mídia e as faixas de portas em `/etc/morfeu/nftables.nft` antes de aplicar o firewall no servidor
 
 ## Lote A — prova de conceito (M1)
@@ -259,6 +260,7 @@ Decisões e limites registrados:
 | T10.3 Presença e `CC_AUSENTE` | ✅ | Métrica `captions_present`; alarme após `absence_alarm_s`, só com sinal ao vivo |
 | T10.4 CC no decoder | ✅ emulação | A legenda sobrevive à decodificação e à conversão para 720p59.94; `cc-line` 9 na `decklinkvideosink` (validação no servidor) |
 | T10.5 Legenda real da emissora | ⏸️ servidor | — |
+| T10.6 Legenda automática (Calíope) | ✅ emulação · ⏸️ medição no servidor | Opção por canal `captions.auto` (`off` / `when_missing` / `always`). O áudio da faixa 1 vai (16 kHz mono) para o motor `caliope-asr.py` (faster-whisper) num processo filho do canal; o texto vira CEA-608 roll-up de 3 linhas × 32 colunas, com acentos, injetado em cada quadro como `Cea708Raw` e segue o caminho de sempre: SEI A/53, ABNT no ISDB-Tb e WebVTT. Motor que cai volta sozinho (5 s a 60 s) e abre `LEGENDA_AUTO_PARADA`; o canal não para. Áudio atrasado mais de 6 s é descartado para a legenda não ficar para trás. Vocabulário da emissora (nomes e correções) no menu Sistema, vale na hora. `morfeuctl legenda instalar/modelo/estado`; modelo automático: `medium` no processador, `large-v3-turbo` com GPU. Diagnóstico → Calíope. Falta: medir atraso e carga no servidor (passo 1) e trocar para o modelo grande quando a GPU chegar (passo 3) |
 
 ### Marco M11 — BISS
 

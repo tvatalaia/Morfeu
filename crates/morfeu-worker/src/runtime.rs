@@ -275,6 +275,7 @@ fn record_level(el: &gst::message::Element, sh: &Shared) {
     }
 }
 
+#[allow(clippy::too_many_lines)]
 fn metrics_thread(cfg: &WorkerConfig, sh: &Arc<Shared>) -> JoinHandle<()> {
     let sh = Arc::clone(sh);
     let ip_input = !matches!(cfg.spec.input, morfeu_proto::io::Input::Sdi { .. });
@@ -374,6 +375,7 @@ fn metrics_thread(cfg: &WorkerConfig, sh: &Arc<Shared>) -> JoinHandle<()> {
                 audio_peak_dbfs: lock(&sh.audio_peaks).clone(),
                 outputs,
                 video_encoder: video_encoder.clone(),
+                auto_captions: lock(&sh.autocap).as_ref().map(|a| Box::new(a.stats())),
             };
             sh.broadcast(None, &WorkerMessage::Event(Event::Metrics(m)));
         }

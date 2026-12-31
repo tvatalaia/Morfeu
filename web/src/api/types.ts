@@ -42,6 +42,20 @@ export interface Metrics {
   captions_present: boolean;
   audio_peak_dbfs: number[];
   outputs: Record<string, OutputMetrics>;
+  /** Legenda automática (Calíope), quando ligada no canal. */
+  auto_captions?: AutoCaptionStats | null;
+}
+
+/** Estado da legenda automática no canal. */
+export interface AutoCaptionStats {
+  /** `iniciando`, `ouvindo`, `parada` ou `nao_instalada`. */
+  state: string;
+  model: string;
+  latency_ms: number;
+  rtf: number;
+  lines: string[];
+  dropped_s: number;
+  reason?: string | null;
 }
 
 export interface WorkerAlarm {

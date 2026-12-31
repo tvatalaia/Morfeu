@@ -145,3 +145,21 @@ tr.off td {
   justify-content: space-between;
   gap: 8px;
 }
+
+/* vocabulário da legenda automática: duas colunas no computador, uma no celular */
+.caliope-vocab {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr));
+  gap: 1rem;
+  align-items: start;
+  margin-top: 1rem;
+}
+.caliope-vocab textarea {
+  width: 100%;
+  font-family: ui-monospace, monospace;
+}
+.caliope-vocab .notice,
+.caliope-vocab > .btn {
+  grid-column: 1 / -1;
+  justify-self: start;
+}

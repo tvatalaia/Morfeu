@@ -104,6 +104,14 @@ const CHECKS: &[Check] = &[
         kind: Kind::Builtin(|st| Box::pin(decklink(st))),
     },
     Check {
+        id: "legenda",
+        group: "Legenda automática",
+        title: "Calíope (legenda automática)",
+        description: "Se o motor de reconhecimento de fala está instalado, qual modelo usa, se o modelo já foi baixado, onde roda (GPU ou processador) e como está cada canal com legenda automática.",
+        timeout_s: 5,
+        kind: Kind::Builtin(|st| Box::pin(caliope(st))),
+    },
+    Check {
         id: "processos",
         group: "Servidor",
         title: "Processos do Morfeu (CPU e memória)",
@@ -536,6 +544,85 @@ async fn reboot() -> String {
 }
 
 /// Codificador de cada canal no ar, com o motivo.
+async fn caliope(st: &AppState) -> String {
+    let cfg = &st.cfg;
+    let mut s = String::new();
+    let py = crate::caliope::python(cfg);
+    let yes_no = |b: bool| if b { "sim" } else { "NÃO" };
+    let _ = writeln!(
+        s,
+        "Ambiente Python ({}): {}",
+        py.display(),
+        yes_no(py.exists())
+    );
+    let _ = writeln!(
+        s,
+        "Motor ({}): {}",
+        cfg.caliope_script.display(),
+        yes_no(cfg.caliope_script.exists())
+    );
+    let (model, device) = crate::caliope::model_and_device(cfg);
+    let _ = writeln!(
+        s,
+        "Modelo: {model} ({})",
+        if device == "cuda" {
+            "GPU NVIDIA"
+        } else {
+            "processador; com a GPU passa a large-v3-turbo"
+        }
+    );
+    let dir = crate::caliope::models_dir(cfg);
+    let mut found = false;
+    if let Ok(mut rd) = tokio::fs::read_dir(&dir).await {
+        while let Ok(Some(e)) = rd.next_entry().await {
+            let n = e.file_name().to_string_lossy().into_owned();
+            if n.ends_with(&format!("-{model}")) {
+                found = true;
+            }
+        }
+    }
+    let _ = writeln!(s, "Modelo baixado em {}: {}", dir.display(), yes_no(found));
+    if !crate::caliope::installed(cfg) || !found {
+        s.push_str("→ No servidor: sudo morfeuctl legenda instalar\n");
+    }
+    let running = st.manager.running().await;
+    let all = match st.db.acquire().await {
+        Ok(mut conn) => channels::load_all(&mut conn).await.unwrap_or_default(),
+        Err(_) => Vec::new(),
+    };
+    let mut any = false;
+    for rec in &all {
+        if rec.spec.config.captions.auto == morfeu_proto::config::AutoCaptions::Off {
+            continue;
+        }
+        any = true;
+        let state = running
+            .get(&rec.id)
+            .and_then(|l| l.metrics.as_ref())
+            .and_then(|m| m.auto_captions.as_ref())
+            .map_or_else(
+                || "fora do ar".to_string(),
+                |a| {
+                    let mut t = format!(
+                        "{}, atraso {:.1} s, carga {:.0}% do tempo real",
+                        a.state,
+                        f64::from(a.latency_ms) / 1000.0,
+                        f64::from(a.rtf) * 100.0
+                    );
+                    if let Some(r) = &a.reason {
+                        let _ = write!(t, " ({r})");
+                    }
+                    t
+                },
+            );
+        let _ = writeln!(s, "Canal {}: {state}", rec.spec.name);
+    }
+    if !any {
+        s.push_str("Nenhum canal com legenda automática ligada.\n");
+    }
+    s
+}
+
 async fn encoders(st: &AppState) -> String {
     let running = st.manager.running().await;
     if running.is_empty() {

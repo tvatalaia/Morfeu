@@ -8,6 +8,7 @@ import { errorText, get, post } from "../api/client";
 import { Sparkline } from "../components/ui";
 import { useAuth } from "../auth/context";
 import Network from "./Network";
+import CaptionsVocabulary from "../components/CaptionsVocabulary";
 import "./editor.css";
 
 interface Snapshot {
@@ -262,6 +263,7 @@ export default function System() {
           ))}
         </tbody>
       </table>
+      <CaptionsVocabulary canEdit={can("system.configure")} />
     </>
   );
 }

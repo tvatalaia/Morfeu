@@ -415,6 +415,22 @@ pub struct CaptionsConfig {
     /// Segundos sem CC para abrir o alarme `CC_AUSENTE` (0 = desligado).
     #[serde(default)]
     pub absence_alarm_s: u32,
+    /// Legenda automática pelo áudio (Calíope).
+    #[serde(default)]
+    pub auto: AutoCaptions,
+}
+
+/// Legenda gerada pelo reconhecimento de fala do áudio (Calíope).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AutoCaptions {
+    /// Desligada.
+    #[default]
+    Off,
+    /// Só quando o sinal chega sem legenda (a legenda que vem no sinal tem prioridade).
+    WhenMissing,
+    /// Sempre (troca a legenda que vier no sinal pela gerada).
+    Always,
 }
 
 /// O que mostrar depois do congelamento.

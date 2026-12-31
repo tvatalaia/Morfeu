@@ -12,6 +12,9 @@
 #   morfeuctl atualizacao token <TOKEN>  token só de leitura do GitHub (liga a automática)
 #   morfeuctl atualizacao ligar|desligar instala sozinho ou não
 #   morfeuctl atualizacao estado         última conferência e resultado
+#   morfeuctl legenda instalar [modelo]  instala o Calíope (legenda automática) e baixa o modelo
+#   morfeuctl legenda modelo <nome>      troca o modelo (small, medium, large-v3-turbo…)
+#   morfeuctl legenda estado             instalado? qual modelo? GPU?
 #   morfeuctl versoes                    backups feitos antes de cada atualização
 #   morfeuctl reverter [versão] [-y]     volta para a versão anterior (pacote e banco)
 set -euo pipefail
@@ -250,6 +253,104 @@ update_cmd() {
     esac
 }
 
+CALIOPE=${MORFEU_CALIOPE_DIR:-/opt/morfeu/caliope}
+CALIOPE_DATA="$STATE/caliope"
+
+# valor de uma chave do morfeu.env (vazio se não houver)
+env_value() { sed -n "s/^$1=//p" "$ENV_FILE" 2> /dev/null | tail -1; }
+
+# grava chave=valor no morfeu.env (troca ou acrescenta)
+set_env_var() {
+    local key=$1 value=$2
+    if grep -q "^$key=" "$ENV_FILE"; then
+        sed -i "s|^$key=.*|$key=$value|" "$ENV_FILE"
+    else
+        echo "$key=$value" >> "$ENV_FILE"
+    fi
+}
+
+has_nvidia() { [ -e /proc/driver/nvidia/version ]; }
+
+# modelo em uso: o do morfeu.env ou o automático (GPU: large-v3-turbo; processador: medium)
+caliope_model() {
+    local m
+    m=$(env_value MORFEU_CALIOPE_MODEL)
+    if [ -z "$m" ] || [ "$m" = auto ]; then
+        if has_nvidia; then m=large-v3-turbo; else m=medium; fi
+    fi
+    echo "$m"
+}
+
+# baixa o modelo para a pasta do Morfeu (o canal roda sem internet)
+caliope_download() {
+    local model=$1 device=cpu compute=int8
+    if has_nvidia; then device=cuda compute=float16; fi
+    install -d -o morfeu -g morfeu -m 0750 "$CALIOPE_DATA" "$CALIOPE_DATA/modelos" "$CALIOPE_DATA/hf"
+    echo "baixando o modelo $model (pode levar alguns minutos)..."
+    runuser -u morfeu -- env HF_HOME="$CALIOPE_DATA/hf" "$CALIOPE/bin/python" -c "
+from faster_whisper import WhisperModel
+WhisperModel('$model', device='$device', compute_type='$compute', download_root='$CALIOPE_DATA/modelos')
+print('modelo pronto')" || die "não consegui baixar o modelo $model"
+}
+
+caliope_cmd() {
+    local sub=${1:-estado}
+    case $sub in
+        instalar)
+            need_root
+            local model=${2:-}
+            command -v python3 > /dev/null || die "python3 ausente"
+            if ! python3 -c 'import venv, ensurepip' 2> /dev/null; then
+                DEBIAN_FRONTEND=noninteractive apt-get install -y -q python3-venv || die "não instalou python3-venv"
+            fi
+            echo "criando o ambiente em $CALIOPE..."
+            python3 -m venv "$CALIOPE" || die "não criou o ambiente Python"
+            "$CALIOPE/bin/pip" install -q --upgrade pip || die "pip falhou"
+            "$CALIOPE/bin/pip" install -q faster-whisper || die "não instalou o faster-whisper"
+            if has_nvidia; then
+                echo "GPU NVIDIA encontrada: instalando as bibliotecas CUDA do reconhecimento..."
+                "$CALIOPE/bin/pip" install -q nvidia-cublas-cu12 "nvidia-cudnn-cu12==9.*" \
+                    || die "não instalou as bibliotecas CUDA"
+            fi
+            # lançador: bibliotecas da GPU no caminho e nada de internet com o canal no ar
+            cat > "$CALIOPE/bin/caliope-run" << RUN
+#!/bin/sh
+# criado por: morfeuctl legenda instalar
+export HF_HUB_OFFLINE=1
+LIBS=\$(ls -d $CALIOPE/lib/python3*/site-packages/nvidia/*/lib 2> /dev/null | tr '\n' ':')
+export LD_LIBRARY_PATH="\$LIBS\${LD_LIBRARY_PATH:-}"
+exec $CALIOPE/bin/python "\$@"
+RUN
+            chmod 0755 "$CALIOPE/bin/caliope-run"
+            [ -n "$model" ] && set_env_var MORFEU_CALIOPE_MODEL "$model"
+            caliope_download "$(caliope_model)"
+            if has_systemd; then systemctl restart morfeu-api || true; fi
+            echo "Calíope instalado (modelo $(caliope_model))."
+            echo "Ligue a legenda automática no canal (Editar → TS, SCTE e legenda) e reinicie o canal."
+            ;;
+        modelo)
+            need_root
+            local model=${2:?uso: morfeuctl legenda modelo <small|medium|large-v3-turbo|auto>}
+            [ -x "$CALIOPE/bin/python" ] || die "Calíope não instalado: sudo morfeuctl legenda instalar"
+            set_env_var MORFEU_CALIOPE_MODEL "$model"
+            caliope_download "$(caliope_model)"
+            if has_systemd; then systemctl restart morfeu-api || true; fi
+            echo "modelo: $(caliope_model). Reinicie os canais com legenda automática para usar."
+            ;;
+        estado)
+            if [ -x "$CALIOPE/bin/python" ]; then
+                printf '%-14s %s\n' "instalado" "sim ($CALIOPE)"
+                printf '%-14s %s\n' "faster-whisper" "$("$CALIOPE/bin/python" -c 'import faster_whisper; print(faster_whisper.__version__)' 2> /dev/null || echo '?')"
+            else
+                printf '%-14s %s\n' "instalado" "não (sudo morfeuctl legenda instalar)"
+            fi
+            printf '%-14s %s\n' "modelo" "$(caliope_model)"
+            printf '%-14s %s\n' "GPU NVIDIA" "$(has_nvidia && echo sim || echo 'não (reconhecimento no processador)')"
+            ;;
+        *) die "uso: morfeuctl legenda instalar [modelo] | modelo <nome> | estado" ;;
+    esac
+}
+
 SAFE_DIR=${MORFEU_UPDATE_BACKUP_DIR:-$STATE/backup/atualizacoes}
 PKG_DIR=${MORFEU_UPDATE_WORK:-$STATE/update}
 
@@ -361,6 +462,7 @@ case "$cmd" in
     atualizar) need_root && /usr/sbin/morfeu-update ;;
     atualizacao) update_cmd "$@" ;;
     versoes) versions ;;
+    legenda) caliope_cmd "$@" ;;
     reverter) revert "$@" ;;
-    *) sed -n '2,17p' "$0" | sed 's/^# \{0,1\}//'; [ -z "$cmd" ] || exit 1 ;;
+    *) sed -n '2,20p' "$0" | sed 's/^# \{0,1\}//'; [ -z "$cmd" ] || exit 1 ;;
 esac

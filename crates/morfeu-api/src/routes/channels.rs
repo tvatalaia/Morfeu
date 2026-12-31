@@ -756,6 +756,9 @@ pub(crate) async fn build_wc(
             .await?;
     let used: Vec<String> = sdi_ports(&rec.spec).into_iter().map(|(_, p)| p).collect();
     wc.sdi_persistent = ids.into_iter().filter(|(p, _)| used.contains(p)).collect();
+    if rec.spec.config.captions.auto != morfeu_proto::config::AutoCaptions::Off {
+        wc.auto_captions = crate::caliope::engine(&st.cfg);
+    }
     Ok(wc)
 }
 

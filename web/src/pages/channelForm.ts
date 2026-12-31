@@ -23,7 +23,7 @@ export const DEFAULT_CHANNEL: Json = {
     audio: [{ pairs: [1], codec: "aac_lc", bitrate_kbps: 192, lang: "por", pid: 258 }],
     ts: { service_id: 1, pmt_pid: 256, pcr_pid: 257, video_pid: 257, mux_rate_kbps: 15000 },
     scte: { manual: false, from_scte104: false, auto_return: true },
-    captions: { passthrough_608_708: true, webvtt: false, absence_alarm_s: 30 },
+    captions: { passthrough_608_708: true, webvtt: false, absence_alarm_s: 30, auto: "off" },
   },
   outputs: [],
 };

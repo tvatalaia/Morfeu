@@ -132,6 +132,22 @@ MORFEU_BACKUP_COPY_DIR=/mnt/backup/morfeu     # pasta montada de outro servidor 
 
 `sudo morfeuctl backup` faz uma cópia na hora; `sudo morfeuctl estado` mostra a última.
 
+### 2.8a Legenda automática (opcional)
+
+O Calíope gera closed caption a partir do áudio, no próprio servidor. Precisa de internet
+só na instalação (baixa o motor e o modelo):
+
+```bash
+sudo morfeuctl legenda instalar           # modelo automático: medium sem GPU, large-v3-turbo com GPU
+sudo morfeuctl legenda instalar small     # servidor mais fraco
+sudo morfeuctl legenda estado
+```
+
+Depois, no painel: **Canais → Editar → TS, SCTE e legenda → Legenda automática** e
+reinicie o canal. Ao chegar a placa NVIDIA (com o driver), rode de novo
+`sudo morfeuctl legenda instalar`: ele instala as bibliotecas CUDA e baixa o modelo grande.
+O ambiente fica em `/opt/morfeu/caliope` e os modelos em `/var/lib/morfeu/caliope/modelos`.
+
 ### 2.9 Conferência final
 
 ```bash

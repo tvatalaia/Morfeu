@@ -5,6 +5,7 @@
 
 pub mod alarms;
 pub mod audit;
+pub mod caliope;
 pub mod channels;
 pub mod clock;
 pub mod config;
@@ -35,7 +36,7 @@ use std::sync::Arc;
 use axum::extract::{Request, State};
 use axum::middleware::{from_fn, from_fn_with_state, Next};
 use axum::response::{IntoResponse, Response};
-use axum::routing::{delete, get, post};
+use axum::routing::{delete, get, post, put};
 use axum::Router;
 
 use crate::clock::Clock;
@@ -128,6 +129,12 @@ pub async fn build_state(cfg: Config, clock: Arc<dyn Clock>) -> anyhow::Result<A
     };
     netif::spawn_monitor(st.clone());
     remux_monitor::spawn(st.clone());
+    // o motor da legenda automática lê o vocabulário de um arquivo
+    if let Ok(v) = caliope::load(&st).await {
+        if let Err(e) = caliope::write_file(&st.cfg, &v) {
+            tracing::warn!(erro = %e, "vocabulário da legenda não gravado em disco");
+        }
+    }
     Ok(st)
 }
 
@@ -261,6 +268,8 @@ fn lote_e_routes() -> Router<AppState> {
         .route("/system/capacity", get(system::capacity))
         .route("/system/versions", get(system::versions))
         .route("/system/hardware/detect", post(system::detect))
+        .route("/system/captions", get(system::captions))
+        .route("/system/captions/vocabulary", put(system::put_vocabulary))
         .route("/system/diagnostics", get(routes::diagnostics::list))
         .route(
             "/system/diagnostics/{id}/run",

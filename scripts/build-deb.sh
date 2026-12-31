@@ -33,6 +33,8 @@ install -d "$P/DEBIAN" "$P/usr/lib/morfeu" "$P/usr/sbin" "$P/usr/share/morfeu" \
 
 install -m 0755 -s target/release/morfeu-api target/release/morfeu-worker "$P/usr/lib/morfeu/"
 install -m 0755 packaging/bin/morfeuctl packaging/bin/morfeu-update "$P/usr/sbin/"
+# motor da legenda automática (o ambiente Python vem de: morfeuctl legenda instalar)
+install -m 0755 packaging/caliope/caliope-asr.py "$P/usr/lib/morfeu/"
 cp -r web/dist "$P/usr/share/morfeu/web"
 install -m 0644 packaging/systemd/morfeu-api.service packaging/systemd/morfeu-backup.service \
     packaging/systemd/morfeu-backup.timer packaging/systemd/morfeu-update.service \

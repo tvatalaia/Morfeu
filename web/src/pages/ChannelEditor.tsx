@@ -46,6 +46,7 @@ function Bound({
   hint,
   type = "text",
   options,
+  fallback,
 }: {
   c: Json;
   set: (p: string, v: unknown) => void;
@@ -56,8 +57,10 @@ function Bound({
   hint?: string;
   type?: "text" | "number" | "select" | "password";
   options?: [string, string][];
+  /** Valor mostrado quando o canal ainda não tem o campo (canal antigo). */
+  fallback?: string;
 }) {
-  const v = getPath(c, path);
+  const v = getPath(c, path) ?? fallback;
   const msg = err?.fieldMessage(apiPath ?? path.replace(/^config\./, ""));
   return (
     <Field label={label} hint={hint} error={msg}>
@@ -893,6 +896,21 @@ export default function ChannelEditor() {
             label="Repassar closed caption 608/708"
           />
           <Check c={c} set={set} path="config.captions.webvtt" label="Legendas WebVTT no HLS" />
+          <Bound
+            c={c}
+            set={set}
+            err={err}
+            path="config.captions.auto"
+            label="Legenda automática (reconhecimento de fala)"
+            type="select"
+            fallback="off"
+            options={[
+              ["off", "Desligada"],
+              ["when_missing", "Só quando o sinal chegar sem legenda"],
+              ["always", "Sempre (troca a legenda do sinal)"],
+            ]}
+            hint="Gera a legenda pelo áudio da faixa 1, no próprio servidor. Precisa do Calíope instalado (sudo morfeuctl legenda instalar). Reinicie o canal para aplicar."
+          />
           <label className="check">
             <input
               type="checkbox"

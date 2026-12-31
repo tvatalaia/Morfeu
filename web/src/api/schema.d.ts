@@ -1755,6 +1755,84 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/system/captions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Legenda automática (Calíope) — instalação, modelo, GPU e vocabulário */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Estado do Calíope */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["CaptionsEngine"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/system/captions/vocabulary": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Termos e correções da legenda automática (vale na hora nos canais no ar) */
+        put: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["CaptionsVocabulary"];
+                };
+            };
+            responses: {
+                /** @description Vocabulário gravado */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            vocabulary: components["schemas"]["CaptionsVocabulary"];
+                        };
+                    };
+                };
+            };
+        };
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/system/diagnostics": {
         parameters: {
             query?: never;
@@ -2107,6 +2185,36 @@ export interface components {
             output: string;
             truncated: boolean;
         };
+        CaptionsVocabulary: {
+            /** @description Nomes que o reconhecimento deve conhecer (até 200) */
+            terms?: string[];
+            /** @description Correções no texto pronto, [errado, certo] (até 200) */
+            fixes?: string[][];
+        };
+        CaptionsEngine: {
+            /** @description Ambiente do Calíope e motor presentes */
+            installed: boolean;
+            /** @description Modelo em uso (auto: GPU large-v3-turbo, processador medium) */
+            model: string;
+            /** @enum {string} */
+            device: "cpu" | "cuda";
+            gpu: boolean;
+            vocabulary: components["schemas"]["CaptionsVocabulary"];
+        };
+        AutoCaptionStats: {
+            /** @enum {string} */
+            state: "iniciando" | "ouvindo" | "parada" | "nao_instalada";
+            model: string;
+            /** @description Fim da fala → texto pronto */
+            latency_ms: number;
+            /** @description Processamento ÷ duração do áudio (acima de 1 não acompanha) */
+            rtf: number;
+            /** @description Últimas linhas (até 4) */
+            lines?: string[];
+            /** @description Áudio descartado para não atrasar (s) */
+            dropped_s: number;
+            reason?: string;
+        };
         Versions: {
             /** @example 0.1.0+90.g1a2b3c4 */
             installed: string;
@@ -2274,6 +2382,12 @@ export interface components {
                 passthrough_608_708?: boolean;
                 webvtt?: boolean;
                 absence_alarm_s?: number;
+                /**
+                 * @description Legenda automática (Calíope, reconhecimento de fala no servidor): desligada, só quando o sinal chegar sem legenda, ou sempre (troca a do sinal).
+                 * @default off
+                 * @enum {string}
+                 */
+                auto: "off" | "when_missing" | "always";
             };
             input_loss?: {
                 freeze_ms?: number;

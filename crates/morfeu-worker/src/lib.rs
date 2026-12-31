@@ -9,6 +9,7 @@
 //!
 //! O worker escreve diagnósticos no stderr, que o systemd leva ao journald.
 
+pub mod autocap;
 pub mod bts_srt;
 pub mod captions;
 pub mod csa;

@@ -5,7 +5,7 @@ Maintainer: Engenharia Televisão Atalaia <engenharia@tvatalaia.local>
 Section: video
 Priority: optional
 Depends: @SHLIBS@, gstreamer1.0-plugins-base, gstreamer1.0-plugins-good, gstreamer1.0-plugins-bad, gstreamer1.0-plugins-ugly, gstreamer1.0-libav, nginx, sqlite3, openssl, adduser, snmp, curl, python3, polkitd
-Recommends: nftables, tsduck
+Recommends: nftables, tsduck, python3-venv
 Description: encoder, decoder e transcoder de vídeo da TV Atalaia (Morfeu)
  Canais SDI, SRT, UDP/RTP e HLS com SCTE-35, closed caption, BISS e alarmes
  por SNMP e webhook. Painel web e API REST atrás do nginx com TLS.

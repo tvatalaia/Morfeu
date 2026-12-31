@@ -238,6 +238,30 @@ pub struct Metrics {
     /// Ausente no decoder.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub video_encoder: Option<String>,
+    /// Legenda automática (Calíope), quando ligada no canal.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub auto_captions: Option<Box<AutoCaptionStats>>,
+}
+
+/// Estado da legenda automática no canal.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct AutoCaptionStats {
+    /// `iniciando`, `ouvindo`, `parada` ou `nao_instalada`.
+    pub state: String,
+    /// Modelo de reconhecimento.
+    pub model: String,
+    /// Atraso da última frase (fim da fala → texto pronto), em ms.
+    pub latency_ms: u32,
+    /// Tempo de processamento ÷ duração do áudio (acima de 1 = não acompanha).
+    pub rtf: f32,
+    /// Últimas linhas geradas (até 4).
+    #[serde(default)]
+    pub lines: Vec<String>,
+    /// Áudio descartado para não atrasar (segundos, desde que o canal entrou).
+    pub dropped_s: f32,
+    /// Motivo, quando parada.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
 }
 
 /// Eventos do worker para a API.
@@ -420,6 +444,7 @@ mod tests {
             audio_peak_dbfs: vec![-18.0, -20.5],
             outputs: BTreeMap::new(),
             video_encoder: Some("nvenc".into()),
+            auto_captions: None,
         };
         m.outputs.insert(
             "o1".into(),

@@ -215,3 +215,26 @@ Morfeu). Se nenhuma aparecer, veja **Diagnóstico → Placas DeckLink**.
 No editor do canal, a lista da entrada SDI só mostra portas que recebem sinal e a da
 saída SDI só as que geram sinal. O áudio do canal com entrada SDI vem embutido no próprio
 SDI; cada faixa usa os pares escolhidos (par 1 = canais 1 e 2).
+
+## Legenda automática (Calíope)
+
+Gera o closed caption pelo áudio do canal (faixa 1), no próprio servidor. Serve para o
+sinal que chega sem legenda e como reserva da legenda da estenotipia.
+
+1. **Instalação (uma vez, no servidor):** `sudo morfeuctl legenda instalar`.
+2. **Ligar no canal:** Canais → Editar → aba **TS, SCTE e legenda** → **Legenda automática**:
+   - *Desligada*;
+   - *Só quando o sinal chegar sem legenda*: a legenda da entrada passa direto; quando ela
+     some, entra a automática;
+   - *Sempre*: troca a legenda do sinal pela automática.
+   Salve e reinicie o canal.
+3. **Acompanhar:** no detalhe do canal, o quadro **Legenda automática** mostra o estado,
+   o modelo, o atraso, a carga (abaixo de 100% do tempo real o servidor acompanha), o
+   áudio descartado e as últimas linhas. Se o motor parar, abre o alarme
+   *LEGENDA_AUTO_PARADA* e ele tenta voltar sozinho; o canal continua no ar.
+4. **Vocabulário:** Sistema → **Legenda automática**. Em *Nomes da emissora*, um por linha
+   (apresentadores, bairros, programas). Em *Correções*, `errado => certo`. Vale na hora.
+5. **Conferir a instalação:** Diagnóstico → **Calíope (legenda automática)**.
+
+A legenda sai em CEA-608 (rolando, 3 linhas de 32 letras, com acentos), no SEI do vídeo,
+na legenda ABNT do perfil ISDB-Tb e no WebVTT do HLS.

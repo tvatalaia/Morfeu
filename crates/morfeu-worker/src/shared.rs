@@ -65,6 +65,8 @@ pub struct Shared {
     pub scte: Mutex<Option<Arc<crate::scte::Scte>>>,
     /// Presença de closed caption no sinal ao vivo (T10.3).
     pub captions: Mutex<Option<Arc<crate::captions::Presence>>>,
+    /// Legenda automática (Calíope), quando ligada.
+    pub autocap: Mutex<Option<Arc<crate::autocap::AutoCap>>>,
     /// Início (tempo de execução) de cada segmento HLS, pelo caminho do arquivo.
     pub hls_starts: Mutex<std::collections::HashMap<std::path::PathBuf, u64>>,
     /// Saídas do canal (adicionadas e removidas a quente).
@@ -103,6 +105,7 @@ impl Shared {
             outputs: Mutex::new(None),
             scte: Mutex::new(None),
             captions: Mutex::new(None),
+            autocap: Mutex::new(None),
             hls_starts: Mutex::default(),
             side_threads: Mutex::default(),
             alarms: Mutex::default(),

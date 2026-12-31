@@ -1710,3 +1710,182 @@ async fn uso_do_processador_gravado_e_validado() {
     let r = app.get(&format!("/api/v1/channels/{id2}"), &admin).await;
     assert_eq!(r.json["config"]["video"]["cpu_usage"], "normal");
 }
+
+/// Legenda automática (Calíope) com um motor de mentira: as frases viram legenda no
+/// canal, o painel vê o estado, e motor ausente ou que cai abre `LEGENDA_AUTO_PARADA`
+/// sem derrubar o vídeo.
+#[tokio::test]
+async fn legenda_automatica_com_motor_de_mentira() {
+    use std::os::unix::fs::PermissionsExt;
+    let _g = serial().await;
+    let dir = std::env::temp_dir().join(format!("morfeu-caliope-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("bin")).unwrap();
+    // "python" de mentira: lê o áudio e devolve uma frase por segundo
+    let engine = dir.join("bin/python");
+    std::fs::write(
+        &engine,
+        "#!/bin/sh\n\
+         printf '{\"type\":\"ready\",\"model\":\"teste\"}\\n'\n\
+         n=0\n\
+         while dd bs=32000 count=1 status=none of=/dev/null 2>/dev/null; do\n\
+           n=$((n+1))\n\
+           printf '{\"type\":\"text\",\"text\":\"Ação número %s em São Paulo\",\"latency_ms\":1500,\"rtf\":0.4}\\n' $n\n\
+           sleep 1\n\
+         done\n",
+    )
+    .unwrap();
+    std::fs::set_permissions(&engine, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let script = dir.join("caliope-asr.py");
+    std::fs::write(&script, "").unwrap();
+    let (d, s) = (dir.clone(), script.clone());
+    let app = TestApp::with(move |c| {
+        c.caliope_dir = d;
+        c.caliope_script = s;
+    })
+    .await;
+    let admin = app.admin().await;
+    let mut body = channel("PGM", 0, port());
+    body["config"]["captions"] = json!({"auto": "always", "absence_alarm_s": 0});
+    let id = create(&app, &admin, body).await;
+    action(&app, &admin, &id, "start", None).await.expect(200);
+    wait_state(&app, &admin, &id, "on_air", 15).await;
+    let end = Instant::now() + Duration::from_secs(20);
+    let s = loop {
+        let s = status(&app, &admin, &id).await;
+        let ac = &s["metrics"]["auto_captions"];
+        if ac["state"] == "ouvindo" && ac["lines"].as_array().is_some_and(|l| !l.is_empty()) {
+            break s;
+        }
+        assert!(Instant::now() < end, "legenda automática não chegou: {s}");
+        tokio::time::sleep(Duration::from_millis(250)).await;
+    };
+    let ac = &s["metrics"]["auto_captions"];
+    assert_eq!(ac["model"], "teste");
+    assert_eq!(ac["latency_ms"], 1500);
+    assert!(
+        ac["lines"][0].as_str().unwrap().contains("São Paulo"),
+        "{ac}"
+    );
+    // a legenda gerada está nos quadros (sai no TS como as do sinal)
+    let end = Instant::now() + Duration::from_secs(10);
+    while status(&app, &admin, &id).await["metrics"]["captions_present"] != true {
+        assert!(Instant::now() < end, "quadros sem legenda");
+        tokio::time::sleep(Duration::from_millis(200)).await;
+    }
+    action(
+        &app,
+        &admin,
+        &id,
+        "stop",
+        Some(json!({"confirm_name": "PGM"})),
+    )
+    .await
+    .expect(200);
+
+    // motor que cai logo: alarme aberto, vídeo segue no ar
+    std::fs::write(
+        &engine,
+        "#!/bin/sh\necho 'modelo não encontrado' >&2\nexit 3\n",
+    )
+    .unwrap();
+    action(&app, &admin, &id, "start", None).await.expect(200);
+    wait_state(&app, &admin, &id, "on_air", 15).await;
+    let end = Instant::now() + Duration::from_secs(15);
+    loop {
+        let s = status(&app, &admin, &id).await;
+        let open = s["alarms"]
+            .as_array()
+            .is_some_and(|a| a.iter().any(|x| x["code"] == "LEGENDA_AUTO_PARADA"));
+        if open && s["metrics"]["auto_captions"]["state"] == "parada" {
+            assert!(
+                s["metrics"]["auto_captions"]["reason"]
+                    .as_str()
+                    .unwrap_or_default()
+                    .contains("modelo não encontrado"),
+                "{s}"
+            );
+            assert_eq!(s["state"], "on_air");
+            break;
+        }
+        assert!(
+            Instant::now() < end,
+            "alarme do motor parado não abriu: {s}"
+        );
+        tokio::time::sleep(Duration::from_millis(250)).await;
+    }
+    action(
+        &app,
+        &admin,
+        &id,
+        "stop",
+        Some(json!({"confirm_name": "PGM"})),
+    )
+    .await
+    .expect(200);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Sem o Calíope instalado: o canal entra no ar e o alarme diz como instalar.
+#[tokio::test]
+async fn legenda_automatica_sem_motor_instalado() {
+    let _g = serial().await;
+    let app = TestApp::with(|c| c.caliope_dir = "/nao/existe".into()).await;
+    let admin = app.admin().await;
+    let mut body = channel("PGM", 0, port());
+    body["config"]["captions"] = json!({"auto": "when_missing"});
+    let id = create(&app, &admin, body).await;
+    action(&app, &admin, &id, "start", None).await.expect(200);
+    wait_state(&app, &admin, &id, "on_air", 15).await;
+    let end = Instant::now() + Duration::from_secs(10);
+    loop {
+        let s = status(&app, &admin, &id).await;
+        let alarm = s["alarms"].as_array().and_then(|a| {
+            a.iter()
+                .find(|x| x["code"] == "LEGENDA_AUTO_PARADA")
+                .cloned()
+        });
+        if let (Some(a), Some(st)) = (alarm, s["metrics"]["auto_captions"]["state"].as_str()) {
+            assert!(a.to_string().contains("morfeuctl legenda instalar"), "{a}");
+            assert_eq!(st, "nao_instalada");
+            break;
+        }
+        assert!(Instant::now() < end, "sem alarme: {s}");
+        tokio::time::sleep(Duration::from_millis(200)).await;
+    }
+    action(
+        &app,
+        &admin,
+        &id,
+        "stop",
+        Some(json!({"confirm_name": "PGM"})),
+    )
+    .await
+    .expect(200);
+}
+
+/// Vocabulário da emissora: gravado, limpo, auditado e escrito no arquivo do motor.
+#[tokio::test]
+async fn vocabulario_da_legenda_automatica() {
+    let app = TestApp::new().await;
+    let admin = app.admin().await;
+    let r = app.get("/api/v1/system/captions", &admin).await;
+    r.expect(200);
+    assert_eq!(r.json["installed"], false);
+    assert_eq!(r.json["vocabulary"]["terms"], json!([]));
+    let r = app
+        .call(
+            Method::PUT,
+            "/api/v1/system/captions/vocabulary",
+            Some(json!({"terms": ["Aracaju", " aracaju ", "Atalaia"], "fixes": [["ara caju", "Aracaju"]]})),
+            &admin,
+        )
+        .await;
+    r.expect(200);
+    assert_eq!(r.json["vocabulary"]["terms"], json!(["Aracaju", "Atalaia"]));
+    let file = app.st.cfg.data_dir.join("caliope/vocabulario.json");
+    let v: Value = serde_json::from_slice(&std::fs::read(file).unwrap()).unwrap();
+    assert_eq!(v["fixes"], json!([["ara caju", "Aracaju"]]));
+    let r = app.get("/api/v1/system/captions", &admin).await;
+    assert_eq!(r.json["vocabulary"]["terms"][1], "Atalaia");
+}

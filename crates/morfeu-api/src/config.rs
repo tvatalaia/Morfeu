@@ -66,6 +66,14 @@ pub struct Config {
     pub journalctl_bin: PathBuf,
     /// Versões e melhorias (gerado pelo pacote; o menu Melhorias mostra).
     pub versions_file: PathBuf,
+    /// Ambiente Python do Calíope (`morfeuctl legenda instalar`).
+    pub caliope_dir: PathBuf,
+    /// Script do motor da legenda automática.
+    pub caliope_script: PathBuf,
+    /// Modelo (`auto`: `large-v3-turbo` com GPU NVIDIA, `medium` no processador).
+    pub caliope_model: String,
+    /// Núcleos do processador para o reconhecimento (0 = todos).
+    pub caliope_threads: u32,
     /// Binário do worker.
     pub worker_bin: PathBuf,
     /// Diretório-base em `/run` (um subdiretório por canal).
@@ -124,6 +132,10 @@ impl Config {
             systemctl_bin: "systemctl".into(),
             journalctl_bin: "journalctl".into(),
             versions_file: "/usr/share/morfeu/versoes.json".into(),
+            caliope_dir: "/opt/morfeu/caliope".into(),
+            caliope_script: "/usr/lib/morfeu/caliope-asr.py".into(),
+            caliope_model: "auto".into(),
+            caliope_threads: 0,
             worker_bin: "/usr/lib/morfeu/morfeu-worker".into(),
             run_dir: "/run/morfeu/channels".into(),
             data_dir: "/var/lib/morfeu".into(),
@@ -168,6 +180,23 @@ impl Config {
         }
         if let Ok(v) = std::env::var("MORFEU_JOURNALCTL") {
             c.journalctl_bin = v.into();
+        }
+        if let Ok(v) = std::env::var("MORFEU_CALIOPE_DIR") {
+            c.caliope_dir = v.into();
+        }
+        if let Ok(v) = std::env::var("MORFEU_CALIOPE_SCRIPT") {
+            c.caliope_script = v.into();
+        }
+        if let Ok(v) = std::env::var("MORFEU_CALIOPE_MODEL") {
+            if !v.trim().is_empty() {
+                c.caliope_model = v.trim().to_string();
+            }
+        }
+        if let Some(v) = std::env::var("MORFEU_CALIOPE_THREADS")
+            .ok()
+            .and_then(|v| v.parse().ok())
+        {
+            c.caliope_threads = v;
         }
         if let Ok(v) = std::env::var("MORFEU_VERSIONS_FILE") {
             c.versions_file = v.into();

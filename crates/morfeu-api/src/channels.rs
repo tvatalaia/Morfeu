@@ -450,5 +450,6 @@ pub async fn worker_config(
         run_dir,
         hls_dir: None,
         sdi_persistent: BTreeMap::new(),
+        auto_captions: None,
     })
 }
