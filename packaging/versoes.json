@@ -2,6 +2,17 @@
   "_como_usar": "Uma entrada por versão publicada, a mais nova primeiro: título curto e as melhorias em linguagem de quem opera. Sem 'versao': o build-deb.sh descobre pela tag do GitHub que primeiro contém a entrada (ou usa a versão que está sendo gerada). O menu Melhorias do painel mostra esta lista.",
   "versoes": [
     {
+      "id": "2026-12-31-oneseg",
+      "data": "2026-12-31",
+      "titulo": "Programa 1seg (PIP) no canal",
+      "melhorias": [
+        "Nova aba 1seg (PIP) no editor do canal: gera o programa 1seg da mesma entrada, como o PIP do Kyrion (320×180, H.264 baseline, HE-AAC v2 e a mesma legenda), com PMT e PIDs próprios.",
+        "Já vem como a tabela da Hitachi: serviço 8248, PMT 8136 (0x1FC8), vídeo 641 (0x0281), PCR 512 (0x0200), áudio 643 (0x0283) e legenda 530 (0x0212).",
+        "Saídas SRT, UDP e RTP podem levar o 1seg (Programa → 1seg).",
+        "MPTS: o canal com 1seg aparece duas vezes na lista e os dois programas saem juntos, como o remuxer do Kyrion."
+      ]
+    },
+    {
       "id": "2026-12-31-legenda-download",
       "data": "2026-12-31",
       "titulo": "Correção: modelo da legenda automática não baixava (erro 429)",

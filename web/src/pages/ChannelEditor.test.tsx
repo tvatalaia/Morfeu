@@ -595,3 +595,43 @@ describe("legenda automática", () => {
     expect(body.config.captions.auto).toBe("when_missing");
   });
 });
+
+describe("programa 1seg", () => {
+  it("liga com os valores da tabela, mostra o PID em hexadecimal e a saída escolhe o 1seg", async () => {
+    const calls = mockApi((m, p) =>
+      m === "POST" && p === "channels"
+        ? { status: 201, json: { id: "ch_1" } }
+        : m === "POST" && p === "channels/validate"
+          ? { json: { ok: true, warnings: [], capacity_warning: null } }
+          : base(m, p),
+    );
+    renderAt(<ChannelEditor />, {
+      path: "/canais/novo",
+      route: "/canais/novo",
+      perms: ["channel.write"],
+    });
+    fireEvent.change(await screen.findByLabelText("Nome do canal"), {
+      target: { value: "TV Atalaia HD" },
+    });
+    fireEvent.mouseDown(screen.getByRole("tab", { name: /^1seg \(PIP\)/ }));
+    fireEvent.click(await screen.findByLabelText("Gerar o programa 1seg (PIP) desta entrada"));
+    expect(await screen.findByLabelText("PID do vídeo")).toHaveValue(641);
+    expect(screen.getByText(/641 \(0x0281\)/)).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText("Vídeo (kbit/s)"), { target: { value: "300" } });
+
+    fireEvent.mouseDown(screen.getByRole("tab", { name: /^Saídas/ }));
+    fireEvent.click(await screen.findByRole("button", { name: "Adicionar saída" }));
+    fireEvent.change(await screen.findByLabelText("Programa"), { target: { value: "oneseg" } });
+    fireEvent.click(screen.getByRole("button", { name: "Criar canal" }));
+    await waitFor(() =>
+      expect(calls.some((c) => c.method === "POST" && c.path === "channels")).toBe(true),
+    );
+    const body = calls.find((c) => c.method === "POST" && c.path === "channels")!.body as {
+      config: { oneseg: { video_bitrate_kbps: number; pmt_pid: number } };
+      outputs: { program?: string }[];
+    };
+    expect(body.config.oneseg.video_bitrate_kbps).toBe(300);
+    expect(body.config.oneseg.pmt_pid).toBe(8136);
+    expect(body.outputs[0].program).toBe("oneseg");
+  });
+});

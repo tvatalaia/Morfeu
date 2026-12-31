@@ -93,6 +93,8 @@ export interface ChannelSummary {
   protected: boolean;
   bitrate_kbps: number;
   active_alarms: number;
+  /** O canal gera o programa 1seg (PIP). */
+  oneseg?: boolean;
 }
 
 export interface Secret {

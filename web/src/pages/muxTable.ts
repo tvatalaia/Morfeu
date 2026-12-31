@@ -20,9 +20,13 @@ export interface RowDraft {
   tag: string;
 }
 
+/** Programa do canal no MPTS: o principal ou o 1seg (PIP). */
+export type Program = "main" | "oneseg";
+
 /** Um canal do MPTS em edição. */
 export interface MemberDraft {
   channel_id: string;
+  program: Program;
   service_id: string;
   service_name: string;
   service_type: number;
@@ -50,12 +54,18 @@ const int = (s: string): number | undefined => {
   return Number(t);
 };
 
-export function emptyMember(channel_id: string): MemberDraft {
+/** Chave do membro: o mesmo canal entra uma vez com cada programa. */
+export function memberKey(m: { channel_id: string; program?: Program | null }): string {
+  return m.program === "oneseg" ? `${m.channel_id}:oneseg` : m.channel_id;
+}
+
+export function emptyMember(channel_id: string, program: Program = "main"): MemberDraft {
   return {
     channel_id,
+    program,
     service_id: "",
     service_name: "",
-    service_type: TV,
+    service_type: program === "oneseg" ? ONE_SEG : TV,
     pmt_version: "",
     mode: "offset",
     rows: [],
@@ -80,7 +90,11 @@ export function rowsFor(ch: PreviewChannel, current: RowDraft[]): RowDraft[] {
 
 /** O que vai para a API (criação, edição ou prévia). */
 export function toMemberIn(m: MemberDraft): MuxMemberIn {
-  const out: MuxMemberIn = { channel_id: m.channel_id, service_type: m.service_type };
+  const out: MuxMemberIn = {
+    channel_id: m.channel_id,
+    program: m.program,
+    service_type: m.service_type,
+  };
   const sid = int(m.service_id);
   if (sid !== undefined) out.service_id = sid;
   if (m.service_name.trim()) out.service_name = m.service_name.trim();
@@ -114,6 +128,7 @@ export function draftsFrom(mux: MuxView): { members: MemberDraft[]; tables: Tabl
     },
     members: mux.members.map((m) => ({
       channel_id: m.channel_id,
+      program: m.program ?? "main",
       service_id: String(m.service_id),
       service_name: m.service_name ?? "",
       service_type: m.service_type,
@@ -155,7 +170,7 @@ export function mergeSaved(ch: PreviewChannel, saved: RowDraft[]): RowDraft[] {
 export function fillRows(ms: MemberDraft[], channels: PreviewChannel[]): MemberDraft[] {
   let changed = false;
   const next = ms.map((m) => {
-    const ch = channels.find((c) => c.channel_id === m.channel_id);
+    const ch = channels.find((c) => memberKey(c) === memberKey(m));
     if (!ch) return m;
     if (m.rows.length > 0 && m.rows.every((r) => r.label !== "")) return m;
     changed = true;
@@ -193,7 +208,7 @@ export function applyBackup(
   const picked = members.map((m, i) => {
     const c = choice[i];
     if (c !== undefined) return c;
-    const ch = channels.find((x) => x.channel_id === m.channel_id);
+    const ch = channels.find((x) => memberKey(x) === memberKey(m));
     const bySid = backup.services.findIndex(
       (s, k) => !used.has(k) && ch && s.service_id === ch.service_id,
     );
@@ -204,7 +219,7 @@ export function applyBackup(
   const notes: string[] = [];
   const out = members.map((m, i) => {
     const s = backup.services[picked[i]];
-    const ch = channels.find((x) => x.channel_id === m.channel_id);
+    const ch = channels.find((x) => memberKey(x) === memberKey(m));
     if (!s || !ch) return m;
     const name = ch.name;
     const audio = s.streams.filter((x) => x.kind === "audio");

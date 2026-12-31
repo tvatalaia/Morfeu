@@ -245,9 +245,15 @@ pub fn build(cfg: &WorkerConfig, sh: &Arc<Shared>) -> Result<Built, BuildError> 
     announce_on_mux(&mux, sh)?;
 
     let ttee = ts_tee(&pipeline, &mux)?;
+    // programa 1seg (PIP): mesma imagem e áudio, num TS próprio
+    let oneseg_ts = match &c.oneseg {
+        Some(o) => Some(crate::oneseg::build(cfg, o, &pipeline, &vtee)?),
+        None => None,
+    };
     let taps = crate::outputs::Taps {
         pipeline: pipeline.clone(),
         ts: Some(ttee),
+        ts_oneseg: oneseg_ts,
         video: vtee.clone(),
         audio: pipeline.by_name("a0_rawtee"),
         fps: c.video.fps,
@@ -277,9 +283,17 @@ fn install_ts_fix(
     mux: &gst::Element,
     c: &morfeu_proto::config::ChannelConfig,
 ) -> Result<(), BuildError> {
-    let Some(fix_cfg) = ts_fix_config(c) else {
-        return Ok(());
-    };
+    match ts_fix_config(c) {
+        Some(f) => install_fix(mux, f),
+        None => Ok(()),
+    }
+}
+
+/// Aplica o ajuste de TS (`TsFix`) em tudo que sai do mux.
+pub(crate) fn install_fix(
+    mux: &gst::Element,
+    fix_cfg: morfeu_core::tsfix::FixConfig,
+) -> Result<(), BuildError> {
     let fix = std::sync::Mutex::new(morfeu_core::tsfix::TsFix::new(fix_cfg));
     mux.static_pad("src")
         .ok_or_else(|| BuildError::Gst("mux sem src".into()))?
@@ -327,10 +341,11 @@ pub fn ts_fix_config(
                 .filter_map(|a| a.component_tag.map(|t| (a.pid, t))),
         );
     }
-    // legenda ABNT: só no perfil e com o CC da entrada chegando no vídeo (SEI A/53)
+    // legenda ABNT: só no perfil e com legenda chegando no vídeo (SEI A/53): a da
+    // entrada ou a automática
     let caption_pid = ts
         .caption_pid
-        .filter(|_| ts.isdb_tb && c.captions.passthrough_608_708);
+        .filter(|_| ts.isdb_tb && c.captions_in_video());
     if let Some(pid) = caption_pid {
         tags.push((pid, ts.caption_component_tag.unwrap_or(0x30)));
     }
@@ -503,8 +518,7 @@ pub(crate) fn video_sources(
 
     // com a legenda automática ligada, a legenda dos quadros (a do sinal ou a gerada,
     // conforme o modo) segue para o codificador
-    let keep_cc = cfg.spec.config.captions.passthrough_608_708
-        || cfg.spec.config.captions.auto != morfeu_proto::config::AutoCaptions::Off;
+    let keep_cc = cfg.spec.config.captions_in_video();
     install_live_probe(live_out, sh, keep_cc);
     connect_switch(pipeline, live_out, &vswitch, 0, "vq_live")?;
 
@@ -545,17 +559,25 @@ pub(crate) fn video_sources(
 
 /// `tee` depois do mux (as saídas de TS se ligam nele) e um descarte que mantém o
 /// ritmo do canal mesmo sem saídas ligadas.
-fn ts_tee(pipeline: &gst::Pipeline, mux: &gst::Element) -> Result<gst::Element, BuildError> {
-    let ttee = make("tee", "ttee")?;
+pub(crate) fn ts_tee_named(
+    pipeline: &gst::Pipeline,
+    mux: &gst::Element,
+    prefix: &str,
+) -> Result<gst::Element, BuildError> {
+    let ttee = make("tee", &format!("{prefix}ttee"))?;
     ttee.set_property("allow-not-linked", true);
     pipeline.add(&ttee)?;
     link(mux, &ttee)?;
-    let q = leaky_queue("q_null", 64)?;
-    let sink = make("fakesink", "null_out")?;
+    let q = leaky_queue(&format!("{prefix}q_null"), 64)?;
+    let sink = make("fakesink", &format!("{prefix}null_out"))?;
     sink.set_property("sync", true);
     chain(pipeline, &[&q, &sink])?;
     link(&ttee, &q)?;
     Ok(ttee)
+}
+
+fn ts_tee(pipeline: &gst::Pipeline, mux: &gst::Element) -> Result<gst::Element, BuildError> {
+    ts_tee_named(pipeline, mux, "")
 }
 
 /// Service ID, PID da PMT e PCR no vídeo (`mpegtsmux` prog-map).
@@ -755,7 +777,7 @@ fn video_encoder(
 
 /// `speed-preset` do x264/x265: o escolhido no canal; em emulação nunca mais pesado que
 /// `superfast` (notebook).
-fn cpu_preset(v: &VideoConfig, emulation: bool) -> &'static str {
+pub(crate) fn cpu_preset(v: &VideoConfig, emulation: bool) -> &'static str {
     use morfeu_proto::config::CpuUsage;
     match (emulation, v.cpu_usage) {
         (true, CpuUsage::Normal) => "superfast",
@@ -933,7 +955,7 @@ fn audio_track(
 }
 
 /// Codificador da faixa: (codificador, caps do perfil HE-AAC, parser).
-fn audio_encoder(
+pub(crate) fn audio_encoder(
     pipeline: &gst::Pipeline,
     t: &AudioTrack,
     n: &dyn Fn(&str) -> String,

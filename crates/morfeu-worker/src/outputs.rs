@@ -21,7 +21,7 @@ use gstreamer_app as gst_app;
 
 use morfeu_core::hls::{gop_frames, master_playlist, rendition_dir};
 use morfeu_proto::config::Rational;
-use morfeu_proto::io::{HlsSettings, Output, OutputKind};
+use morfeu_proto::io::{HlsSettings, Output, OutputKind, TsProgram};
 use morfeu_proto::worker::WorkerConfig;
 
 use crate::pipeline::{i32_of, BuildError};
@@ -35,6 +35,8 @@ pub struct Taps {
     pub pipeline: gst::Pipeline,
     /// TS multiplexado (encoder).
     pub ts: Option<gst::Element>,
+    /// TS do programa 1seg (PIP), quando o canal tem.
+    pub ts_oneseg: Option<gst::Element>,
     /// Vídeo cru depois da troca para congelado/slate.
     pub video: gst::Element,
     /// Áudio cru (primeira faixa), quando houver.
@@ -389,10 +391,10 @@ impl Outputs {
                 if let Some(b) = biss {
                     self.attach_scrambler(&pad, id, b)?;
                 }
-                wants.push((self.ts_tap()?, pad));
+                wants.push((self.ts_tap(o.program)?, pad));
             }
             OutputKind::Srt { srt: s, biss } => {
-                let tee = self.ts_tap()?;
+                let tee = self.ts_tap(o.program)?;
                 let pass = self
                     .cfg
                     .secrets
@@ -510,7 +512,12 @@ impl Outputs {
         Ok(())
     }
 
-    fn ts_tap(&self) -> Result<gst::Element, BuildError> {
+    fn ts_tap(&self, program: TsProgram) -> Result<gst::Element, BuildError> {
+        if program == TsProgram::Oneseg {
+            return self.taps.ts_oneseg.clone().ok_or_else(|| {
+                BuildError::Unsupported("o canal não tem programa 1seg ligado".into())
+            });
+        }
         self.taps.ts.clone().ok_or_else(|| {
             BuildError::Unsupported(
                 "saídas de TS no decoder entram no marco M14 (transcoder)".into(),

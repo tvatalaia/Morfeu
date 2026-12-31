@@ -260,6 +260,7 @@ pub async fn list(State(st): State<AppState>, p: Principal) -> ApiResult<Json<Va
         items.push(json!({
             "id": c.id, "name": c.spec.name, "type": c.spec.channel_type, "state": live.state,
             "protected": c.spec.protected, "bitrate_kbps": bitrate, "active_alarms": alarms,
+            "oneseg": c.spec.config.oneseg.is_some(),
         }));
     }
     Ok(Json(json!({"items": items})))

@@ -40,6 +40,77 @@ pub struct ChannelConfig {
     /// Comportamento na perda de entrada.
     #[serde(default)]
     pub input_loss: InputLossConfig,
+    /// Programa 1seg (PIP), tirado da mesma entrada, num TS próprio.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub oneseg: Option<OneSegConfig>,
+}
+
+impl ChannelConfig {
+    /// Legenda nos quadros (a do sinal ou a automática): vira SEI e, no ISDB-Tb, ABNT.
+    #[must_use]
+    pub fn captions_in_video(&self) -> bool {
+        self.captions.passthrough_608_708 || self.captions.auto != AutoCaptions::Off
+    }
+}
+
+/// Programa 1seg (PIP), como o "PIP Transport Stream" dos encoders de mercado: vídeo
+/// reduzido (progressivo, na taxa de quadros do principal, para a legenda acompanhar),
+/// um áudio estéreo e a mesma legenda, com PIDs e PMT próprios, num TS separado que as
+/// saídas escolhem com `program: "oneseg"` e o MPTS junta ao principal.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct OneSegConfig {
+    /// Largura (1seg: até 320).
+    #[serde(default = "oneseg_width")]
+    pub width: u32,
+    /// Altura (1seg: até 240).
+    #[serde(default = "oneseg_height")]
+    pub height: u32,
+    /// Vídeo H.264 baseline, CBR, em kbit/s.
+    pub video_bitrate_kbps: u32,
+    /// GOP em quadros.
+    #[serde(default = "oneseg_gop")]
+    pub gop_frames: u32,
+    /// Faixa do principal de onde vem o áudio (0 = a primeira); sai em estéreo.
+    #[serde(default)]
+    pub audio_track: usize,
+    /// Codec do áudio (1seg: HE-AAC v2 ou v1).
+    #[serde(default = "oneseg_audio_codec")]
+    pub audio_codec: AudioCodec,
+    /// Áudio em kbit/s.
+    pub audio_bitrate_kbps: u32,
+    /// Service ID (número do programa).
+    pub service_id: u16,
+    /// Nome do serviço.
+    #[serde(default)]
+    pub service_name: String,
+    /// PID da PMT (ISDB-Tb: 0x1FC8 a 0x1FCF para o 1seg).
+    pub pmt_pid: u16,
+    /// PID do vídeo.
+    pub video_pid: u16,
+    /// PID do PCR (sem ele, o PCR vai no vídeo; a tabela da Hitachi usa 512 no 1seg).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pcr_pid: Option<u16>,
+    /// PID do áudio.
+    pub audio_pid: u16,
+    /// PID da legenda ABNT (com legenda no vídeo e perfil ISDB-Tb).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub caption_pid: Option<u16>,
+    /// Taxa total do TS do 1seg em kbit/s (CBR).
+    pub mux_rate_kbps: u32,
+}
+
+const fn oneseg_width() -> u32 {
+    320
+}
+const fn oneseg_height() -> u32 {
+    180
+}
+const fn oneseg_gop() -> u32 {
+    30
+}
+const fn oneseg_audio_codec() -> AudioCodec {
+    AudioCodec::HeAacV2
 }
 
 /// Codec de vídeo.

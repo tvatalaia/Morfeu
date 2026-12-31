@@ -17,7 +17,7 @@ use axum::response::IntoResponse;
 use axum::Json;
 use morfeu_core::mpts::{check, propose, Input, Member, PidSet, Route, MAX_MEMBERS};
 use morfeu_proto::config::ChannelType;
-use morfeu_proto::io::{ChannelSpec, Output, UdpSettings};
+use morfeu_proto::io::{ChannelSpec, Output, TsProgram, UdpSettings};
 use morfeu_proto::ipc::Command;
 use morfeu_proto::mpts::{MptsConfig, MptsMemberConfig, MptsRoute, MPTS_CONFIG_VERSION};
 use serde::Deserialize;
@@ -35,6 +35,40 @@ use crate::util::{etag, if_match, new_id};
 
 /// Primeira porta local das entregas dos membros (faixa de 1000 portas).
 pub const MPTS_PORT_BASE: u16 = 47_000;
+
+/// O programa pedido do canal visto como um canal à parte (para os PIDs, a taxa e as
+/// tabelas do MPTS): o principal é o próprio canal; o 1seg vira um canal com o TS dele.
+/// `None` quando o canal não tem 1seg.
+#[must_use]
+pub fn program_spec(spec: &ChannelSpec, program: TsProgram) -> Option<ChannelSpec> {
+    if program == TsProgram::Main {
+        return Some(spec.clone());
+    }
+    let o = spec.config.oneseg.as_ref()?;
+    let mut s = spec.clone();
+    s.name = format!("{} (1seg)", spec.name);
+    let ts = &mut s.config.ts;
+    ts.service_id = o.service_id;
+    ts.service_name.clone_from(&o.service_name);
+    ts.pmt_pid = o.pmt_pid;
+    ts.video_pid = o.video_pid;
+    ts.pcr_pid = o.pcr_pid.unwrap_or(o.video_pid);
+    ts.mux_rate_kbps = o.mux_rate_kbps;
+    ts.scte35_pid = None;
+    ts.video_component_tag = Some(0x81);
+    ts.caption_pid = o.caption_pid;
+    ts.caption_component_tag = Some(0x87);
+    s.config.audio = vec![morfeu_proto::config::AudioTrack {
+        pairs: vec![1],
+        codec: o.audio_codec,
+        bitrate_kbps: Some(o.audio_bitrate_kbps),
+        lang: None,
+        pid: o.audio_pid,
+        component_tag: Some(0x83),
+    }];
+    s.config.oneseg = None;
+    Some(s)
+}
 
 /// PIDs que um canal usa no TS, com o nome e a component tag do canal (PMT, PCR,
 /// vídeo, áudios, SCTE-35 e, no perfil ISDB-Tb, a legenda ABNT).
@@ -60,7 +94,7 @@ pub fn labeled_pids(spec: &ChannelSpec) -> Vec<(u16, String, Option<u8>)> {
     if let Some(p) = ts.scte35_pid {
         v.push((p, "SCTE-35".into(), None));
     }
-    if let (true, true, Some(p)) = (ts.isdb_tb, c.captions.passthrough_608_708, ts.caption_pid) {
+    if let (true, true, Some(p)) = (ts.isdb_tb, c.captions_in_video(), ts.caption_pid) {
         v.push((p, "Legenda ABNT".into(), ts.caption_component_tag));
     }
     v
@@ -88,6 +122,9 @@ fn input_of(spec: &ChannelSpec) -> Input {
 #[serde(deny_unknown_fields)]
 pub struct MemberIn {
     channel_id: String,
+    /// Programa do canal: o principal ou o 1seg.
+    #[serde(default)]
+    program: TsProgram,
     #[serde(default)]
     service_id: Option<u16>,
     #[serde(default)]
@@ -150,6 +187,8 @@ fn check_output(o: &UdpSettings) -> Result<(), ApiError> {
 /// Membros validados: (canal, PIDs, escolha final).
 struct Plan {
     members: Vec<(ChannelSpec, String, Member)>,
+    /// Programa de cada membro, na mesma ordem.
+    programs: Vec<TsProgram>,
 }
 
 async fn plan(
@@ -200,6 +239,7 @@ async fn plan(
     };
     check(&inputs, &chosen).map_err(|e| ApiError::field("members", "CONFLICT", e))?;
     Ok(Plan {
+        programs: members.iter().map(|m| m.program).collect(),
         members: specs
             .into_iter()
             .zip(chosen)
@@ -228,7 +268,11 @@ fn with_tables(m: &MemberIn, pid_offset: u16, service_id: u16) -> Member {
             .map(str::trim)
             .filter(|n| !n.is_empty())
             .map(str::to_string),
-        service_type: m.service_type.unwrap_or(1),
+        // SDT: 0x01 TV; o 1seg vai como 0xC0 (dados), como na tabela da Hitachi
+        service_type: m.service_type.unwrap_or(match m.program {
+            TsProgram::Main => 1,
+            TsProgram::Oneseg => 0xC0,
+        }),
         pmt_version: m.pmt_version,
     }
 }
@@ -258,8 +302,9 @@ fn auto_plan(
         let items: Vec<Value> = specs
             .iter()
             .zip(&proposal)
-            .map(|(r, m)| {
-                json!({"channel_id": r.id, "channel": r.spec.name,
+            .zip(members)
+            .map(|((r, m), mi)| {
+                json!({"channel_id": r.id, "program": mi.program, "channel": r.spec.name,
                        "service_id": m.service_id, "original_service_id": r.spec.config.ts.service_id,
                        "pid_offset": m.pid_offset})
             })
@@ -304,14 +349,17 @@ async fn load_members(
 ) -> Result<Vec<crate::channels::ChannelRecord>, ApiError> {
     let mut specs = Vec::new();
     for (i, m) in members.iter().enumerate() {
-        if members[..i].iter().any(|x| x.channel_id == m.channel_id) {
+        if members[..i]
+            .iter()
+            .any(|x| x.channel_id == m.channel_id && x.program == m.program)
+        {
             return Err(ApiError::field(
                 "members",
                 "DUPLICATE",
-                "O mesmo canal aparece duas vezes",
+                "O mesmo programa do canal aparece duas vezes",
             ));
         }
-        let rec = find(st, &m.channel_id).await.map_err(|_| {
+        let mut rec = find(st, &m.channel_id).await.map_err(|_| {
             ApiError::field(
                 &format!("members[{i}].channel_id"),
                 "NOT_FOUND",
@@ -327,9 +375,11 @@ async fn load_members(
         }
         let other: Option<String> = sqlx::query_scalar(
             "SELECT m.name FROM mpts_member x JOIN mpts_mux m ON m.id = x.mpts_mux_id
-             WHERE x.channel_id = ? AND m.deleted_at IS NULL AND m.id <> IFNULL(?, '')",
+             WHERE x.channel_id = ? AND x.program = ? AND m.deleted_at IS NULL
+               AND m.id <> IFNULL(?, '')",
         )
         .bind(&rec.id)
+        .bind(program_name(m.program))
         .bind(self_id)
         .fetch_optional(&st.db)
         .await?;
@@ -340,6 +390,13 @@ async fn load_members(
                 format!("O canal \"{}\" já está no MPTS \"{n}\"", rec.spec.name),
             ));
         }
+        rec.spec = program_spec(&rec.spec, m.program).ok_or_else(|| {
+            ApiError::field(
+                &format!("members[{i}].program"),
+                "NOT_ALLOWED",
+                format!("O canal \"{}\" não tem programa 1seg ligado", rec.spec.name),
+            )
+        })?;
         specs.push(rec);
     }
     Ok(specs)
@@ -362,11 +419,32 @@ async fn free_ports(st: &AppState, n: usize) -> Result<Vec<u16>, ApiError> {
     Ok(ports)
 }
 
-/// Saída que leva o TS do canal ao MPTS.
-fn feed_output(mux_name: &str, port: u16) -> Result<Output, ApiError> {
+/// Chave do membro nas estatísticas do MPTS: o id do canal, com `:oneseg` no 1seg.
+fn member_key(channel_id: &str, p: TsProgram) -> String {
+    match p {
+        TsProgram::Main => channel_id.to_string(),
+        TsProgram::Oneseg => format!("{channel_id}:oneseg"),
+    }
+}
+
+/// Nome do programa no banco.
+const fn program_name(p: TsProgram) -> &'static str {
+    match p {
+        TsProgram::Main => "main",
+        TsProgram::Oneseg => "oneseg",
+    }
+}
+
+/// Saída que leva o TS do canal (o principal ou o 1seg) ao MPTS.
+fn feed_output(mux_name: &str, port: u16, program: TsProgram) -> Result<Output, ApiError> {
+    let name = match program {
+        TsProgram::Main => format!("MPTS: {mux_name}"),
+        TsProgram::Oneseg => format!("MPTS 1seg: {mux_name}"),
+    };
     serde_json::from_value(json!({
-        "name": format!("MPTS: {mux_name}"),
+        "name": name,
         "kind": "udp",
+        "program": program,
         "udp": {"address": "127.0.0.1", "port": port}
     }))
     .map_err(|e| ApiError::internal(&e))
@@ -445,6 +523,7 @@ struct MuxRow {
 #[derive(Debug, sqlx::FromRow)]
 struct MemberRow {
     channel_id: String,
+    program: String,
     channel_name: Option<String>,
     pid_offset: i64,
     service_id: i64,
@@ -457,6 +536,14 @@ struct MemberRow {
 }
 
 impl MemberRow {
+    fn program(&self) -> TsProgram {
+        if self.program == "oneseg" {
+            TsProgram::Oneseg
+        } else {
+            TsProgram::Main
+        }
+    }
+
     fn routes(&self) -> Option<Vec<MptsRoute>> {
         self.routes
             .as_deref()
@@ -475,7 +562,7 @@ async fn load(st: &AppState, id: &str) -> Result<Option<(MuxRow, Vec<MemberRow>)
     .await?;
     let Some(row) = row else { return Ok(None) };
     let members: Vec<MemberRow> = sqlx::query_as(
-        "SELECT x.channel_id, c.name AS channel_name, x.pid_offset, x.service_id, x.port, x.output_id,
+        "SELECT x.channel_id, x.program, c.name AS channel_name, x.pid_offset, x.service_id, x.port, x.output_id,
                 x.routes, x.service_name, x.service_type, x.pmt_version
          FROM mpts_member x LEFT JOIN channel c ON c.id = x.channel_id
          WHERE x.mpts_mux_id = ? ORDER BY x.position",
@@ -498,7 +585,8 @@ fn view(st: &AppState, row: &MuxRow, members: &[MemberRow]) -> Value {
         "pat_version": row.pat_version,
         "sdt_version": row.sdt_version,
         "members": members.iter().map(|m| json!({
-            "channel_id": m.channel_id, "channel_name": m.channel_name, "service_id": m.service_id,
+            "channel_id": m.channel_id, "program": m.program(), "channel_name": m.channel_name,
+            "service_id": m.service_id,
             "pid_offset": m.pid_offset, "port": m.port, "output_id": m.output_id,
             "routes": m.routes(), "service_name": m.service_name, "service_type": m.service_type,
             "pmt_version": m.pmt_version,
@@ -523,7 +611,8 @@ fn process_config(row: &MuxRow, members: &[MemberRow]) -> Result<MptsConfig, Api
         members: members
             .iter()
             .map(|m| MptsMemberConfig {
-                channel_id: m.channel_id.clone(),
+                // chave do membro nas estatísticas (o 1seg do mesmo canal é outro membro)
+                channel_id: member_key(&m.channel_id, m.program()),
                 port: u16::try_from(m.port).unwrap_or(0),
                 pid_offset: u16::try_from(m.pid_offset).unwrap_or(0),
                 service_id: u16::try_from(m.service_id).unwrap_or(1),
@@ -605,8 +694,8 @@ pub async fn create(
 
     // saídas nos canais (a quente, se no ar); falhou uma, desfaz as anteriores
     let mut added: Vec<(String, String)> = Vec::new();
-    for ((_, cid, _), port) in plan.members.iter().zip(&ports) {
-        match add_feed(&st, &p, cid, feed_output(b.name.trim(), *port)?).await {
+    for (((_, cid, _), port), prog) in plan.members.iter().zip(&ports).zip(&plan.programs) {
+        match add_feed(&st, &p, cid, feed_output(b.name.trim(), *port, *prog)?).await {
             Ok(oid) => added.push((cid.clone(), oid)),
             Err(e) => {
                 for (c, o) in &added {
@@ -672,16 +761,22 @@ async fn insert_mux(
     .bind(i64::from(b.sdt_version))
     .execute(&mut *tx)
     .await?;
-    for (i, (((_, cid, m), port), (_, oid))) in
-        plan.members.iter().zip(ports).zip(added).enumerate()
+    for (i, ((((_, cid, m), port), (_, oid)), prog)) in plan
+        .members
+        .iter()
+        .zip(ports)
+        .zip(added)
+        .zip(&plan.programs)
+        .enumerate()
     {
         sqlx::query(
-            "INSERT INTO mpts_member (mpts_mux_id, channel_id, position, pid_offset, service_id, port, output_id,
-                                      routes, service_name, service_type, pmt_version)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            "INSERT INTO mpts_member (mpts_mux_id, channel_id, program, position, pid_offset, service_id, port,
+                                      output_id, routes, service_name, service_type, pmt_version)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         )
         .bind(&id)
         .bind(cid)
+        .bind(program_name(*prog))
         .bind(i64::try_from(i).unwrap_or(0))
         .bind(i64::from(m.pid_offset))
         .bind(i64::from(m.service_id))
@@ -756,7 +851,7 @@ async fn replan(
         && ms
             .iter()
             .zip(current)
-            .all(|(a, m)| a.channel_id == m.channel_id);
+            .all(|(a, m)| a.channel_id == m.channel_id && program_name(a.program) == m.program);
     if !same {
         return Err(ApiError::field(
             "members",
@@ -772,11 +867,11 @@ async fn update_members(
     id: &str,
     np: &Plan,
 ) -> Result<(), sqlx::Error> {
-    for (_, cid, m) in &np.members {
+    for ((_, cid, m), prog) in np.members.iter().zip(&np.programs) {
         sqlx::query(
             "UPDATE mpts_member SET pid_offset = ?, service_id = ?, routes = ?, service_name = ?,
                  service_type = ?, pmt_version = ?
-             WHERE mpts_mux_id = ? AND channel_id = ?",
+             WHERE mpts_mux_id = ? AND channel_id = ? AND program = ?",
         )
         .bind(i64::from(m.pid_offset))
         .bind(i64::from(m.service_id))
@@ -786,6 +881,7 @@ async fn update_members(
         .bind(m.pmt_version.map(i64::from))
         .bind(id)
         .bind(cid)
+        .bind(program_name(*prog))
         .execute(&mut **tx)
         .await?;
     }
@@ -817,7 +913,8 @@ pub async fn patch(
     if let Some(r) = b.mux_rate_kbps {
         let mut sum = 0;
         for m in &members {
-            sum += find(&st, &m.channel_id).await?.spec.config.ts.mux_rate_kbps;
+            let spec = find(&st, &m.channel_id).await?.spec;
+            sum += program_spec(&spec, m.program()).map_or(0, |s| s.config.ts.mux_rate_kbps);
         }
         if !(1000..=200_000).contains(&r) || sum > r {
             return Err(ApiError::field(
@@ -1061,16 +1158,22 @@ pub async fn preview(
     // os PIDs de cada canal saem sempre: é deles que o painel monta a tabela
     let mut channels = Vec::new();
     for m in &b.members {
-        if let Ok(r) = find(&st, &m.channel_id).await {
-            let pids: Vec<Value> = labeled_pids(&r.spec)
-                .into_iter()
-                .map(|(pid, label, tag)| json!({"label": label, "pid": pid, "component_tag": tag}))
-                .collect();
-            channels.push(json!({"channel_id": r.id, "name": r.spec.name,
-                                 "service_id": r.spec.config.ts.service_id,
-                                 "pcr_with_video": r.spec.config.ts.pcr_pid == r.spec.config.ts.video_pid,
-                                 "pids": pids}));
-        }
+        let Ok(r) = find(&st, &m.channel_id).await else {
+            continue;
+        };
+        let Some(spec) = program_spec(&r.spec, m.program) else {
+            continue;
+        };
+        let pids: Vec<Value> = labeled_pids(&spec)
+            .into_iter()
+            .map(|(pid, label, tag)| json!({"label": label, "pid": pid, "component_tag": tag}))
+            .collect();
+        channels.push(
+            json!({"channel_id": r.id, "program": m.program, "name": spec.name,
+                             "service_id": spec.config.ts.service_id,
+                             "pcr_with_video": spec.config.ts.pcr_pid == spec.config.ts.video_pid,
+                             "pids": pids}),
+        );
     }
     let plan = match plan(&st, &b.members, b.mux_id.as_deref(), true).await {
         Ok(plan) => plan,
@@ -1085,7 +1188,8 @@ pub async fn preview(
     let services: Vec<Value> = plan
         .members
         .iter()
-        .map(|(spec, cid, m)| {
+        .zip(&plan.programs)
+        .map(|((spec, cid, m), prog)| {
             let ts = &spec.config.ts;
             let streams: Vec<Value> = labeled_pids(spec)
                 .into_iter()
@@ -1105,7 +1209,7 @@ pub async fn preview(
                 })
                 .collect();
             json!({
-                "channel_id": cid, "channel": spec.name, "service_id": m.service_id,
+                "channel_id": cid, "program": prog, "channel": spec.name, "service_id": m.service_id,
                 "service_name": m.service_name, "service_type": m.service_type,
                 "pmt_pid": m.map_pmt(ts.pmt_pid), "pcr_pid": m.map(ts.pcr_pid),
                 "streams": streams,

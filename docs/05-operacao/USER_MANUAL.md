@@ -123,6 +123,15 @@ canal, com **Aplicar agora**.
     PCR fora da tabela) aparece em vermelho antes de salvar.
   - **Editar tabelas** muda um MPTS que já existe. No ar, ele reinicia com a tabela nova
     (alguns segundos sem sinal).
+- **Programa 1seg (PIP):** no editor do canal, aba **1seg (PIP)**, marque **Gerar o
+  programa 1seg (PIP) desta entrada**. Ele já vem como a tabela da Hitachi: 320×180,
+  vídeo 289 kbit/s, HE-AAC v2 32 kbit/s, Service ID do principal com o tipo 1seg (8224 →
+  8248), PMT 8136 (0x1FC8), vídeo 641 (0x0281), PCR 512 (0x0200), áudio 643 (0x0283) e,
+  se o principal tem legenda ABNT, legenda 530 (0x0212). A legenda é a mesma do principal
+  (do sinal ou a automática). Reinicie o canal para aplicar. Para levar o 1seg:
+  - numa saída SRT, UDP ou RTP do canal, escolha **Programa → 1seg (PIP)**;
+  - no **MPTS**, o canal aparece duas vezes na lista: marque o nome do canal e
+    **— 1seg (PIP)**. O 1seg entra com tipo de serviço Dados (1SEG).
 - Menu **Re-mux BTS** (Engenharia): leva o sinal do mux da emissora para uma retransmissora
   em outro canal. Informe a **Entrada** (IP e porta do BTS que o mux envia), a **Saída** (IP e
   porta do destino, com ou sem RTP) e, em **Novo canal**, só o que muda: canal físico (a

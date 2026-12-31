@@ -283,6 +283,25 @@ pub enum OutputKind {
 /// Campos de saída que a API acrescenta na leitura e ignora na escrita.
 pub const READ_ONLY_OUTPUT_FIELDS: &[&str] = &["url", "status"];
 
+/// Qual TS do canal a saída leva.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TsProgram {
+    /// O programa principal.
+    #[default]
+    Main,
+    /// O programa 1seg (PIP) do canal (`config.oneseg`).
+    Oneseg,
+}
+
+impl TsProgram {
+    /// `true` no principal (para não gravar o padrão).
+    #[must_use]
+    pub fn is_main(&self) -> bool {
+        *self == Self::Main
+    }
+}
+
 /// Saída do canal.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Output {
@@ -293,6 +312,9 @@ pub struct Output {
     pub name: String,
     /// Ligada.
     pub enabled: bool,
+    /// TS que a saída leva (só nas saídas de TS: SRT, UDP e RTP).
+    #[serde(default, skip_serializing_if = "TsProgram::is_main")]
+    pub program: TsProgram,
     /// Tipo e parâmetros.
     #[serde(flatten)]
     pub kind: OutputKind,
@@ -310,6 +332,8 @@ impl<'de> Deserialize<'de> for Output {
             name: String,
             #[serde(default = "yes")]
             enabled: bool,
+            #[serde(default)]
+            program: TsProgram,
         }
 
         let mut map = serde_json::Map::deserialize(d)?;
@@ -330,7 +354,7 @@ impl<'de> Deserialize<'de> for Output {
             _ => &[],
         };
         if let Some(extra) = map.keys().find(|k| {
-            !["id", "name", "enabled", "kind"].contains(&k.as_str())
+            !["id", "name", "enabled", "kind", "program"].contains(&k.as_str())
                 && !allowed.contains(&k.as_str())
         }) {
             return Err(D::Error::custom(format!(
@@ -339,7 +363,7 @@ impl<'de> Deserialize<'de> for Output {
         }
         let head: Head = serde_json::from_value(serde_json::Value::Object(map.clone()))
             .map_err(D::Error::custom)?;
-        for k in ["id", "name", "enabled"] {
+        for k in ["id", "name", "enabled", "program"] {
             map.remove(k);
         }
         let kind: OutputKind =
@@ -348,6 +372,7 @@ impl<'de> Deserialize<'de> for Output {
             id: head.id,
             name: head.name,
             enabled: head.enabled,
+            program: head.program,
             kind,
         })
     }

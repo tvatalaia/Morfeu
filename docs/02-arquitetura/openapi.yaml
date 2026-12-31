@@ -1378,6 +1378,31 @@ components:
           maximum: 255
           description: 0x30 (48) no full-seg, 0x87 (135) no 1SEG; define a tela da legenda.
 
+    OneSegConfig:
+      type: object
+      description: >-
+        Programa 1seg (PIP) tirado da mesma entrada, num TS próprio (como o "PIP Transport
+        Stream" do Kyrion): vídeo H.264 baseline progressivo na taxa de quadros do principal,
+        um áudio estéreo e a mesma legenda (ABNT no perfil ISDB-Tb), com PMT e PIDs próprios.
+      required: [video_bitrate_kbps, audio_bitrate_kbps, service_id, pmt_pid, video_pid, audio_pid, mux_rate_kbps]
+      additionalProperties: false
+      properties:
+        width: {type: integer, minimum: 96, maximum: 320, default: 320}
+        height: {type: integer, minimum: 64, maximum: 240, default: 180}
+        video_bitrate_kbps: {type: integer, minimum: 64, maximum: 1000}
+        gop_frames: {type: integer, minimum: 1, maximum: 300, default: 30}
+        audio_track: {type: integer, minimum: 0, default: 0, description: Faixa do principal de onde vem o áudio}
+        audio_codec: {type: string, enum: [he_aac_v2, he_aac_v1, aac_lc], default: he_aac_v2}
+        audio_bitrate_kbps: {type: integer, minimum: 16, maximum: 128}
+        service_id: {type: integer, minimum: 1, maximum: 65535}
+        service_name: {type: string, maxLength: 64}
+        pmt_pid: {type: integer, minimum: 32, maximum: 8190, description: 'ISDB-Tb: 8136 (0x1FC8) a 8143'}
+        video_pid: {type: integer, minimum: 32, maximum: 8190}
+        pcr_pid: {type: integer, minimum: 32, maximum: 8190, description: Sem ele o PCR vai no vídeo}
+        audio_pid: {type: integer, minimum: 32, maximum: 8190}
+        caption_pid: {type: integer, minimum: 32, maximum: 8190}
+        mux_rate_kbps: {type: integer, minimum: 100, maximum: 100000}
+
     ChannelConfig:
       type: object
       properties:
@@ -1387,6 +1412,7 @@ components:
           maxItems: 8
           items: {$ref: '#/components/schemas/AudioTrack'}
         ts: {$ref: '#/components/schemas/TsConfig'}
+        oneseg: {$ref: '#/components/schemas/OneSegConfig'}
         scte:
           type: object
           properties:
@@ -1457,6 +1483,7 @@ components:
         kind: {type: string, enum: [srt, udp, rtp, hls, sdi]}
         name: {type: string, maxLength: 64}
         enabled: {type: boolean, default: true}
+        program: {type: string, enum: [main, oneseg], default: main, description: 'Programa do canal: o principal ou o 1seg (PIP)'}
         srt:
           type: object
           properties:
@@ -1573,6 +1600,7 @@ components:
         protected: {type: boolean}
         bitrate_kbps: {type: number}
         active_alarms: {type: integer}
+        oneseg: {type: boolean, description: O canal gera o programa 1seg}
         output_urls:
           type: array
           items: {type: string}
@@ -1996,9 +2024,10 @@ components:
           type: array
           items:
             type: object
-            required: [channel_id, service_id, pid_offset, service_type]
+            required: [channel_id, program, service_id, pid_offset, service_type]
             properties:
               channel_id: {type: string}
+              program: {type: string, enum: [main, oneseg], default: main, description: 'Programa do canal: o principal ou o 1seg (PIP)'}
               channel_name: {type: [string, 'null']}
               service_id: {type: integer}
               pid_offset: {type: integer}
@@ -2026,7 +2055,7 @@ components:
                   items:
                     type: object
                     properties:
-                      channel_id: {type: string}
+                      channel_id: {type: string, description: 'Id do canal; no 1seg, <id>:oneseg'}
                       in_kbps: {type: number}
                       receiving: {type: boolean}
         version: {type: integer}
@@ -2046,6 +2075,7 @@ components:
       additionalProperties: false
       properties:
         channel_id: {type: string}
+        program: {type: string, enum: [main, oneseg], default: main, description: 'Programa do canal: o principal ou o 1seg (PIP)'}
         service_id: {type: integer}
         pid_offset: {type: integer}
         routes:
@@ -2068,9 +2098,10 @@ components:
           type: array
           items:
             type: object
-            required: [channel_id, name, service_id, pcr_with_video, pids]
+            required: [channel_id, program, name, service_id, pcr_with_video, pids]
             properties:
               channel_id: {type: string}
+              program: {type: string, enum: [main, oneseg], default: main, description: 'Programa do canal: o principal ou o 1seg (PIP)'}
               name: {type: string}
               service_id: {type: integer}
               pcr_with_video: {type: boolean}
@@ -2087,9 +2118,10 @@ components:
           type: array
           items:
             type: object
-            required: [channel_id, channel, service_id, service_type, streams]
+            required: [channel_id, program, channel, service_id, service_type, streams]
             properties:
               channel_id: {type: string}
+              program: {type: string, enum: [main, oneseg], default: main, description: 'Programa do canal: o principal ou o 1seg (PIP)'}
               channel: {type: string}
               service_id: {type: integer}
               service_name: {type: [string, 'null']}

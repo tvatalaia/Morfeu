@@ -183,3 +183,42 @@ describe("MPTS → tabela de PIDs", () => {
     });
   });
 });
+
+describe("MPTS → 1seg do canal", () => {
+  it("o canal com 1seg aparece duas vezes e cada membro leva o programa", async () => {
+    const calls = mockApi((m, p) => {
+      if (p === "muxes" && m === "GET") return { json: { items: [] } };
+      if (p === "channels" && m === "GET")
+        return {
+          json: {
+            items: [
+              { id: "hd", name: "TV Atalaia HD", type: "encoder", state: "on_air", oneseg: true },
+              { id: "sd", name: "Reserva", type: "encoder", state: "stopped" },
+            ],
+          },
+        };
+      if (p === "muxes/preview") return { json: { ok: true, channels: [], services: [] } };
+      if (p === "muxes" && m === "POST") return { status: 201, json: { id: "m2" } };
+      return undefined;
+    });
+    renderAt(<Mpts />, { perms: ["preset.write", "channel.read"] });
+    fireEvent.click(await screen.findByRole("button", { name: "Novo MPTS" }));
+    fireEvent.click(await screen.findByLabelText("TV Atalaia HD"));
+    fireEvent.click(screen.getByLabelText("TV Atalaia HD — 1seg (PIP)"));
+    // canal sem 1seg: uma opção só
+    expect(screen.queryByLabelText("Reserva — 1seg (PIP)")).toBeNull();
+    expect(await screen.findByText("2. TV Atalaia HD (1seg)")).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText("Nome"), { target: { value: "Para o ISMUX" } });
+    fireEvent.click(screen.getByRole("button", { name: "Criar MPTS" }));
+    await waitFor(() =>
+      expect(calls.some((c) => c.method === "POST" && c.path === "muxes")).toBe(true),
+    );
+    const body = calls.find((c) => c.method === "POST" && c.path === "muxes")!.body as {
+      members: { channel_id: string; program: string; service_type: number }[];
+    };
+    expect(body.members).toEqual([
+      expect.objectContaining({ channel_id: "hd", program: "main", service_type: 1 }),
+      expect.objectContaining({ channel_id: "hd", program: "oneseg", service_type: 192 }),
+    ]);
+  });
+});

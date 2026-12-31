@@ -19,6 +19,7 @@ pub mod disk;
 pub mod edge;
 pub mod ipc;
 pub mod mpts;
+pub mod oneseg;
 pub mod outputs;
 pub mod pipeline;
 pub mod remux;

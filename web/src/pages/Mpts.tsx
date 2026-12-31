@@ -17,6 +17,7 @@ import {
   draftsFrom,
   emptyMember,
   fillRows,
+  memberKey,
   ONE_SEG,
   tablesIn,
   toMemberIn,
@@ -31,6 +32,7 @@ import "./editor.css";
 
 interface Proposal {
   channel_id: string;
+  program?: "main" | "oneseg";
   channel: string;
   service_id: number;
   original_service_id: number;
@@ -145,7 +147,7 @@ function MemberCard({
         <label className="check">
           <input
             type="radio"
-            name={`mode-${m.channel_id}`}
+            name={`mode-${memberKey(m)}`}
             checked={m.mode === "offset"}
             onChange={() => set({ mode: "offset" })}
           />
@@ -154,7 +156,7 @@ function MemberCard({
         <label className="check">
           <input
             type="radio"
-            name={`mode-${m.channel_id}`}
+            name={`mode-${memberKey(m)}`}
             checked={m.mode === "table"}
             onChange={() => set({ mode: "table" })}
           />
@@ -236,7 +238,7 @@ function PreviewBox({ preview }: { preview: Preview | null }) {
     <section className="block" aria-label="Prévia da tabela">
       <h3>Como vai sair</h3>
       {preview.services?.map((s) => (
-        <div key={s.channel_id} className="mux-preview">
+        <div key={memberKey(s)} className="mux-preview">
           <p>
             <strong>
               {s.service_name ?? s.channel} · Service ID {s.service_id}
@@ -329,7 +331,7 @@ function MuxForm({ editing, onDone }: { editing?: MuxView; onDone: () => void })
     setErr(null);
     setOther(null);
     const ms = members.map((m) => {
-      const p = proposal?.find((x) => x.channel_id === m.channel_id);
+      const p = proposal?.find((x) => memberKey(x) === memberKey(m));
       const base = toMemberIn(m);
       return p && !base.routes
         ? { ...base, service_id: base.service_id ?? p.service_id, pid_offset: p.pid_offset }
@@ -357,11 +359,17 @@ function MuxForm({ editing, onDone }: { editing?: MuxView; onDone: () => void })
   };
 
   const eligible = (channels.data?.items ?? []).filter((c) => c.type !== "decoder");
-  const nameOf = (id: string) =>
-    chInfo.find((c) => c.channel_id === id)?.name ??
-    eligible.find((c) => c.id === id)?.name ??
-    editing?.members.find((m) => m.channel_id === id)?.channel_name ??
-    id;
+  const nameOf = (m: { channel_id: string; program?: "main" | "oneseg" }) => {
+    const id = m.channel_id;
+    const base =
+      eligible.find((c) => c.id === id)?.name ??
+      editing?.members.find((x) => x.channel_id === id)?.channel_name ??
+      id;
+    return (
+      chInfo.find((c) => memberKey(c) === memberKey(m))?.name ??
+      (m.program === "oneseg" ? `${base} (1seg)` : base)
+    );
+  };
   const tableField = (k: keyof TablesDraft, label: string, hint?: string) => (
     <Field label={label} hint={hint} error={err?.fieldMessage(k)}>
       {(id, invalid) => (
@@ -463,7 +471,7 @@ function MuxForm({ editing, onDone }: { editing?: MuxView; onDone: () => void })
             </p>
             <div className="form-grid">
               {members.map((m, i) => (
-                <Field key={m.channel_id} label={nameOf(m.channel_id)}>
+                <Field key={memberKey(m)} label={nameOf(m)}>
                   {(id) => (
                     <select
                       id={id}
@@ -502,32 +510,37 @@ function MuxForm({ editing, onDone }: { editing?: MuxView; onDone: () => void })
           {eligible.length === 0 && (
             <p className="muted">Nenhum encoder ou transcoder cadastrado.</p>
           )}
-          {eligible.map((c) => (
-            <label key={c.id} className="check">
-              <input
-                type="checkbox"
-                checked={members.some((m) => m.channel_id === c.id)}
-                onChange={(e) => {
-                  setProposal(null);
-                  setMembers(
-                    e.target.checked
-                      ? [...members, emptyMember(c.id)]
-                      : members.filter((m) => m.channel_id !== c.id),
-                  );
-                }}
-              />
-              {c.name}
-            </label>
-          ))}
+          {eligible.flatMap((c) =>
+            (c.oneseg ? (["main", "oneseg"] as const) : (["main"] as const)).map((prog) => {
+              const key = memberKey({ channel_id: c.id, program: prog });
+              return (
+                <label key={key} className="check">
+                  <input
+                    type="checkbox"
+                    checked={members.some((m) => memberKey(m) === key)}
+                    onChange={(e) => {
+                      setProposal(null);
+                      setMembers(
+                        e.target.checked
+                          ? [...members, emptyMember(c.id, prog)]
+                          : members.filter((m) => memberKey(m) !== key),
+                      );
+                    }}
+                  />
+                  {prog === "oneseg" ? `${c.name} — 1seg (PIP)` : c.name}
+                </label>
+              );
+            }),
+          )}
         </fieldset>
       )}
 
       {members.map((m, i) => (
         <MemberCard
-          key={m.channel_id}
+          key={memberKey(m)}
           m={m}
           index={i}
-          name={nameOf(m.channel_id)}
+          name={nameOf(m)}
           onChange={(nm) => {
             setProposal(null);
             setMembers(members.map((x, k) => (k === i ? nm : x)));
@@ -553,7 +566,7 @@ function MuxForm({ editing, onDone }: { editing?: MuxView; onDone: () => void })
               </thead>
               <tbody>
                 {proposal.map((p) => (
-                  <tr key={p.channel_id}>
+                  <tr key={memberKey(p)}>
                     <td>{p.channel}</td>
                     <td className="num">
                       {p.original_service_id === p.service_id
@@ -700,12 +713,13 @@ export default function Mpts() {
                   </thead>
                   <tbody>
                     {m.members.map((mb) => {
-                      const s = stats.get(mb.channel_id);
+                      const s = stats.get(memberKey(mb));
                       return (
-                        <tr key={mb.channel_id}>
+                        <tr key={memberKey(mb)}>
                           <td>
                             <Link to={`/canais/${mb.channel_id}`}>
                               {mb.channel_name ?? mb.channel_id}
+                              {mb.program === "oneseg" ? " (1seg)" : ""}
                             </Link>
                           </td>
                           <td>{mb.service_name ?? <span className="muted">—</span>}</td>

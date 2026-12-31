@@ -10,12 +10,12 @@ use std::net::IpAddr;
 use serde::Serialize;
 
 use morfeu_proto::config::{
-    AudioCodec, AudioTrack, ChannelConfig, ChannelType, EncoderChoice, LatencyMode, RateControl,
-    Rational, Scan, TsConfig, VideoCodec, VideoConfig, VideoProfile,
+    AudioCodec, AudioTrack, ChannelConfig, ChannelType, EncoderChoice, LatencyMode, OneSegConfig,
+    RateControl, Rational, Scan, TsConfig, VideoCodec, VideoConfig, VideoProfile,
 };
 use morfeu_proto::io::{
     BissMode, BissSettings, ChannelSpec, HlsSettings, Input, OutputKind, SdiOutputSettings,
-    SrtMode, SrtSettings, UdpSettings, MAX_OUTPUTS_PER_CHANNEL,
+    SrtMode, SrtSettings, TsProgram, UdpSettings, MAX_OUTPUTS_PER_CHANNEL,
 };
 
 /// Menor PID utilizável (0x0000–0x001F são reservados, ISO/IEC 13818-1 e ETSI EN 300 468).
@@ -177,6 +177,13 @@ pub fn validate_channel(spec: &ChannelSpec) -> Report {
     validate_input(&mut r, spec);
     validate_config(&mut r, &spec.config);
     validate_outputs(&mut r, spec);
+    if spec.config.oneseg.is_some() && spec.channel_type == ChannelType::Decoder {
+        r.error(
+            "oneseg",
+            "INCOMPATIBLE",
+            "O programa 1seg é para canais encoder e transcoder",
+        );
+    }
     r
 }
 
@@ -192,6 +199,9 @@ fn validate_config(r: &mut Report, cfg: &ChannelConfig) {
     validate_video(r, &cfg.video);
     validate_audio(r, &cfg.audio);
     validate_ts(r, cfg);
+    if let Some(o) = &cfg.oneseg {
+        validate_oneseg(r, cfg, o);
+    }
 
     if cfg.captions.webvtt && !cfg.captions.passthrough_608_708 {
         r.error(
@@ -640,6 +650,128 @@ fn validate_ts(r: &mut Report, cfg: &ChannelConfig) {
     validate_mux_rate(r, cfg);
 }
 
+/// Programa 1seg (PIP): tamanho, taxas, áudio e PIDs (próprios e sem repetir os do
+/// principal, para o MPTS juntar os dois sem remapear).
+#[allow(clippy::too_many_lines)]
+fn validate_oneseg(r: &mut Report, cfg: &ChannelConfig, o: &OneSegConfig) {
+    r.range("oneseg.width", o.width, 96, 320, "Largura do 1seg");
+    r.range("oneseg.height", o.height, 64, 240, "Altura do 1seg");
+    for (f, v) in [("oneseg.width", o.width), ("oneseg.height", o.height)] {
+        if v % 2 != 0 {
+            r.error(f, "INVALID_VALUE", "Use um número par");
+        }
+    }
+    r.range(
+        "oneseg.video_bitrate_kbps",
+        o.video_bitrate_kbps,
+        64,
+        1000,
+        "Vídeo do 1seg",
+    );
+    r.range("oneseg.gop_frames", o.gop_frames, 1, 300, "GOP do 1seg");
+    r.range(
+        "oneseg.audio_bitrate_kbps",
+        o.audio_bitrate_kbps,
+        16,
+        128,
+        "Áudio do 1seg",
+    );
+    if !matches!(
+        o.audio_codec,
+        AudioCodec::HeAacV2 | AudioCodec::HeAacV1 | AudioCodec::AacLc
+    ) {
+        r.error(
+            "oneseg.audio_codec",
+            "INVALID_VALUE",
+            "No 1seg o áudio é AAC (HE-AAC v2, v1 ou LC)",
+        );
+    }
+    if o.audio_track >= cfg.audio.len() {
+        r.error(
+            "oneseg.audio_track",
+            "INVALID_VALUE",
+            "Escolha uma das faixas de áudio do canal",
+        );
+    }
+    if o.service_id == 0 {
+        r.error(
+            "oneseg.service_id",
+            "OUT_OF_RANGE",
+            "O Service ID começa em 1",
+        );
+    } else if o.service_id == cfg.ts.service_id {
+        r.error(
+            "oneseg.service_id",
+            "DUPLICATE",
+            "O 1seg precisa de um Service ID diferente do principal",
+        );
+    }
+    if o.service_name.chars().count() > 64 {
+        r.error("oneseg.service_name", "TOO_LONG", "Até 64 caracteres");
+    }
+    // PIDs do principal: o 1seg não repete nenhum
+    let mut owner: HashMap<u16, String> = HashMap::new();
+    owner.insert(cfg.ts.pmt_pid, "ts.pmt_pid".into());
+    owner.insert(cfg.ts.video_pid, "ts.video_pid".into());
+    owner.insert(cfg.ts.pcr_pid, "ts.pcr_pid".into());
+    for (i, a) in cfg.audio.iter().enumerate() {
+        owner.insert(a.pid, format!("audio[{i}].pid"));
+    }
+    for p in cfg.ts.scte35_pid.iter().chain(cfg.ts.caption_pid.iter()) {
+        owner.insert(*p, "PID do principal".into());
+    }
+    let mut pids = vec![
+        ("oneseg.pmt_pid", o.pmt_pid),
+        ("oneseg.video_pid", o.video_pid),
+        ("oneseg.audio_pid", o.audio_pid),
+    ];
+    if let Some(p) = o.caption_pid {
+        pids.push(("oneseg.caption_pid", p));
+    }
+    if let Some(p) = o.pcr_pid.filter(|p| *p != o.video_pid) {
+        pids.push(("oneseg.pcr_pid", p));
+    }
+    for (field, pid) in pids {
+        if !(PID_MIN..=PID_MAX).contains(&pid) {
+            r.error(
+                field,
+                "RESERVED_PID",
+                format!("PID {pid} é reservado; use de {PID_MIN} a {PID_MAX}"),
+            );
+        } else if let Some(other) = owner.get(&pid) {
+            r.error(
+                field,
+                "DUPLICATE_PID",
+                format!("PID {pid} já usado por {}", short_name(other)),
+            );
+        } else {
+            owner.insert(pid, field.into());
+        }
+    }
+    if o.caption_pid.is_some() && cfg.ts.isdb_tb && !cfg.captions_in_video() {
+        r.error(
+            "oneseg.caption_pid",
+            "NEEDS_CC",
+            "A legenda do 1seg sai do CC do vídeo: ligue o repasse de CEA-608/708 ou a legenda automática",
+        );
+    }
+    let content = f64::from(o.video_bitrate_kbps + o.audio_bitrate_kbps);
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    let min = (content * (1.0 + MUX_HEADROOM)).ceil() as u32 + MUX_TABLES_KBPS;
+    if o.mux_rate_kbps < min || o.mux_rate_kbps > MUX_MAX_KBPS {
+        r.push(FieldIssue {
+            field: "oneseg.mux_rate_kbps".into(),
+            code: "MUX_RATE_INSUFFICIENT",
+            message: format!(
+                "Taxa do TS do 1seg: mínimo {min} kbit/s (vídeo, áudio, folga e tabelas)"
+            ),
+            min: Some(f64::from(min)),
+            max: Some(f64::from(MUX_MAX_KBPS)),
+            severity: Severity::Error,
+        });
+    }
+}
+
 /// Taxa do mux (ADR-006).
 fn validate_mux_rate(r: &mut Report, cfg: &ChannelConfig) {
     let ts = &cfg.ts;
@@ -763,6 +895,27 @@ fn validate_outputs(r: &mut Report, spec: &ChannelSpec) {
 
     for (i, o) in outs.iter().enumerate() {
         let base = format!("outputs[{i}]");
+        if o.program == TsProgram::Oneseg {
+            if spec.config.oneseg.is_none() {
+                r.error(
+                    format!("{base}.program"),
+                    "INVALID_VALUE",
+                    "Ligue o programa 1seg do canal (aba 1seg) para usar nesta saída",
+                );
+            }
+            if !matches!(
+                o.kind,
+                OutputKind::Srt { biss: None, .. }
+                    | OutputKind::Udp { biss: None, .. }
+                    | OutputKind::Rtp { biss: None, .. }
+            ) {
+                r.error(
+                    format!("{base}.program"),
+                    "INCOMPATIBLE",
+                    "O 1seg sai só em SRT, UDP ou RTP, sem BISS",
+                );
+            }
+        }
         let n = o.name.trim();
         if n.is_empty() {
             r.error(
@@ -1149,11 +1302,11 @@ fn validate_isdb(r: &mut Report, cfg: &ChannelConfig) {
     if !ts.isdb_tb {
         return; // sem o perfil as tags não vão para a PMT; ficam guardadas para quando ligar
     }
-    if ts.caption_pid.is_some() && !cfg.captions.passthrough_608_708 {
+    if ts.caption_pid.is_some() && !cfg.captions_in_video() {
         r.error(
             "ts.caption_pid",
             "NEEDS_CC",
-            "A legenda ABNT é gerada do CC que chega na entrada: ligue o repasse de CEA-608/708",
+            "A legenda ABNT é gerada do CC do vídeo: ligue o repasse de CEA-608/708 ou a legenda automática",
         );
     }
     let mut seen: HashMap<u8, String> = HashMap::new();

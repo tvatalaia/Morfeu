@@ -40,6 +40,7 @@ fn decoder() -> ChannelSpec {
         biss: None,
     };
     s.outputs = vec![Output {
+        program: morfeu_proto::io::TsProgram::Main,
         id: None,
         name: "Switcher".into(),
         enabled: true,
@@ -64,6 +65,7 @@ fn srt(mode: SrtMode, address: &str) -> SrtSettings {
 
 fn output(kind: OutputKind) -> Output {
     Output {
+        program: morfeu_proto::io::TsProgram::Main,
         id: None,
         name: "Saída".into(),
         enabled: true,
@@ -841,6 +843,7 @@ fn relatorio_serializa_no_formato_da_api() {
 fn saidas_sdi_do_decoder_no_mesmo_formato() {
     let mut d = decoder();
     d.outputs.push(Output {
+        program: morfeu_proto::io::TsProgram::Main,
         id: None,
         name: "Monitor".into(),
         enabled: true,
@@ -920,4 +923,49 @@ fn legenda_abnt_precisa_do_cc_de_entrada_e_de_pid_e_tag_livres() {
     s.config.ts.isdb_tb = false;
     s.config.captions.passthrough_608_708 = false;
     assert_ok(&validate_channel(&s));
+}
+
+fn oneseg() -> morfeu_proto::config::OneSegConfig {
+    serde_json::from_value(serde_json::json!({
+        "video_bitrate_kbps": 289, "audio_bitrate_kbps": 32, "service_id": 8248,
+        "pmt_pid": 8136, "video_pid": 641, "pcr_pid": 512, "audio_pid": 643,
+        "caption_pid": 530, "mux_rate_kbps": 2000
+    }))
+    .unwrap()
+}
+
+#[test]
+fn programa_1seg_de_referencia_e_valido_e_a_saida_pode_escolher() {
+    let mut s = encoder();
+    s.config.oneseg = Some(oneseg());
+    s.config.captions.passthrough_608_708 = true;
+    s.outputs[0].program = morfeu_proto::io::TsProgram::Oneseg;
+    assert_ok(&validate_channel(&s));
+}
+
+#[test]
+fn programa_1seg_recusa_pid_do_principal_taxa_curta_e_faixa_inexistente() {
+    let mut s = encoder();
+    let mut o = oneseg();
+    o.video_pid = s.config.ts.video_pid;
+    o.mux_rate_kbps = 300;
+    o.audio_track = 5;
+    o.service_id = s.config.ts.service_id;
+    s.config.oneseg = Some(o);
+    let r = validate_channel(&s);
+    assert_has(&r, "oneseg.video_pid", "DUPLICATE_PID");
+    assert_has(&r, "oneseg.mux_rate_kbps", "MUX_RATE_INSUFFICIENT");
+    assert_has(&r, "oneseg.audio_track", "INVALID_VALUE");
+    assert_has(&r, "oneseg.service_id", "DUPLICATE");
+}
+
+#[test]
+fn saida_do_1seg_sem_programa_ou_em_hls_e_recusada() {
+    let mut s = encoder();
+    s.outputs[0].program = morfeu_proto::io::TsProgram::Oneseg;
+    assert_has(&validate_channel(&s), "outputs[0].program", "INVALID_VALUE");
+    s.config.oneseg = Some(oneseg());
+    s.outputs = vec![output(hls(&[(640, 360, 800)]))];
+    s.outputs[0].program = morfeu_proto::io::TsProgram::Oneseg;
+    assert_has(&validate_channel(&s), "outputs[0].program", "INCOMPATIBLE");
 }

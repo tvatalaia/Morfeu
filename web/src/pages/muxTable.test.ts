@@ -5,6 +5,7 @@ import {
   channelFromService,
   emptyMember,
   fillRows,
+  memberKey,
   mergeSaved,
   rowsFor,
   tablesIn,
@@ -15,6 +16,7 @@ import {
 
 const ch = (id: string, sid: number, pcrWithVideo = true): PreviewChannel => ({
   channel_id: id,
+  program: "main",
   name: id.toUpperCase(),
   service_id: sid,
   pcr_with_video: pcrWithVideo,
@@ -75,6 +77,7 @@ describe("tabela de PIDs do MPTS", () => {
     m.service_name = "  TV Atalaia HD ";
     expect(toMemberIn(m)).toEqual({
       channel_id: "hd",
+      program: "main",
       service_type: 1,
       service_id: 8224,
       service_name: "TV Atalaia HD",
@@ -85,7 +88,19 @@ describe("tabela de PIDs do MPTS", () => {
       ],
     });
     // no deslocamento automático, sem rotas e sem deslocamento: o servidor propõe
-    expect(toMemberIn(emptyMember("x"))).toEqual({ channel_id: "x", service_type: 1 });
+    expect(toMemberIn(emptyMember("x"))).toEqual({
+      channel_id: "x",
+      program: "main",
+      service_type: 1,
+    });
+    // o 1seg do mesmo canal: outro membro, tipo dados por padrão
+    expect(toMemberIn(emptyMember("x", "oneseg"))).toEqual({
+      channel_id: "x",
+      program: "oneseg",
+      service_type: 192,
+    });
+    expect(memberKey(emptyMember("x", "oneseg"))).toBe("x:oneseg");
+    expect(memberKey(emptyMember("x"))).toBe("x");
   });
 
   it("rotas gravadas: o que não está nelas aparece desmarcado", () => {

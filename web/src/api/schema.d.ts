@@ -2363,10 +2363,42 @@ export interface components {
             /** @description 0x30 (48) no full-seg, 0x87 (135) no 1SEG; define a tela da legenda. */
             caption_component_tag?: number;
         };
+        /** @description Programa 1seg (PIP) tirado da mesma entrada, num TS próprio (como o "PIP Transport Stream" do Kyrion): vídeo H.264 baseline progressivo na taxa de quadros do principal, um áudio estéreo e a mesma legenda (ABNT no perfil ISDB-Tb), com PMT e PIDs próprios. */
+        OneSegConfig: {
+            /** @default 320 */
+            width: number;
+            /** @default 180 */
+            height: number;
+            video_bitrate_kbps: number;
+            /** @default 30 */
+            gop_frames: number;
+            /**
+             * @description Faixa do principal de onde vem o áudio
+             * @default 0
+             */
+            audio_track: number;
+            /**
+             * @default he_aac_v2
+             * @enum {string}
+             */
+            audio_codec: "he_aac_v2" | "he_aac_v1" | "aac_lc";
+            audio_bitrate_kbps: number;
+            service_id: number;
+            service_name?: string;
+            /** @description ISDB-Tb: 8136 (0x1FC8) a 8143 */
+            pmt_pid: number;
+            video_pid: number;
+            /** @description Sem ele o PCR vai no vídeo */
+            pcr_pid?: number;
+            audio_pid: number;
+            caption_pid?: number;
+            mux_rate_kbps: number;
+        };
         ChannelConfig: {
             video?: components["schemas"]["VideoConfig"];
             audio?: components["schemas"]["AudioTrack"][];
             ts?: components["schemas"]["TsConfig"];
+            oneseg?: components["schemas"]["OneSegConfig"];
             scte?: {
                 /** @default false */
                 from_scte104: boolean;
@@ -2432,6 +2464,12 @@ export interface components {
             name: string;
             /** @default true */
             enabled: boolean;
+            /**
+             * @description Programa do canal: o principal ou o 1seg (PIP)
+             * @default main
+             * @enum {string}
+             */
+            program: "main" | "oneseg";
             srt?: {
                 /** @enum {string} */
                 mode?: "caller" | "listener" | "rendezvous";
@@ -2531,6 +2569,8 @@ export interface components {
             protected?: boolean;
             bitrate_kbps?: number;
             active_alarms?: number;
+            /** @description O canal gera o programa 1seg */
+            oneseg?: boolean;
             output_urls?: string[];
         };
         ChannelStatus: {
@@ -2880,6 +2920,12 @@ export interface components {
             sdt_version?: number;
             members: {
                 channel_id: string;
+                /**
+                 * @description Programa do canal: o principal ou o 1seg (PIP)
+                 * @default main
+                 * @enum {string}
+                 */
+                program: "main" | "oneseg";
                 channel_name?: string | null;
                 service_id: number;
                 pid_offset: number;
@@ -2898,6 +2944,7 @@ export interface components {
                 stats?: {
                     out_kbps?: number;
                     members?: {
+                        /** @description Id do canal; no 1seg, <id>:oneseg */
                         channel_id?: string;
                         in_kbps?: number;
                         receiving?: boolean;
@@ -2915,6 +2962,12 @@ export interface components {
         };
         MuxMemberIn: {
             channel_id: string;
+            /**
+             * @description Programa do canal: o principal ou o 1seg (PIP)
+             * @default main
+             * @enum {string}
+             */
+            program: "main" | "oneseg";
             service_id?: number;
             pid_offset?: number;
             /** @description Tabela de PIDs (filtro e remapeamento); só os listados passam */
@@ -2930,6 +2983,12 @@ export interface components {
             message?: string;
             channels: {
                 channel_id: string;
+                /**
+                 * @description Programa do canal: o principal ou o 1seg (PIP)
+                 * @default main
+                 * @enum {string}
+                 */
+                program: "main" | "oneseg";
                 name: string;
                 service_id: number;
                 pcr_with_video: boolean;
@@ -2941,6 +3000,12 @@ export interface components {
             }[];
             services?: {
                 channel_id: string;
+                /**
+                 * @description Programa do canal: o principal ou o 1seg (PIP)
+                 * @default main
+                 * @enum {string}
+                 */
+                program: "main" | "oneseg";
                 channel: string;
                 service_id: number;
                 service_name?: string | null;

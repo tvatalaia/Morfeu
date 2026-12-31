@@ -114,6 +114,7 @@ pub fn build(cfg: &WorkerConfig, sh: &Arc<Shared>) -> Result<Built, BuildError> 
     let taps = crate::outputs::Taps {
         pipeline: pipeline.clone(),
         ts: None,
+        ts_oneseg: None,
         video: vtee.clone(),
         audio: Some(atee),
         fps: fmt.fps,

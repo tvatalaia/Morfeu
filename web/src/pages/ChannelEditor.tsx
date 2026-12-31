@@ -13,6 +13,7 @@ import { ErrorNotice, Field } from "../components/ui";
 import { DEFAULT_CHANNEL, getPath, planOutputs, setPath, type Json } from "./channelForm";
 import { useNetwork } from "../api/network";
 import { channelFromService, type Backup } from "./muxTable";
+import OneSegEditor from "./OneSegEditor";
 import "./editor.css";
 
 const NEW_OUTPUT: Record<string, Json> = {
@@ -933,6 +934,19 @@ export default function ChannelEditor() {
         </>
       ),
     ),
+    ...(c.type === "decoder"
+      ? []
+      : [
+          tab(
+            "oneseg",
+            "1seg (PIP)",
+            presetId ? (
+              <p className="muted">O 1seg vem do preset escolhido.</p>
+            ) : (
+              <OneSegEditor c={c} set={set} err={err} />
+            ),
+          ),
+        ]),
     tab(
       "saidas",
       `Saídas (${outputs.length})`,
@@ -1004,6 +1018,7 @@ function tabOf(field: string): string {
   if (field.startsWith("audio")) return "Áudio";
   if (field.startsWith("ts") || field.startsWith("captions") || field.startsWith("scte"))
     return "TS, SCTE e legenda";
+  if (field.startsWith("oneseg")) return "1seg (PIP)";
   if (field.startsWith("outputs")) return "Saídas";
   return "Geral e entrada";
 }
@@ -1201,6 +1216,22 @@ function OutputsEditor({
             </legend>
             <div className="form-grid">
               <Bound c={c} set={set} err={err} path={`${base}.name`} label="Nome" />
+              {["udp", "rtp", "srt"].includes(k) &&
+                (getPath(c, "config.oneseg") != null || o.program === "oneseg") && (
+                  <Bound
+                    c={c}
+                    set={set}
+                    err={err}
+                    path={`${base}.program`}
+                    label="Programa"
+                    type="select"
+                    fallback="main"
+                    options={[
+                      ["main", "Principal"],
+                      ["oneseg", "1seg (PIP)"],
+                    ]}
+                  />
+                )}
             </div>
             {(k === "udp" || k === "rtp") && (
               <UdpFields c={c} set={set} err={err} base={`${base}.udp`} />

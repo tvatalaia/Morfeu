@@ -220,6 +220,18 @@ pub fn estimate(spec: &ChannelSpec, hw: &Hardware, m: &CostModel) -> Load {
             * f64::from(u8::try_from(spec.config.audio.len()).unwrap_or(u8::MAX));
     }
 
+    // programa 1seg: sempre no x264 (processador), mais um áudio
+    if let Some(o) = &spec.config.oneseg {
+        let ov = VideoConfig {
+            width: o.width,
+            height: o.height,
+            scan: Scan::Progressive,
+            ..v.clone()
+        };
+        load = load + encode_load(Encoder::X264, mpx_per_s(&ov), m, ov.cpu_usage.cost_factor());
+        load.cpu_cores += m.audio_track_cores;
+    }
+
     for o in &spec.outputs {
         match &o.kind {
             OutputKind::Hls { hls } => {
